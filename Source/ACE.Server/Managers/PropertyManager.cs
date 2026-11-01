@@ -606,6 +606,14 @@ namespace ACE.Server.Managers
                 ("use_generator_rotation_offset", new Property<bool>(true, "enables or disables using the generator's current rotation when offseting relative positions")),
                 ("use_portal_max_level_requirement", new Property<bool>(true, "disable this to ignore the max level restriction on portals")),
                 ("use_turbine_chat", new Property<bool>(true, "enables or disables global chat channels (General, LFG, Roleplay, Trade, Olthoi, Society, Allegience)")),
+                // holtburger vehicles fork (2026-11-01). Both default OFF: with them off this is the vanilla server.
+                ("vehicles_enabled", new Property<bool>(false, "(holtburger vehicles) enables the HBV1 vehicle messages (0x0900-0x090F), VehicleManager and @vehicle; capable clients only")),
+                ("vehicle_retail_chat", new Property<bool>(false, "(holtburger vehicles, M5) standard (non-capable) clients within 250 m of a flying vehicle get one local system chat line a minute (\"A Hellcat roars overhead.\")")),
+                ("vehicle_preload", new Property<bool>(false, "(holtburger vehicles, M3) load the landblocks of a corridor ahead of each piloted vehicle early and one at a time (DAT records warmed off-thread), with back-pressure on the vehicle's speed when it outruns them")),
+                ("vehicle_preload_offthread", new Property<bool>(false, "(holtburger vehicles, M3 v2) with vehicle_preload: load corridor landblocks with ACE's own GetLandblock on a background task (after their DAT / spawn-cache warm-up) instead of on the world thread")),
+                ("vehicle_short_retention", new Property<bool>(false, "(holtburger vehicles, M3) landblocks only a vehicle caused to load unload after 60 s instead of 5 min (until a player on foot is in one)")),
+                ("vehicle_landblock_budget", new Property<bool>(false, "(holtburger vehicles, M3) landblocks only a vehicle caused to load add their objects within a shared 8 ms per world tick, and their loot generators (chests, decorative corpses, treasure, shops) wait until a player on foot is there")),
+                ("landblock_wake_on_entry", new Property<bool>(false, "(holtburger vehicles) wake a dormant landblock (and its neighbours) when a player or vehicle is relocated into it, so fast movers never stall in dormant landblocks")),
                 ("use_wield_requirements", new Property<bool>(true, "disable this to bypass wield requirements. mostly for dev debugging")),
                 ("version_info_enabled", new Property<bool>(false, "toggles the /aceversion player command")),
                 ("vendor_shop_uses_generator", new Property<bool>(false, "enables or disables vendors using generator system in addition to createlist to create artificial scarcity")),
@@ -635,6 +643,8 @@ namespace ACE.Server.Managers
             DictOf(
 
                 ("cantrip_drop_rate", new Property<double>(1.0, "Scales the chance for cantrips to drop in each tier. Defaults to 1.0, as per end of retail")),
+                ("vehicle_sight_radius", new Property<double>(112.5, "(holtburger vehicles, M3) first-sight radius in metres for seated pilots (landmarks only beyond ACE's 112.5 m; 350 = the M3 value)")),
+                ("vehicle_speed_cap", new Property<double>(69.0, "(holtburger vehicles) hard speed cap for vehicles in m/s: 69 = 250 km/h (demo, M1); 111 = 400 km/h after M3")),
                 ("cloak_cooldown_seconds", new Property<double>(5.0, "The number of seconds between possible cloak procs.")),
                 ("cloak_max_proc_base", new Property<double>(0.25, "The max proc chance of a cloak.")),
                 ("cloak_max_proc_damage_percentage", new Property<double>(0.30, "The damage percentage at which cloak proc chance plateaus.")),

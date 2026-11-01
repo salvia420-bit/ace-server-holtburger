@@ -61,6 +61,24 @@ namespace ACE.Server.Entity
         public bool HasNoKeepAliveObjects = true;
 
         /// <summary>
+        /// holtburger vehicles fork: loaded only because a vehicle passed (preload or its relocation). With the
+        /// vehicle_short_retention property on, such a landblock unloads after 60 s instead of 5 min, until a player on
+        /// foot is in it.
+        /// </summary>
+        public bool VehicleOnly;
+
+        /// <summary>
+        /// holtburger vehicles fork: published in LandblockManager's table but its Init (physics PostInit) still runs on
+        /// the loading thread. LandblockManager's read-lock fast path never hands out such a landblock (it takes the
+        /// vanilla slow path, which waits for the load like any concurrent loader would).
+        /// </summary>
+        public volatile bool Initializing;
+
+        /// <summary>holtburger vehicles fork: spawn-cache warm-up still running for this vehicle-only landblock (its
+        /// generators wait; VehicleStreaming.WarmSpawnsAsync).</summary>
+        public volatile bool SpawnWarmupPending;
+
+        /// <summary>
         /// This must be true before a player enters a landblock.
         /// This prevents a player from possibly pasing through a door that hasn't spawned in yet, and other scenarios.
         /// </summary>
@@ -207,13 +225,29 @@ namespace ACE.Server.Entity
             var shardObjects = DatabaseManager.Shard.BaseDatabase.GetStaticObjectsByLandblock(Id.Landblock);
             var factoryObjects = WorldObjectFactory.CreateNewWorldObjects(objects, shardObjects);
 
-            actionQueue.EnqueueAction(new ActionEventDelegate(() =>
-            {
-                // for mansion linking
-                var houses = new List<House>();
+            actionQueue.EnqueueAction(new ActionEventDelegate(() => AddCreatedWorldObjects(factoryObjects, objects, shardObjects, new List<House>(), 0)));
+        }
 
-                foreach (var fo in factoryObjects)
+        /// <summary>
+        /// The body of CreateWorldObjects' action. holtburger vehicles fork (vehicle_landblock_budget): a landblock only
+        /// vehicles have been in adds its objects within a shared per-world-tick budget and continues next tick (benches:
+        /// a 434-object landblock cost one 220 ms tick); everyone else gets ACE's single pass.
+        /// </summary>
+        private void AddCreatedWorldObjects(List<WorldObject> factoryObjects, List<ACE.Database.Models.World.LandblockInstance> objects, List<ACE.Database.Models.Shard.Biota> shardObjects, List<House> houses, int start)
+        {
+            var budgeted = VehicleOnly && Vehicles.VehicleStreaming.LandblockBudget;
+            {
+                for (var i = start; i < factoryObjects.Count; i++)
                 {
+                    if (budgeted && i > start && !Vehicles.VehicleStreaming.BringUpBudgetLeft())
+                    {
+                        var next = i;
+                        actionQueue.EnqueueAction(new ActionEventDelegate(() => AddCreatedWorldObjects(factoryObjects, objects, shardObjects, houses, next)));
+                        Interlocked.Increment(ref Vehicles.VehicleStreaming.BringUpChunks);
+                        return;
+                    }
+                    var tb = budgeted ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    var fo = factoryObjects[i];
                     WorldObject parent = null;
                     if (fo.WeenieType == WeenieType.House)
                     {
@@ -238,12 +272,19 @@ namespace ACE.Server.Entity
 
                     if (fo.PhysicsObj != null)
                         fo.PhysicsObj.Order = 0;
+
+                    if (budgeted)
+                    {
+                        var spent = System.Diagnostics.Stopwatch.GetTimestamp() - tb;
+                        Vehicles.VehicleStreaming.ChargeBringUp(spent);
+                        Vehicles.VehicleStreaming.NoteHeavyAdd(fo, spent, "instance");
+                    }
                 }
 
                 CreateWorldObjectsCompleted = true;
 
                 PhysicsLandblock.SortObjects();
-            }));
+            }
         }
 
         /// <summary>
@@ -277,7 +318,33 @@ namespace ACE.Server.Entity
 
                 if (wo == null) continue;
 
-                actionQueue.EnqueueAction(new ActionEventDelegate(() =>
+                // holtburger vehicles fork (vehicle_landblock_budget): placed within the shared per-tick budget in a
+                // landblock only vehicles have been in (continues next tick)
+                ActionEventDelegate place = null;
+                place = new ActionEventDelegate(() =>
+                {
+                    var budgeted = VehicleOnly && Vehicles.VehicleStreaming.LandblockBudget;
+                    if (budgeted && !Vehicles.VehicleStreaming.BringUpBudgetLeft())
+                    {
+                        actionQueue.EnqueueAction(place);
+                        Interlocked.Increment(ref Vehicles.VehicleStreaming.BringUpChunks);
+                        return;
+                    }
+                    var tb = System.Diagnostics.Stopwatch.GetTimestamp();
+                    PlaceEncounter(wo, encounter);
+                    if (budgeted)
+                    {
+                        var spent = System.Diagnostics.Stopwatch.GetTimestamp() - tb;
+                        Vehicles.VehicleStreaming.ChargeBringUp(spent);
+                        Vehicles.VehicleStreaming.NoteHeavyAdd(wo, spent, "encounter");
+                    }
+                });
+                actionQueue.EnqueueAction(place);
+            }
+        }
+
+        private void PlaceEncounter(WorldObject wo, ACE.Database.Models.World.Encounter encounter)
+        {
                 {
                     var xPos = Math.Clamp(encounter.CellX * 24.0f, 0.5f, 191.5f);
                     var yPos = Math.Clamp(encounter.CellY * 24.0f, 0.5f, 191.5f);
@@ -325,8 +392,7 @@ namespace ACE.Server.Entity
 
                     if (!AddWorldObject(wo))
                         wo.Destroy();
-                }));
-            }
+                }
         }
 
         /// <summary>
@@ -435,6 +501,8 @@ namespace ACE.Server.Entity
                 Monitor1h.Resume();
             }
 
+            var vtT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: per-landblock tick phases
+            TickingVehicleOnly = VehicleOnly; // loads this tick causes are vehicle-caused too (LandblockManager)
             stopwatch.Restart();
             // This will consist of the following work:
             // - this.CreateWorldObjects
@@ -444,8 +512,10 @@ namespace ACE.Server.Entity
             // - Executing trade between two players: Player_Trade.cs FinalizeTrade()
             actionQueue.RunActions();
             ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_RunActions, stopwatch.Elapsed.TotalSeconds);
+            var vtT1 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             ProcessPendingWorldObjectAdditionsAndRemovals();
+            var vtT2 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             // When a WorldObject Ticks, it can end up adding additional WorldObjects to this landblock
             if (!IsDormant)
@@ -469,8 +539,12 @@ namespace ACE.Server.Entity
                 }
                 ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_Monster_Tick, stopwatch.Elapsed.TotalSeconds);
             }
+            var vtT3 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             stopwatch.Restart();
+            // holtburger vehicles fork (vehicle_landblock_budget): generator work in a landblock only vehicles have been
+            // in runs within the shared per-tick budget (the rest stays due and runs next tick)
+            var genBudgeted = VehicleOnly && Vehicles.VehicleStreaming.LandblockBudget;
             while (sortedGeneratorsByNextGeneratorUpdate.Count > 0)
             {
                 var first = sortedGeneratorsByNextGeneratorUpdate.First.Value;
@@ -478,8 +552,19 @@ namespace ACE.Server.Entity
                 // If they wanted to run before or at now
                 if (first.NextGeneratorUpdateTime <= currentUnixTime)
                 {
+                    if (genBudgeted && (SpawnWarmupPending || !Vehicles.VehicleStreaming.BringUpBudgetLeft()))
+                        break;
                     sortedGeneratorsByNextGeneratorUpdate.RemoveFirst();
+                    if (DeferLootGenerator(first))
+                    {
+                        (deferredGeneratorUpdates ??= new HashSet<WorldObject>()).Add(first);
+                        continue;
+                    }
+                    var vgT = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: slow generator calls
                     first.GeneratorUpdate(currentUnixTime);
+                    Vehicles.WorldTickMonitor.NoteGeneratorCall(this, first, "update", vgT);
+                    if (genBudgeted)
+                        Vehicles.VehicleStreaming.ChargeBringUp(System.Diagnostics.Stopwatch.GetTimestamp() - vgT);
                     //InsertWorldObjectIntoSortedGeneratorUpdateList(first);
                     sortedGeneratorsByNextGeneratorUpdate.AddLast(first);
                 }
@@ -489,6 +574,7 @@ namespace ACE.Server.Entity
                 }
             }
             ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_GeneratorUpdate, stopwatch.Elapsed.TotalSeconds);
+            var vtT4 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             stopwatch.Restart();
             while (sortedGeneratorsByNextRegeneration.Count > 0) // GeneratorRegeneration()
@@ -500,8 +586,19 @@ namespace ACE.Server.Entity
                 // If they wanted to run before or at now
                 if (first.NextGeneratorRegenerationTime <= currentUnixTime)
                 {
+                    if (genBudgeted && (SpawnWarmupPending || !Vehicles.VehicleStreaming.BringUpBudgetLeft()))
+                        break;
                     sortedGeneratorsByNextRegeneration.RemoveFirst();
+                    if (DeferLootGenerator(first))
+                    {
+                        (deferredGeneratorRegenerations ??= new HashSet<WorldObject>()).Add(first);
+                        continue;
+                    }
+                    var vgT = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: slow generator calls
                     first.GeneratorRegeneration(currentUnixTime);
+                    Vehicles.WorldTickMonitor.NoteGeneratorCall(this, first, "regeneration", vgT);
+                    if (genBudgeted)
+                        Vehicles.VehicleStreaming.ChargeBringUp(System.Diagnostics.Stopwatch.GetTimestamp() - vgT);
                     InsertWorldObjectIntoSortedGeneratorRegenerationList(first); // Generators can have regnerations at different intervals
                 }
                 else
@@ -510,6 +607,7 @@ namespace ACE.Server.Entity
                 }
             }
             ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_GeneratorRegeneration, stopwatch.Elapsed.TotalSeconds);
+            var vtT5 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             // Heartbeat
             stopwatch.Restart();
@@ -529,6 +627,12 @@ namespace ACE.Server.Entity
                     }
                 }
 
+                // holtburger vehicles fork: a player on foot here makes the landblock an ordinary one again
+                if (VehicleOnly && players.Count > 0 && players.Exists(p => !Vehicles.VehicleManager.IsSeated(p)))
+                    VehicleOnly = false;
+                if (!VehicleOnly || !Vehicles.VehicleStreaming.LandblockBudget)
+                    RestoreDeferredGenerators();
+
                 if (!Permaload && HasNoKeepAliveObjects)
                 {
                     if (lastActiveTime + dormantInterval < thisHeartBeat)
@@ -545,7 +649,8 @@ namespace ACE.Server.Entity
 
                         IsDormant = true;
                     }
-                    if (lastActiveTime + UnloadInterval < thisHeartBeat)
+                    var unloadAfter = VehicleOnly && Vehicles.VehicleStreaming.ShortRetention ? Vehicles.VehicleStreaming.VehicleOnlyUnloadInterval : UnloadInterval;
+                    if (lastActiveTime + unloadAfter < thisHeartBeat)
                         LandblockManager.AddToDestructionQueue(this);
                 }
 
@@ -565,9 +670,65 @@ namespace ACE.Server.Entity
             }
             ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_Database_Save, stopwatch.Elapsed.TotalSeconds);
 
+            VehicleTicks++;
+            TickingVehicleOnly = false;
+            Vehicles.WorldTickMonitor.NoteLandblockTick(this, vtT0, vtT1, vtT2, vtT3, vtT4, vtT5, System.Diagnostics.Stopwatch.GetTimestamp());
+
             Monitor5m.Pause();
             Monitor1h.Pause();
         }
+
+        // holtburger vehicles fork (vehicle_landblock_budget): loot generators / loot profiles waiting for a player on foot
+        private HashSet<WorldObject> deferredGeneratorUpdates, deferredGeneratorRegenerations;
+        private HashSet<GeneratorProfile> deferredLootProfiles;
+
+        /// <summary>Returns true the first time this profile is held.</summary>
+        public bool DeferLootProfile(GeneratorProfile profile) => (deferredLootProfiles ??= new HashSet<GeneratorProfile>()).Add(profile);
+
+        private bool DeferLootGenerator(WorldObject generator)
+        {
+            if (!VehicleOnly || !Vehicles.VehicleStreaming.LandblockBudget || !Vehicles.VehicleStreaming.IsLootGenerator(generator))
+                return false;
+            Interlocked.Increment(ref Vehicles.VehicleStreaming.LootGeneratorsDeferred);
+            return true;
+        }
+
+        private void RestoreDeferredGenerators()
+        {
+            if (deferredGeneratorUpdates != null && deferredGeneratorUpdates.Count > 0)
+            {
+                foreach (var g in deferredGeneratorUpdates)
+                    if (!g.IsDestroyed && worldObjects.ContainsKey(g.Guid))
+                    {
+                        InsertWorldObjectIntoSortedGeneratorUpdateList(g);
+                        Interlocked.Increment(ref Vehicles.VehicleStreaming.LootGeneratorsRestored);
+                    }
+                deferredGeneratorUpdates.Clear();
+            }
+            if (deferredGeneratorRegenerations != null && deferredGeneratorRegenerations.Count > 0)
+            {
+                foreach (var g in deferredGeneratorRegenerations)
+                    if (!g.IsDestroyed && worldObjects.ContainsKey(g.Guid))
+                        InsertWorldObjectIntoSortedGeneratorRegenerationList(g);
+                deferredGeneratorRegenerations.Clear();
+            }
+            if (deferredLootProfiles != null && deferredLootProfiles.Count > 0)
+            {
+                var held = deferredLootProfiles.ToList();
+                deferredLootProfiles.Clear();
+                foreach (var p in held)
+                    if (p.Generator != null && !p.Generator.IsDestroyed && worldObjects.ContainsKey(p.Generator.Guid))
+                        p.Spawn_HeartBeat();
+            }
+        }
+
+        /// <summary>holtburger vehicles fork: this thread is ticking a vehicle-only landblock (a landblock it loads now
+        /// — an edge object touching an unloaded neighbour — is vehicle-caused as well).</summary>
+        [ThreadStatic] public static bool TickingVehicleOnly;
+
+        /// <summary>holtburger vehicles fork: multi-threaded ticks since this landblock loaded (the world-tick monitor).</summary>
+        public int VehicleTicks;
+        public int WorldObjectCount => worldObjects.Count;
 
         /// <summary>
         /// This will tick everything that should be done single threaded on the main ACE World thread
@@ -861,14 +1022,18 @@ namespace ACE.Server.Entity
 
             wo.CurrentLandblock = this;
 
+            var vaT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: add cost split
             if (wo.PhysicsObj == null)
                 wo.InitPhysicsObj();
             else
                 wo.PhysicsObj.set_object_guid(wo.Guid);  // re-add to ServerObjectManager
+            var vaT1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            var vaT2 = vaT1;
 
             if (wo.PhysicsObj.CurCell == null)
             {
                 var success = wo.AddPhysicsObj();
+                vaT2 = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (!success)
                 {
                     wo.CurrentLandblock = null;
@@ -897,7 +1062,9 @@ namespace ACE.Server.Entity
                 pendingRemovals.Remove(wo.Guid);
 
             // broadcast to nearby players
+            var vaT3 = System.Diagnostics.Stopwatch.GetTimestamp();
             wo.NotifyPlayers();
+            Vehicles.WorldTickMonitor.NoteAdd(wo, vaT0, vaT1, vaT2, vaT3, System.Diagnostics.Stopwatch.GetTimestamp());
 
             if (wo is Player player)
                 player.SetFogColor(FogColor);

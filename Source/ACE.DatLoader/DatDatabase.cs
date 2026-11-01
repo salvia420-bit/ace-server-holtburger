@@ -23,6 +23,11 @@ namespace ACE.DatLoader
 
         private static readonly object streamMutex = new object();
 
+        /// <summary>holtburger vehicles fork: set on background prefetch / loader threads (diagnosis of lock waits).</summary>
+        [ThreadStatic] public static bool BackgroundReaderThread;
+        /// <summary>holtburger vehicles fork: reads (not cache hits) by other threads and their waits for the stream lock.</summary>
+        public static long ForegroundReads, ForegroundWaitTicks, ForegroundWaitMaxTicks;
+
         public DatDatabaseHeader Header { get; } = new DatDatabaseHeader();
 
         public DatDirectory RootDirectory { get; }
@@ -92,8 +97,19 @@ namespace ACE.DatLoader
 
                 if (stream != null)
                 {
+                    // holtburger vehicles fork (M3 diagnosis): time spent WAITING for the shared stream lock
+                    var tw = System.Diagnostics.Stopwatch.GetTimestamp();
                     lock (streamMutex)
+                    {
+                        var waited = System.Diagnostics.Stopwatch.GetTimestamp() - tw;
+                        if (!BackgroundReaderThread)
+                        {
+                            ForegroundReads++;
+                            ForegroundWaitTicks += waited;
+                            if (waited > ForegroundWaitMaxTicks) ForegroundWaitMaxTicks = waited;
+                        }
                         dr = new DatReader(stream, file.FileOffset, file.FileSize, Header.BlockSize);
+                    }
                 }
                 else
                     dr = new DatReader(FilePath, file.FileOffset, file.FileSize, Header.BlockSize);

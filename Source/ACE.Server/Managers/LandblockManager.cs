@@ -195,7 +195,10 @@ namespace ACE.Server.Managers
             if (landblockGroupPendingAdditions.Count == 0)
                 return;
 
-            landblockLock.EnterWriteLock();
+            // holtburger vehicles fork: a background corridor load holds the upgradeable lock for its whole load —
+            // retry next tick instead of waiting for it (bounded: after 2 s the world thread waits, as vanilla does)
+            if (!EnterWriteLockForWorldTick(ref pendingAdditionsDeferredSince, "ProcessPendingLandblockGroupAdditions", 2.0))
+                return;
             try
             {
                 for (int i = landblockGroupPendingAdditions.Count - 1; i >= 0; i--)
@@ -268,19 +271,23 @@ namespace ACE.Server.Managers
             ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.LandblockManager_TickPhysics);
             TickPhysics(portalYearTicks);
             ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.LandblockManager_TickPhysics);
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.LbPhysics);
 
             // Tick all of our Landblocks and WorldObjects (Work that can be multi-threaded)
             ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.LandblockManager_TickMultiThreadedWork);
             TickMultiThreadedWork();
             ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.LandblockManager_TickMultiThreadedWork);
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.LbMultiThreaded);
 
             // Tick all of our Landblocks and WorldObjects (Work that must be single threaded)
             ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.LandblockManager_TickSingleThreadedWork);
             TickSingleThreadedWork();
             ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.LandblockManager_TickSingleThreadedWork);
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.LbSingleThreaded);
 
             // clean up inactive landblocks
             UnloadLandblocks();
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.LbUnload);
         }
 
         /// <summary>
@@ -302,6 +309,7 @@ namespace ACE.Server.Managers
         private static void TickPhysics(double portalYearTicks)
         {
             ProcessPendingLandblockGroupAdditions();
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.LbPending);
 
             var movedObjects = new ConcurrentBag<WorldObject>();
 
@@ -444,6 +452,12 @@ namespace ACE.Server.Managers
             var oldBlock = worldObject.CurrentLandblock;
             var newBlock = GetLandblock(worldObject.Location.LandblockId, true);
 
+            // holtburger vehicles fork (DESIGN §4.5): a player or vehicle entering a dormant landblock wakes it (and its
+            // neighbours). Without this, a fast mover that re-enters ground it left 1-5 min earlier stops being
+            // physics-ticked until its 5 s heartbeat, and the next position step is then rejected as too long.
+            if ((worldObject is Player || worldObject is Vehicles.Vehicle) && PropertyManager.GetBool("landblock_wake_on_entry", false).Item)
+                newBlock.SetActive();
+
             if (newBlock.IsDormant && worldObject is SpellProjectile)
             {
                 worldObject.PhysicsObj.set_active(false);
@@ -458,9 +472,29 @@ namespace ACE.Server.Managers
             newBlock.AddWorldObjectForPhysics(worldObject);
         }
 
+        /// <summary>holtburger vehicles fork: the landblock at (x, y) if it is loaded — never loads one.</summary>
+        public static Landblock GetLoadedLandblock(int x, int y)
+        {
+            if (x < 0 || y < 0 || x > 254 || y > 254)
+                return null;
+            var tw = Stopwatch.GetTimestamp();
+            landblockLock.EnterReadLock();
+            NoteLockWait(tw, "GetLoadedLandblock", (uint)(x << 24 | y << 16));
+            try
+            {
+                return landblocks[x, y];
+            }
+            finally
+            {
+                landblockLock.ExitReadLock();
+            }
+        }
+
         public static bool IsLoaded(LandblockId landblockId)
         {
+            var tw = Stopwatch.GetTimestamp(); // holtburger vehicles fork: lock-wait diagnosis
             landblockLock.EnterReadLock();
+            NoteLockWait(tw, "IsLoaded", landblockId.Raw);
             try
             {
                 return landblocks[landblockId.LandblockX, landblockId.LandblockY] != null;
@@ -474,11 +508,175 @@ namespace ACE.Server.Managers
         /// <summary>
         /// Returns a reference to a landblock, loading the landblock if not already active
         /// </summary>
+        /// <summary>holtburger vehicles fork: the last landblock load's phases (constructor / Init incl. physics PostInit), ms.</summary>
+        public static double LastLoadConstructMs, LastLoadInitMs;
+
+        /// <summary>
+        /// holtburger vehicles fork (M3 diagnosis): how long the WORLD thread waits for landblockLock (background corridor
+        /// loads hold the upgradeable lock for a whole load and the write lock for the constructor) and how long each
+        /// load holds the write lock. Waits over 20 ms are logged with a stack (first 20).
+        /// </summary>
+        public static volatile int WorldThreadId;
+        public static double LockWaitMaxMs, LockWaitTotalMs, WriteLockHoldMaxMs;
+        public static long LockWaitsOver5Ms, LockWaitsOver50Ms, WriteLockHoldsOver20Ms;
+        public static string LockWaitMaxWhat = "";
+        static int lockWaitLogs;
+
+        /// <summary>Set on vehicle background-load threads (their waits are not world-tick waits).</summary>
+        [ThreadStatic] public static bool IsVehicleLoaderThread;
+
+        /// <summary>Lock waits of the current world tick (world thread + landblock-group threads), ms; reset per tick.</summary>
+        public static double TickLockWaitMs;
+        public static long WorldWriteLockDeferrals;
+        static long pendingAdditionsDeferredSince, unloadDeferredSince;
+
+        static bool EnterWriteLockForWorldTick(ref long deferredSince, string what, double maxDeferSeconds)
+        {
+            if (!FastLookup)
+            {
+                landblockLock.EnterWriteLock();
+                return true;
+            }
+            if (landblockLock.TryEnterWriteLock(0))
+            {
+                deferredSince = 0;
+                return true;
+            }
+            var now = Stopwatch.GetTimestamp();
+            if (deferredSince == 0)
+                deferredSince = now;
+            if (now - deferredSince < (long)(maxDeferSeconds * Stopwatch.Frequency))
+            {
+                WorldWriteLockDeferrals++;
+                return false;
+            }
+            landblockLock.EnterWriteLock();
+            NoteLockWait(now, what + " (deferral expired)", 0);
+            deferredSince = 0;
+            return true;
+        }
+
+        static void NoteLockWait(long t0, string what, uint id)
+        {
+            if (IsVehicleLoaderThread)
+                return;
+            var ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+            if (ms < 5.0)
+                return;
+            var world = Environment.CurrentManagedThreadId == WorldThreadId;
+            lock (lockStats)
+            {
+                TickLockWaitMs += ms;
+                LockWaitsOver5Ms++;
+                LockWaitTotalMs += ms;
+                if (ms >= 50.0) LockWaitsOver50Ms++;
+                if (ms > LockWaitMaxMs)
+                {
+                    LockWaitMaxMs = ms;
+                    LockWaitMaxWhat = $"{what} {id:X8}{(world ? "" : " (group thread)")}";
+                }
+            }
+            if (ms >= 20.0 && Interlocked.Increment(ref lockWaitLogs) <= 20)
+                log.Warn($"[VEHICLE][LOCKWAIT] {(world ? "world" : $"thread {Environment.CurrentManagedThreadId}")} waited {ms:0.0} ms in {what} for {id:X8}\n{Environment.StackTrace}");
+        }
+
+        static readonly object lockStats = new object();
+
+        /// <summary>holtburger vehicles fork (M3 diagnosis): landblock loads by the thread that ran them.</summary>
+        public static readonly long[] LoadsByKind = new long[4];
+        public static readonly double[] LoadMsByKind = new double[4];
+        static readonly string[] loadKindNames = { "world", "vehicle loader", "landblock group", "other" };
+        static int groupLoadLogs;
+
+        static void NoteLoad(uint id, double ms)
+        {
+            int kind;
+            if (IsVehicleLoaderThread) kind = 1;
+            else if (Environment.CurrentManagedThreadId == WorldThreadId) kind = 0;
+            else if (CurrentMultiThreadedTickingLandblockGroup.Value != null) kind = 2;
+            else kind = 3;
+            lock (lockStats)
+            {
+                LoadsByKind[kind]++;
+                LoadMsByKind[kind] += ms;
+            }
+            if (Vehicles.VehicleManager.Count > 0 && kind >= 2 && Interlocked.Increment(ref groupLoadLogs) <= 12)
+                log.Warn($"[VEHICLE][SYNCLOAD] landblock {id:X8} loaded on a {loadKindNames[kind]} thread in {ms:0.0} ms\n{Environment.StackTrace}");
+        }
+
+        public static string LoadReport()
+        {
+            var sb = new System.Text.StringBuilder("landblock loads by thread:");
+            for (var i = 0; i < 4; i++)
+                sb.Append($" {loadKindNames[i]} {LoadsByKind[i]} ({(LoadsByKind[i] > 0 ? LoadMsByKind[i] / LoadsByKind[i] : 0):0.0} ms avg)");
+            return sb.ToString();
+        }
+
+        static void NoteWriteLockHold(double ms, uint id)
+        {
+            if (ms > WriteLockHoldMaxMs) WriteLockHoldMaxMs = ms;
+            if (ms >= 20.0)
+            {
+                WriteLockHoldsOver20Ms++;
+                log.Warn($"[VEHICLE][LOCKWAIT] landblock {id:X8} constructor held the write lock {ms:0.0} ms (thread {Environment.CurrentManagedThreadId}{(Environment.CurrentManagedThreadId == WorldThreadId ? " = world" : "")})");
+            }
+        }
+
+        public static string LockReport() =>
+            $"landblock lock (world thread): waits >=5 ms {LockWaitsOver5Ms} (total {LockWaitTotalMs:0} ms), >=50 ms {LockWaitsOver50Ms}, max {LockWaitMaxMs:0.0} ms ({LockWaitMaxWhat}); write-lock holds max {WriteLockHoldMaxMs:0.0} ms, >=20 ms {WriteLockHoldsOver20Ms}";
+
+        /// <summary>
+        /// holtburger vehicles fork: answer lookups of already-loaded landblocks under a plain READ lock. The slow path
+        /// takes the upgradeable lock even for a loaded landblock, so while a vehicle's background preload holds it
+        /// (for the whole load) every LScape cell lookup on the world thread would wait. Same results as the slow path
+        /// (adjacencies are maintained when each landblock loads). Set by VehicleStreaming (vehicle_preload_offthread).
+        /// </summary>
+        public static volatile bool FastLookup;
+
         public static Landblock GetLandblock(LandblockId landblockId, bool loadAdjacents, bool permaload = false)
         {
             Landblock landblock;
 
+            if (FastLookup && !permaload)
+            {
+                var twf = Stopwatch.GetTimestamp();
+                landblockLock.EnterReadLock();
+                NoteLockWait(twf, "GetLandblock(fast)", landblockId.Raw);
+                try
+                {
+                    landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY];
+                    if (landblock != null && !landblock.Initializing)
+                    {
+                        if (!loadAdjacents)
+                            return landblock;
+                        var all = true;
+                        for (var dx = -1; dx <= 1 && all; dx++)
+                            for (var dy = -1; dy <= 1; dy++)
+                            {
+                                int nx = landblockId.LandblockX + dx, ny = landblockId.LandblockY + dy;
+                                if (nx < 0 || ny < 0 || nx > 254 || ny > 254) continue;
+                                var n = landblocks[nx, ny];
+                                if (n == null || n.Initializing) { all = false; break; }
+                            }
+                        if (all && !landblock.IsDungeon)
+                        {
+                            // what the slow path's SetAdjacents(landblock, true, true) does for THIS landblock (incl. its
+                            // physics adjacency, which visibility reads); neighbours were updated when each loaded
+                            SetAdjacents(landblock, false, true);
+                            return landblock;
+                        }
+                    }
+                }
+                finally
+                {
+                    landblockLock.ExitReadLock();
+                }
+            }
+
+            var tws = Stopwatch.GetTimestamp();
             landblockLock.EnterUpgradeableReadLock();
+            NoteLockWait(tws, loadAdjacents ? "GetLandblock(slow, adjacents)" : "GetLandblock(slow)", landblockId.Raw);
+            Landblock loadedHere = null; // holtburger vehicles fork: Initializing until this load completes
             try
             {
                 bool setAdjacents = false;
@@ -488,10 +686,25 @@ namespace ACE.Server.Managers
                 if (landblock == null)
                 {
                     landblockLock.EnterWriteLock();
+                    var swLoad = System.Diagnostics.Stopwatch.StartNew(); // holtburger vehicles fork: load-phase timing
                     try
                     {
                         // load up this landblock
                         landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY] = new Landblock(landblockId);
+                        landblock.Initializing = true;
+                        loadedHere = landblock;
+                        // before its first tick (object budget, loot deferral): loaded by a vehicle background load, or by
+                        // the world thread during the vehicle tick (the pilot's / vehicle's own relocation)
+                        if (IsVehicleLoaderThread || Landblock.TickingVehicleOnly || (Vehicles.VehicleManager.InVehicleTick && Environment.CurrentManagedThreadId == WorldThreadId))
+                        {
+                            landblock.VehicleOnly = true;
+                            // generators wait for the spawn-cache warm-up (the corridor's, still running, or one started now)
+                            if (IsVehicleLoaderThread)
+                                Vehicles.VehicleStreaming.MarkSpawnWarmup(landblock);
+                            else if (Vehicles.VehicleStreaming.LandblockBudget)
+                                Vehicles.VehicleStreaming.WarmSpawnsAsync(landblock);
+                        }
+                        LastLoadConstructMs = swLoad.Elapsed.TotalMilliseconds;
 
                         if (!loadedLandblocks.Add(landblock))
                         {
@@ -504,9 +717,18 @@ namespace ACE.Server.Managers
                     finally
                     {
                         landblockLock.ExitWriteLock();
+                        NoteWriteLockHold(swLoad.Elapsed.TotalMilliseconds, landblockId.Raw);
                     }
 
+                    var swInit = System.Diagnostics.Stopwatch.StartNew();
                     landblock.Init();
+                    // holtburger vehicles fork: a vehicle background load also builds the landblock's indoor cells (ACE builds
+                    // them lazily on first use: the first door of a housing block cost 64-265 ms on the landblock tick) —
+                    // while it is still Initializing, so nothing else uses them yet
+                    if (IsVehicleLoaderThread)
+                        Vehicles.VehicleStreaming.PrewarmCells(landblock);
+                    LastLoadInitMs = swInit.Elapsed.TotalMilliseconds;
+                    NoteLoad(landblockId.Raw, swLoad.Elapsed.TotalMilliseconds);
 
                     setAdjacents = true;
                 }
@@ -530,6 +752,8 @@ namespace ACE.Server.Managers
             }
             finally
             {
+                if (loadedHere != null)
+                    loadedHere.Initializing = false;
                 landblockLock.ExitUpgradeableReadLock();
             }
 
@@ -689,6 +913,15 @@ namespace ACE.Server.Managers
         /// </summary>
         private static void UnloadLandblocks()
         {
+            // holtburger vehicles fork: Unload() runs before the vanilla write lock, so probe the lock first and leave
+            // the unloads for a later tick while a background corridor load holds it (bounded: 10 s)
+            if (!destructionQueue.IsEmpty && FastLookup)
+            {
+                if (!EnterWriteLockForWorldTick(ref unloadDeferredSince, "UnloadLandblocks", 10.0))
+                    return;
+                landblockLock.ExitWriteLock();
+            }
+
             while (!destructionQueue.IsEmpty)
             {
                 if (destructionQueue.TryTake(out Landblock landblock))

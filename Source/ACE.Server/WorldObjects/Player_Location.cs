@@ -653,6 +653,9 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public void Teleport(Position _newPosition, bool fromPortal = false)
         {
+            // holtburger vehicles fork: any teleport (portal, recall, admin) leaves the vehicle first
+            Vehicles.VehicleManager.OnPlayerTeleport(this);
+
             var newPosition = new Position(_newPosition);
             //newPosition.PositionZ += 0.005f;
             newPosition.PositionZ += 0.005f * (ObjScale ?? 1.0f);

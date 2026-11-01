@@ -126,11 +126,18 @@ namespace ACE.Server.WorldObjects
         {
             //Console.WriteLine($"{Name}.GeneratorRegeneration({currentUnixTime})");
 
+            // holtburger vehicles fork (vehicle_landblock_budget): in a landblock only vehicles have been in, a power-up
+            // (the initial spawns, all in one call in ACE) yields when the shared per-tick budget is spent and continues
+            // on the next tick
+            Vehicles.VehicleStreaming.BeginPowerUpSlice(this);
             Generator_Generate();
+            var yielded = Vehicles.VehicleStreaming.EndPowerUpSlice();
 
             SetProperty(PropertyFloat.RegenerationTimestamp, currentUnixTime);
 
-            if (cachedRegenerationInterval > 0)
+            if (yielded)
+                NextGeneratorRegenerationTime = currentUnixTime;
+            else if (cachedRegenerationInterval > 0)
                 NextGeneratorRegenerationTime = currentUnixTime + cachedRegenerationInterval;
 
             //Console.WriteLine($"{Name}.NextGeneratorRegenerationTime({NextGeneratorRegenerationTime})");

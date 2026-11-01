@@ -189,6 +189,12 @@ namespace ACE.Server.Entity
         /// </summary>
         public void ProcessQueue()
         {
+            // holtburger vehicles fork (vehicle_landblock_budget): loot rolls (treasure / container / shop profiles) wait
+            // while only vehicles have been in the landblock — a camp's treasure pile cost up to 950 ms per roll on the
+            // landblock tick; the queued entries still count toward CurrentCreate, so the generator's loops are unchanged
+            if (Vehicles.VehicleStreaming.DeferLootProfile(this))
+                return;
+
             var index = 0;
 
             while (index < SpawnQueue.Count)
@@ -235,6 +241,8 @@ namespace ACE.Server.Entity
         /// </summary>
         public List<WorldObject> Spawn()
         {
+            var vsT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: spawn cost split
+            Vehicles.WorldTickMonitor.BeginSpawn();
             var objects = new List<WorldObject>();
 
             if (RegenLocationType.HasFlag(RegenLocationType.Treasure))
@@ -262,8 +270,10 @@ namespace ACE.Server.Entity
                 if (Biota.Shade.HasValue && Biota.Shade > 0)
                     wo.Shade = Biota.Shade;
 
+                var vsTf = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: factory vs appearance
                 if ((Biota.Shade.HasValue && Biota.Shade > 0) || (Biota.PaletteId.HasValue && Biota.PaletteId > 0))
                     wo.CalculateObjDesc(); // to update icon
+                Vehicles.WorldTickMonitor.NoteSpawnFactory(vsT0, vsTf, System.Diagnostics.Stopwatch.GetTimestamp());
 
                 if (Biota.StackSize.HasValue && Biota.StackSize > 0)
                     wo.SetStackSize(Biota.StackSize);
@@ -272,6 +282,7 @@ namespace ACE.Server.Entity
             }
 
             var spawned = new List<WorldObject>();
+            var vsT1 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             foreach (var obj in objects)
             {
@@ -311,6 +322,7 @@ namespace ACE.Server.Entity
                 }
             }
 
+            Vehicles.WorldTickMonitor.NoteSpawn(Generator, objects, vsT0, vsT1, System.Diagnostics.Stopwatch.GetTimestamp());
             return spawned;
         }
 

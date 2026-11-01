@@ -165,5 +165,12 @@ namespace ACE.Server.Network.GameAction
         AutonomousPosition                   = 0xF753,
         ApplyVisualEffect                    = 0xF755,
         JumpNonAutonomous                    = 0xF7C9,
+
+        // HBV1 vehicles (holtburger custom, additive). Vanilla ACE only warns on these; this fork handles them
+        // when the vehicles_enabled property is on. Spec: holtburger docs/vehicles-2026-11-01/protocol/.
+        VehicleClientCapabilities            = 0x0900,
+        VehicleBoard                         = 0x0902,
+        VehicleExit                          = 0x0903,
+        VehicleInput                         = 0x0905,
     }
 }

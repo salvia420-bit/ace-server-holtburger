@@ -664,6 +664,9 @@ namespace ACE.Server.WorldObjects
                     var genLoopCount = 0;
                     while (!GenStopSelectProfileConditions)
                     {
+                        // holtburger vehicles fork: continue the power-up next tick (VehicleStreaming.BeginPowerUpSlice)
+                        if (genLoopCount > 0 && Vehicles.VehicleStreaming.PowerUpSliceSpent(this))
+                            return;
                         SelectAProfile();
                         genLoopCount++;
 

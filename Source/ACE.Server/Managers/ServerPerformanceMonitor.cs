@@ -26,6 +26,7 @@ namespace ACE.Server.Managers
             LandblockManager_TickPhysics,
             LandblockManager_TickMultiThreadedWork,
             LandblockManager_TickSingleThreadedWork,
+            VehicleManager_Tick, // holtburger vehicles fork
 
             // These are all found in NetworkManager.DoSessionWork()
             DoSessionWork_TickOutbound,
@@ -296,7 +297,7 @@ namespace ACE.Server.Managers
             AddMonitorOutputToStringBuilder(monitors5m[(int)MonitorType.UpdateGameWorld_Entire].EventHistory, monitors1h[(int)MonitorType.UpdateGameWorld_Entire].EventHistory, monitors24h[(int)MonitorType.UpdateGameWorld_Entire].EventHistory, MonitorType.UpdateGameWorld_Entire.ToString(), sb);
 
             sb.Append($"Calls from WorldManager.UpdateGameWorld(){'\n'}");
-            for (int i = (int)MonitorType.LandblockManager_TickPhysics; i <= (int)MonitorType.LandblockManager_TickSingleThreadedWork; i++)
+            for (int i = (int)MonitorType.LandblockManager_TickPhysics; i <= (int)MonitorType.VehicleManager_Tick; i++)
                 AddMonitorOutputToStringBuilder(monitors5m[i].EventHistory, monitors1h[i].EventHistory, monitors24h[i].EventHistory, ((MonitorType)i).ToString(), sb);
 
             if (IsRunningCumulative)

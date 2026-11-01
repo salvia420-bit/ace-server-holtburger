@@ -523,6 +523,9 @@ namespace ACE.Server.WorldObjects
 
         public void LogOut_Inner(bool clientSessionTerminatedAbruptly = false)
         {
+            // holtburger vehicles fork: a seated / falling player is put on the ground first (never saved in the air)
+            Vehicles.VehicleManager.OnPlayerLogout(this);
+
             IsBusy = true;
             IsLoggingOut = true;
 

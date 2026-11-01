@@ -15,6 +15,10 @@ namespace ACE.Server.Network.GameAction.Actions
         {
             //Console.WriteLine($"{session.Player.Name}.AutoPos");
 
+            // holtburger vehicles fork: the server owns a seated / falling player's position
+            if (Vehicles.VehicleManager.IsSeated(session.Player) || Vehicles.VehicleBailout.IsFalling(session.Player))
+                return;
+
             var position = new Position(message.Payload);
 
             var instanceTimestamp = message.Payload.ReadUInt16();

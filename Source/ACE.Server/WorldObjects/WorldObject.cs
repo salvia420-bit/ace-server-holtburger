@@ -103,16 +103,20 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         protected WorldObject(Weenie weenie, ObjectGuid guid)
         {
+            var wT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: creation cost split
             Weenie = weenie;
             Biota = ACE.Entity.Adapter.WeenieConverter.ConvertToBiota(weenie, guid.Full, false, true);
             Guid = guid;
+            var wT1 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             InitializePropertyDictionaries();
             SetEphemeralValues();
+            var wT2 = System.Diagnostics.Stopwatch.GetTimestamp();
             InitializeGenerator();
             InitializeHeartbeats();
 
             CreationTimestamp = (int)Time.GetUnixTime();
+            Vehicles.WorldTickMonitor.NoteBaseCtor(wT0, wT1, wT2, System.Diagnostics.Stopwatch.GetTimestamp());
         }
 
         /// <summary>

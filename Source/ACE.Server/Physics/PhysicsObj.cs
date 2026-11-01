@@ -2385,8 +2385,22 @@ namespace ACE.Server.Physics
             // handle self
             if (IsPlayer)
             {
-                var newlyVisible = handle_visible_cells();
-                enqueue_objs(newlyVisible);
+                // holtburger vehicles fork: time a wide-sight pilot's visibility work (gather+admit / CreateObjects)
+                if (ObjMaint.SightRings > 1)
+                {
+                    var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var newlyVisible = handle_visible_cells();
+                    var t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    enqueue_objs(newlyVisible);
+                    var t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    Vehicles.VehicleManager.NoteVisibilityCost((t1 - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                        (t2 - t1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, newlyVisible.Count);
+                }
+                else
+                {
+                    var newlyVisible = handle_visible_cells();
+                    enqueue_objs(newlyVisible);
+                }
             }
             else
             {

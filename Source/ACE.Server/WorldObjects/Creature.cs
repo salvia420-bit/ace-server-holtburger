@@ -88,11 +88,13 @@ namespace ACE.Server.WorldObjects
 
         private void SetEphemeralValues()
         {
+            var cT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: creation cost split
             CombatMode = CombatMode.NonCombat;
             DamageHistory = new DamageHistory(this);
 
             if (!(this is Player))
                 GenerateNewFace();
+            var cT1 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             // If any of the vitals don't exist for this biota, one will be created automatically in the CreatureVital ctor
             Vitals[PropertyAttribute2nd.MaxHealth] = new CreatureVital(this, PropertyAttribute2nd.MaxHealth);
@@ -117,17 +119,21 @@ namespace ACE.Server.WorldObjects
             if (Mana.Current <= 0)
                 Mana.Current = Mana.MaxValue;
 
+            var cT2 = System.Diagnostics.Stopwatch.GetTimestamp(); long cT3 = cT2, cT4 = cT2, cT5 = cT2;
             if (!(this is Player))
             {
                 GenerateWieldList();
 
                 EquipInventoryItems();
+                cT3 = System.Diagnostics.Stopwatch.GetTimestamp();
 
                 GenerateWieldedTreasure();
 
                 EquipInventoryItems();
+                cT4 = System.Diagnostics.Stopwatch.GetTimestamp();
 
                 GenerateInventoryTreasure();
+                cT5 = System.Diagnostics.Stopwatch.GetTimestamp();
 
                 // TODO: fix tod data
                 Health.Current = Health.MaxValue;
@@ -140,6 +146,7 @@ namespace ACE.Server.WorldObjects
             CurrentMotionState = new Motion(MotionStance.NonCombat, MotionCommand.Ready);
 
             selectedTargets = new Dictionary<uint, WorldObjectInfo>();
+            Vehicles.WorldTickMonitor.NoteCreatureCtor(cT0, cT1, cT2, cT3, cT4, cT5, System.Diagnostics.Stopwatch.GetTimestamp());
         }
 
         // verify logic

@@ -106,5 +106,14 @@ namespace ACE.Server.Network.GameEvent
         MagicPurgeBadEnchantments              = 0x0312,
         SendClientContractTrackerTable         = 0x0314,
         SendClientContractTracker              = 0x0315,
+
+        // HBV1 vehicles (holtburger custom, additive, capability-gated; sent only to sessions that asked).
+        // Spec: holtburger apps/holtburger-web/docs/vehicles-2026-11-01/protocol/vehicles.protocol.xml
+        VehicleCapabilitiesAck                 = 0x0900,
+        VehicleProfile                         = 0x0901,
+        VehicleSeat                            = 0x0904,
+        VehicleState                           = 0x0906,
+        VehicleFire                            = 0x0907,
+        VehicleEvent                           = 0x0908,
     }
 }

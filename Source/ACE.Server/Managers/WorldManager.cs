@@ -354,23 +354,28 @@ namespace ACE.Server.Managers
                 */
 
                 worldTickTimer.Restart();
+                Vehicles.WorldTickMonitor.Begin(); // holtburger vehicles fork: world-tick stall monitor (vehicles only)
 
                 ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.PlayerManager_Tick);
                 PlayerManager.Tick();
                 ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.PlayerManager_Tick);
+                Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Players);
 
                 ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.NetworkManager_InboundClientMessageQueueRun);
                 NetworkManager.InboundMessageQueue.RunActions();
                 ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.NetworkManager_InboundClientMessageQueueRun);
+                Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Inbound);
 
                 // This will consist of PlayerEnterWorld actions, as well as other game world actions that require thread safety
                 ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.actionQueue_RunActions);
                 ActionQueue.RunActions();
                 ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.actionQueue_RunActions);
+                Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Actions);
 
                 ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.DelayManager_RunActions);
                 DelayManager.RunActions();
                 ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.DelayManager_RunActions);
+                Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Delay);
 
                 ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.UpdateGameWorld);
                 var gameWorldUpdated = UpdateGameWorld();
@@ -379,6 +384,8 @@ namespace ACE.Server.Managers
                 ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.NetworkManager_DoSessionWork);
                 int sessionCount = NetworkManager.DoSessionWork();
                 ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.NetworkManager_DoSessionWork);
+                Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Sessions);
+                Vehicles.WorldTickMonitor.End();
 
                 ServerPerformanceMonitor.Tick();
 
@@ -408,9 +415,18 @@ namespace ACE.Server.Managers
             ServerPerformanceMonitor.RestartCumulativeEvents();
             ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.UpdateGameWorld_Entire);
 
+            // holtburger vehicles fork (DESIGN §4.2): place vehicles and their pilots BEFORE landblock physics and
+            // visibility run. A no-op while no vehicle exists (vehicles_enabled off = none can be spawned).
+            ServerPerformanceMonitor.RestartEvent(ServerPerformanceMonitor.MonitorType.VehicleManager_Tick);
+            Vehicles.VehicleManager.Tick();
+            Vehicles.VehicleBailout.Tick();
+            ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.VehicleManager_Tick);
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Vehicles);
+
             LandblockManager.Tick(Timers.PortalYearTicks);
 
             HouseManager.Tick();
+            Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Houses);
 
             ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.UpdateGameWorld_Entire);
             ServerPerformanceMonitor.RegisterCumulativeEvents();

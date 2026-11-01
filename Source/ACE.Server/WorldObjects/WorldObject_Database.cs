@@ -142,6 +142,10 @@ namespace ACE.Server.WorldObjects
             if (!Guid.IsDynamic())
                 return false;
 
+            // holtburger vehicles fork: demo vehicles are spawned by command and never persisted
+            if (this is Vehicles.Vehicle)
+                return false;
+
             if (BiotaOriginatedFromOrHasBeenSavedToDatabase())
                 return true;
 

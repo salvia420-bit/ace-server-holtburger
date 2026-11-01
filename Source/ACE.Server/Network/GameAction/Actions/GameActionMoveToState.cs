@@ -16,6 +16,9 @@ namespace ACE.Server.Network.GameAction.Actions
 
             if (session.Player.PKLogout) return;
 
+            // holtburger vehicles fork: the server owns a seated / falling player's position and motion
+            if (Vehicles.VehicleManager.IsSeated(session.Player) || Vehicles.VehicleBailout.IsFalling(session.Player)) return;
+
             var moveToState = new MoveToState(session.Player, message.Payload);
             session.Player.CurrentMoveToState = moveToState;
 

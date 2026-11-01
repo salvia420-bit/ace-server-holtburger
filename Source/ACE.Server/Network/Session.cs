@@ -33,6 +33,12 @@ namespace ACE.Server.Network
 
         public uint GameEventSequence { get; set; }
 
+        /// <summary>
+        /// holtburger vehicles (HBV1): capability bits this session asked for AND the server granted
+        /// (VehicleWire.CapObserve / CapPilot / CapDatPatch). 0 = a standard client: it is never sent a vehicle message.
+        /// </summary>
+        public uint VehicleCapabilities { get; set; }
+
         public SessionState State { get; set; }
 
 

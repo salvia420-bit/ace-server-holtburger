@@ -1,0 +1,381 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Entity.Models;
+using ACE.Server.Entity;
+using ACE.Server.Network.GameMessages.Messages;
+using ACE.Server.WorldObjects;
+
+using Position = ACE.Entity.Position;
+
+namespace ACE.Server.Vehicles
+{
+    /// <summary>
+    /// Pilot input queue (DESIGN.md §4.3): the server consumes one input per step, in sequence order, never waiting.
+    /// A missing input is substituted with the last one and its sequence number is consumed (a late copy is then
+    /// dropped), so the ack always means "the state after step N of the pilot's inputs".
+    /// </summary>
+    public sealed class PilotInputQueue
+    {
+        readonly SortedDictionary<uint, VehicleInputFrame> pending = new SortedDictionary<uint, VehicleInputFrame>();
+
+        public bool Started;
+        public uint LastConsumedSeq;
+        public VehicleInputFrame Last;
+        public DateTime LastReceivedUtc = DateTime.MinValue;
+
+        // counters
+        public long Received, Duplicates, LateDropped, Substituted, Reanchors, Overflow;
+
+        /// <summary>Frames buffered and not yet consumed.</summary>
+        public int Depth => pending.Count;
+
+        public uint NewestSeq;
+
+        /// <summary>Jitter buffer: wait for this many frames before the first consume.</summary>
+        public const int StartDepth = 2;
+        /// <summary>Above this depth the manager runs a catch-up step.</summary>
+        public const int HighWater = 4;
+        /// <summary>
+        /// Above this depth the oldest frames are dropped (bounded latency). Dropping SKIPS sequence numbers the server
+        /// never stepped (the pilot then sees an N-step correction), so it is only a guard against a client that sends
+        /// faster than real time; a burst after a client stall is absorbed and repaid as step debt instead.
+        /// </summary>
+        public const int MaxDepth = 150;
+        /// <summary>A frame this far behind the consumed sequence means the client stalled: re-anchor on it.</summary>
+        public const uint ReanchorGap = 45;
+
+        public void Add(VehicleInput msg, DateTime nowUtc)
+        {
+            LastReceivedUtc = nowUtc;
+            foreach (var f in msg.Frames)
+            {
+                Received++;
+                if (f.Seq > NewestSeq) NewestSeq = f.Seq;
+                if (Started && f.Seq <= LastConsumedSeq)
+                {
+                    if (LastConsumedSeq - f.Seq > ReanchorGap && f.Seq == msg.Frames[0].Seq)
+                    {
+                        // the client fell far behind the server (its tab stalled): re-anchor on its newest frame
+                        pending.Clear();
+                        LastConsumedSeq = f.Seq - 1;
+                        pending[f.Seq] = f;
+                        Reanchors++;
+                    }
+                    else if (LastConsumedSeq - f.Seq <= 2)
+                        Duplicates++; // redundant copy
+                    else
+                        LateDropped++;
+                    continue;
+                }
+                if (pending.ContainsKey(f.Seq))
+                {
+                    Duplicates++;
+                    continue;
+                }
+                pending[f.Seq] = f;
+            }
+            while (pending.Count > MaxDepth)
+            {
+                using var e = pending.Keys.GetEnumerator();
+                e.MoveNext();
+                var oldest = e.Current;
+                pending.Remove(oldest);
+                Overflow++;
+                if (Started && oldest > LastConsumedSeq) LastConsumedSeq = oldest;
+            }
+        }
+
+        /// <summary>A frame this many sequence numbers past the expected one means the expected one is lost (3× redundancy).</summary>
+        public const uint LostGap = 3;
+
+        /// <summary>
+        /// True when the next step can run on the pilot's own input: the expected frame is buffered, or it is lost
+        /// (newer frames are buffered past the redundancy window, so Next substitutes it), or the jitter buffer filled.
+        /// False = wait (the manager stalls this step and repays it when the frame arrives).
+        /// </summary>
+        public bool HasNext()
+        {
+            if (!Started)
+                return pending.Count >= StartDepth;
+            var expected = LastConsumedSeq + 1;
+            if (pending.ContainsKey(expected))
+                return true;
+            return pending.Count > 0 && NewestSeq >= expected + LostGap;
+        }
+
+        /// <summary>No frame at all for this long: the pilot's client is gone or frozen.</summary>
+        public bool Starving(DateTime nowUtc, double seconds) => (nowUtc - LastReceivedUtc).TotalSeconds > seconds;
+
+        /// <summary>The input for the next step. Substituted = the pilot's frame for this sequence had not arrived.</summary>
+        public VehicleInputFrame Next(out bool substituted)
+        {
+            if (!Started)
+            {
+                if (pending.Count < StartDepth)
+                {
+                    substituted = true;
+                    return Last; // idle (zero) input until the jitter buffer fills
+                }
+                using var e = pending.Keys.GetEnumerator();
+                e.MoveNext();
+                LastConsumedSeq = e.Current - 1;
+                Started = true;
+            }
+            var expected = LastConsumedSeq + 1;
+            if (pending.TryGetValue(expected, out var frame))
+            {
+                pending.Remove(expected);
+                LastConsumedSeq = expected;
+                Last = frame;
+                substituted = false;
+                return frame;
+            }
+            // missing: drop anything older (cannot happen, kept for safety) and substitute
+            LastConsumedSeq = expected;
+            Substituted++;
+            substituted = true;
+            var sub = Last;
+            sub.Seq = expected;
+            Last = sub;
+            return sub;
+        }
+
+        public void Reset()
+        {
+            pending.Clear();
+            Started = false;
+            LastConsumedSeq = 0;
+            NewestSeq = 0;
+            Last = default;
+        }
+    }
+
+    /// <summary>Per-vehicle cost counters (DESIGN.md §4.10).</summary>
+    public sealed class VehicleCosts
+    {
+        public long Steps;
+        public double StepMicrosTotal;
+        public double StepMicrosMax;
+        public long LandblockLoads;
+        public long BytesSent;
+        public long MessagesSent;
+        public long BoltsFired, BoltsHit;
+        public long Corrections; // substituted steps seen by the pilot
+        public double TickMsMax, LastRelocateMs, RelocateMsTotal, RelocateMsMax, LoadMsTotal, LastLoadMs, LoadMsMax;
+        public long Stalls50, Relocations;
+        public long FirstSights, FirstSightsAhead, FirstSightsOver1s;
+        public double PhaseVehicleMs, PhasePilotMs, PhasePilotRelocMonstersMs, PhaseSendMs, PhaseStreamMs;
+        public double FirstSightDistTotal;
+        public readonly List<double> WarnSamples = new List<double>();
+        public readonly Queue<DateTime> RecentLoads = new Queue<DateTime>();
+
+        public int LoadsLast60s(DateTime now)
+        {
+            while (RecentLoads.Count > 0 && (now - RecentLoads.Peek()).TotalSeconds > 60)
+                RecentLoads.Dequeue();
+            return RecentLoads.Count;
+        }
+    }
+
+    /// <summary>
+    /// A vehicle in the world (DESIGN.md §4.1): a standard world object (CreateObject / UpdatePosition with the
+    /// profile's retail stand-in Setup, so every client sees it) whose motion is owned by VehicleManager.
+    /// Not persisted (IsDynamicThatShouldPersistToShard returns false for vehicles).
+    /// </summary>
+    public class Vehicle : WorldObject
+    {
+        /// <summary>Custom weenie class id for vehicles (outside the retail content range; never in the world DB).</summary>
+        public const uint VehicleWeenieClassId = 4_000_001;
+
+        public VehicleProfile Profile { get; private set; }
+        public FlightParams Params { get; private set; }
+        public FlightState State;
+        public uint SimStep;
+        public double StepAccumulator;
+        /// <summary>Steps owed to real time: stalls while the pilot's input had not arrived, repaid when it does.</summary>
+        public int StepDebt;
+        public long Stalls, CatchUps;
+        public uint[] SeatOccupants;
+        public readonly PilotInputQueue Input = new PilotInputQueue();
+        public bool LastStepSubstituted;
+        public int Ammo;
+        public double FireAccumulator;
+        public DateTime ReloadAtUtc = DateTime.MinValue;
+        public uint FireSeed = 0x9E3779B9;
+        public float VCap;
+        public bool BackPressure;
+        /// <summary>The speed cap back-pressure imposes (float.MaxValue = none).</summary>
+        public float BackPressureCap = float.MaxValue;
+        public readonly VehicleStreamState Stream = new VehicleStreamState();
+        public DateTime KeepAliveUtc = DateTime.MinValue;
+        public DateTime RetailChatCheckUtc = DateTime.MinValue;
+        /// <summary>An exit requested during Landing (completed when the vehicle parks).</summary>
+        public uint ExitPending;
+        public Player PendingUnseat;
+        public DateTime SpawnedUtc = DateTime.UtcNow;
+        public DateTime ModeSinceUtc = DateTime.UtcNow;
+        public uint SpawnedBy;
+        public readonly VehicleCosts Costs = new VehicleCosts();
+        /// <summary>Fractional send accumulators (pilot 20 Hz, observers 10 Hz, standard UpdatePosition 10 Hz).</summary>
+        public double PilotStateAcc, ObserverStateAcc, UpdatePosAcc;
+        /// <summary>Sessions that were sent this vehicle's profile (guid → true).</summary>
+        public readonly HashSet<uint> ProfileSentTo = new HashSet<uint>();
+
+        public Vehicle(Weenie weenie, ObjectGuid guid, VehicleProfile profile) : base(weenie, guid)
+        {
+            Profile = profile;
+            Params = FlightParams.FromProfile(profile);
+            SeatOccupants = new uint[Math.Max(1, profile.Seats.Count)];
+            Ammo = profile.Weapons.Count > 0 ? (int)profile.Weapons[0].Magazine : 0;
+            State.Mode = VehicleMode.Parked;
+        }
+
+        /// <summary>Builds the in-memory weenie for a vehicle of this profile (Generic, stuck, ethereal, no gravity).</summary>
+        public static Weenie BuildWeenie(VehicleProfile p)
+        {
+            var w = new Weenie
+            {
+                WeenieClassId = VehicleWeenieClassId,
+                ClassName = "hbvehicle_" + p.Key.Replace('-', '_'),
+                WeenieType = WeenieType.Generic,
+                PropertiesBool = new Dictionary<PropertyBool, bool>
+                {
+                    [PropertyBool.Stuck] = true,
+                    [PropertyBool.Attackable] = false,
+                    [PropertyBool.Ethereal] = true,
+                    [PropertyBool.IgnoreCollisions] = true,
+                    [PropertyBool.ReportCollisions] = false,
+                    [PropertyBool.GravityStatus] = false,
+                },
+                PropertiesDID = new Dictionary<PropertyDataId, uint>
+                {
+                    [PropertyDataId.Setup] = p.StandInSetup,
+                    [PropertyDataId.Icon] = 0x06003711, // the Drudge Balloon's icon
+                },
+                PropertiesFloat = new Dictionary<PropertyFloat, double>
+                {
+                    [PropertyFloat.DefaultScale] = p.StandInScale,
+                    [PropertyFloat.UseRadius] = 6.0,
+                    // never rot: ACE decays dynamic world objects without a TimeToRot after a few minutes
+                    [PropertyFloat.TimeToRot] = -1.0,
+                },
+                PropertiesInt = new Dictionary<PropertyInt, int>
+                {
+                    [PropertyInt.ItemType] = (int)ItemType.Misc,
+                    [PropertyInt.ItemUseable] = (int)Usable.Remote,
+                    [PropertyInt.ShowableOnRadar] = (int)ACE.Entity.Enum.RadarBehavior.ShowAlways,
+                    [PropertyInt.RadarBlipColor] = (int)ACE.Entity.Enum.RadarColor.Yellow,
+                    [PropertyInt.Value] = 0,
+                    [PropertyInt.EncumbranceVal] = 0,
+                },
+                PropertiesString = new Dictionary<PropertyString, string>
+                {
+                    [PropertyString.Name] = p.DisplayName,
+                    [PropertyString.Use] = "A holtburger-web vehicle. Board it from a capable client.",
+                },
+            };
+            return w;
+        }
+
+        public uint Pilot => SeatOccupants.Length > 0 ? SeatOccupants[0] : 0;
+
+        public bool IsParked => State.Mode == VehicleMode.Parked;
+
+        // ------------------------------------------------------------ geometry
+
+        public static Quaternion Orientation(double heading, double pitch, double bank)
+        {
+            var qYaw = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, (float)-heading);
+            var qPitch = Quaternion.CreateFromAxisAngle(Vector3.UnitX, (float)pitch);
+            var qRoll = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)bank);
+            return Quaternion.Normalize(qYaw * qPitch * qRoll);
+        }
+
+        public static Quaternion YawOnly(double heading) => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, (float)-heading);
+
+        /// <summary>Global AC metres → a landblock-local outdoor Position (cell = the outdoor land cell).</summary>
+        public static Position ToPosition(double gx, double gy, double gz, Quaternion rot)
+        {
+            var lbX = (int)Math.Floor(gx / 192.0);
+            var lbY = (int)Math.Floor(gy / 192.0);
+            lbX = Math.Clamp(lbX, 0, 255);
+            lbY = Math.Clamp(lbY, 0, 255);
+            var lx = (float)(gx - lbX * 192.0);
+            var ly = (float)(gy - lbY * 192.0);
+            lx = Math.Clamp(lx, 0.0f, 191.999f);
+            ly = Math.Clamp(ly, 0.0f, 191.999f);
+            var cellX = (uint)(lx / 24.0f);
+            var cellY = (uint)(ly / 24.0f);
+            var cell = ((uint)lbX << 24) | ((uint)lbY << 16) | (cellX * 8 + cellY + 1);
+            return new Position(cell, lx, ly, (float)gz, rot.X, rot.Y, rot.Z, rot.W);
+        }
+
+        public static (double x, double y, double z) ToGlobal(Position p)
+        {
+            var x = (p.Cell >> 24) * 192.0 + p.PositionX;
+            var y = ((p.Cell >> 16) & 0xFF) * 192.0 + p.PositionY;
+            return (x, y, p.PositionZ);
+        }
+
+        public Quaternion CurrentOrientation => Orientation(State.Heading, State.Pitch, State.Bank);
+
+        /// <summary>A point in the vehicle frame (x right, y forward, z up) in world coordinates.</summary>
+        public (double x, double y, double z) LocalToWorld(Vector3 local)
+        {
+            var v = Vector3.Transform(local, CurrentOrientation);
+            return (State.X + v.X, State.Y + v.Y, State.Z + v.Z);
+        }
+
+        public Position SeatPosition(int seat)
+        {
+            var off = seat < Profile.Seats.Count ? Profile.Seats[seat].Offset : Vector3.Zero;
+            var (x, y, z) = LocalToWorld(off);
+            return ToPosition(x, y, z, YawOnly(State.Heading));
+        }
+
+        public Position VehiclePosition() => ToPosition(State.X, State.Y, State.Z, CurrentOrientation);
+
+        public Vector3 WorldVelocity()
+        {
+            var (vx, vy, vz) = FlightModel.Velocity(State, Params);
+            return new Vector3((float)vx, (float)vy, (float)vz);
+        }
+
+        public VehicleStateMsg BuildStateMsg(bool pilotCopy)
+        {
+            var pos = VehiclePosition();
+            byte flags = 0;
+            if (pilotCopy) flags |= VehicleStateMsg.FlagPilotCopy;
+            if (pilotCopy && LastStepSubstituted) flags |= VehicleStateMsg.FlagInputSubstituted;
+            if (BackPressure) flags |= VehicleStateMsg.FlagBackPressure;
+            return new VehicleStateMsg
+            {
+                Vehicle = Guid.Full,
+                Step = SimStep,
+                AckInputSeq = pilotCopy ? Input.LastConsumedSeq : 0,
+                Cell = pos.Cell,
+                Position = pos.Pos,
+                Heading = (float)State.Heading,
+                Pitch = (float)State.Pitch,
+                Bank = (float)State.Bank,
+                Speed = (float)State.Speed,
+                VCap = VCap,
+                Ammo = (ushort)Math.Clamp(Ammo, 0, ushort.MaxValue),
+                Mode = (byte)State.Mode,
+                Flags = flags,
+            };
+        }
+
+        public override void ActOnUse(WorldObject activator)
+        {
+            // Retail clients (and holtburger-web without ?vehicles) Use the stand-in: explain, never board.
+            if (activator is Player player)
+                VehicleManager.HandleRetailUse(player, this);
+        }
+    }
+}

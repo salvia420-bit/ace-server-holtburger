@@ -38,6 +38,11 @@
   </ItemGroup>
 
     <ItemGroup>
+      <!-- holtburger vehicles: shared HBV1 byte fixtures + flight-model golden trajectories (copies; see Vehicles/README.md) -->
+      <None Update="Vehicles\*.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <ItemGroup>
       <None Include="..\..\LICENSE">
         <Pack>True</Pack>
         <PackagePath></PackagePath>

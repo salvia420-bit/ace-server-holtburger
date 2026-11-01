@@ -351,6 +351,21 @@ namespace ACE.Server.Physics.Common
                 // and envcells seen from outside (all buildings)
                 var visibleObjs = PhysicsObj.CurLandblock.GetServerObjects(true);
 
+                // holtburger vehicles fork: a pilot's wider first sight also searches the loaded ring-2 landblocks (5×5)
+                if (SightRings > 1)
+                {
+                    var lbx = (int)(PhysicsObj.CurLandblock.ID >> 24);
+                    var lby = (int)((PhysicsObj.CurLandblock.ID >> 16) & 0xFF);
+                    for (var dx = -2; dx <= 2; dx++)
+                        for (var dy = -2; dy <= 2; dy++)
+                        {
+                            if (Math.Abs(dx) < 2 && Math.Abs(dy) < 2) continue;
+                            var lb = ACE.Server.Managers.LandblockManager.GetLoadedLandblock(lbx + dx, lby + dy);
+                            if (lb != null && !lb.Initializing && lb.PhysicsLandblock != null)
+                                visibleObjs.AddRange(lb.PhysicsLandblock.ServerObjects);
+                        }
+                }
+
                 return ApplyFilter(visibleObjs, type).Where(i => i.ID != PhysicsObj.ID && (!(i.CurCell is EnvCell indoors) || indoors.SeenOutside)).ToList();
             }
             finally
@@ -423,6 +438,30 @@ namespace ACE.Server.Physics.Common
         public static float InitialClamp_DistSq = InitialClamp_Dist * InitialClamp_Dist;
 
         /// <summary>
+        /// holtburger vehicles fork (DESIGN §4.6): this observer's first-sight radius. ACE's static 112.5 m for everyone,
+        /// except seated vehicle pilots (VehicleManager.SightRadius). Beyond 112.5 m only landmarks are admitted
+        /// (creatures and players, vehicles, portals, lifestones, doors) — never ground items or corpses.
+        /// </summary>
+        public float SightRadiusSq = InitialClamp_DistSq;
+
+        /// <summary>Landblock rings searched for first sight outdoors: 1 = ACE's 3×3; 2 = 5×5 (pilots beyond 192 m).</summary>
+        public int SightRings = 1;
+
+        public void SetSightRadius(float radius)
+        {
+            var r = Math.Max(InitialClamp_Dist, radius);
+            SightRadiusSq = r * r;
+            SightRings = r > InitialClamp_Dist + 1f ? 2 : 1;
+        }
+
+        public static bool IsSightLandmark(PhysicsObj obj)
+        {
+            var wo = obj.WeenieObj?.WorldObject;
+            return wo is ACE.Server.WorldObjects.Creature || wo is ACE.Server.WorldObjects.Portal || wo is ACE.Server.WorldObjects.Lifestone
+                || wo is ACE.Server.WorldObjects.Door || wo is ACE.Server.Vehicles.Vehicle;
+        }
+
+        /// <summary>
         /// Adds an object to the list of visible objects
         /// only maintained for players
         /// </summary>
@@ -439,7 +478,10 @@ namespace ACE.Server.Physics.Common
                 {
                     var distSq = PhysicsObj.Position.Distance2DSquared(obj.Position);
 
-                    if (distSq > InitialClamp_DistSq)
+                    if (distSq > SightRadiusSq)
+                        return false;
+                    // holtburger vehicles fork: beyond ACE's radius (pilots only) landmarks only
+                    if (distSq > InitialClamp_DistSq && !IsSightLandmark(obj))
                         return false;
                 }
 
@@ -461,6 +503,10 @@ namespace ACE.Server.Physics.Common
         /// Add a list of visible objects - maintains both known and visible objects
         /// only maintained for players
         /// </summary>
+        /// <summary>holtburger vehicles fork: newly visible objects admitted per call for a wide-sight pilot (nearest first).</summary>
+        public const int WideSightNewPerCall = 24;
+        public static long WideSightDeferred;
+
         public List<PhysicsObj> AddVisibleObjects(ICollection<PhysicsObj> objs)
         {
             rwLock.EnterWriteLock();
@@ -468,10 +514,28 @@ namespace ACE.Server.Physics.Common
             {
                 var visibleAdded = new List<PhysicsObj>();
 
-                foreach (var obj in objs)
+                // holtburger vehicles fork: a pilot's 350 m first sight can make a whole town visible in one cell change;
+                // admit the nearest few per call (the rest are candidates again at the next cell change, ~0.2 s later
+                // at 400 km/h) so one call never builds a hundred CreateObjects on the world thread
+                IEnumerable<PhysicsObj> order = objs;
+                var budget = int.MaxValue;
+                if (SightRings > 1)
                 {
+                    budget = WideSightNewPerCall;
+                    order = objs.OrderBy(o => PhysicsObj.Position.Distance2DSquared(o.Position));
+                }
+                foreach (var obj in order)
+                {
+                    if (budget <= 0)
+                    {
+                        if (!VisibleObjects.ContainsKey(obj.ID)) WideSightDeferred++;
+                        continue;
+                    }
                     if (AddVisibleObject(obj))
+                    {
                         visibleAdded.Add(obj);
+                        budget--;
+                    }
                 }
 
                 RemoveObjectsToBeDestroyed(objs);

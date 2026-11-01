@@ -473,6 +473,9 @@ namespace ACE.Server.WorldObjects
         {
             if (Invincible || IsDead) return 0;
 
+            // holtburger vehicles fork: the seated pilot takes no damage in the demo (vehicle hull HP comes later)
+            if (Vehicles.VehicleManager.IsSeated(this)) return 0;
+
             if (source is Creature creatureAttacker)
                 SetCurrentAttacker(creatureAttacker);
 

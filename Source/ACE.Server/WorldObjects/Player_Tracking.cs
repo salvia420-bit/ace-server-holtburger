@@ -59,7 +59,20 @@ namespace ACE.Server.WorldObjects
             if (worldObject.Visibility && !Adminvision)
                 return;
 
+            // holtburger vehicles fork: a seated pilot's CreateObjects are timed per object (M3 stall diagnosis)
+            var seatedPilot = Vehicles.VehicleManager.IsSeated(this);
+            var tco = seatedPilot ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
             Session.Network.EnqueueSend(new GameMessageCreateObject(worldObject, Adminvision, Adminvision));
+
+            // holtburger vehicles fork: capable sessions also get the vehicle's profile / seats / state
+            if (worldObject is Vehicles.Vehicle)
+                Vehicles.VehicleManager.OnTracked(this, worldObject);
+            else if (seatedPilot)
+            {
+                Vehicles.VehicleManager.NoteCreateObjectCost(worldObject, tco);
+                Vehicles.VehicleManager.OnFirstSight(this, worldObject);
+            }
 
             //Console.WriteLine($"Player {Name} - TrackObject({worldObject.Name})");
 

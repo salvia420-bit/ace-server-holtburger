@@ -1,0 +1,959 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Numerics;
+using System.Text;
+
+using log4net;
+
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Server.Entity;
+using ACE.Server.Managers;
+using ACE.Server.Network;
+using ACE.Server.Network.GameEvent.Events;
+using ACE.Server.Network.GameMessages;
+using ACE.Server.Network.GameMessages.Messages;
+using ACE.Server.Physics;
+using ACE.Server.WorldObjects;
+
+using Position = ACE.Entity.Position;
+
+namespace ACE.Server.Vehicles
+{
+    /// <summary>
+    /// The vehicle registry and simulation ("what is coming at the server", DESIGN.md §4.2).
+    ///
+    /// Ticked from WorldManager.UpdateGameWorld right BEFORE LandblockManager.Tick, on the world thread, so vehicles and
+    /// their pilots are placed before landblock physics and visibility run. Fixed 30 Hz steps (accumulator, catch-up
+    /// capped). Everything here runs on the world thread: game-action handlers (inbound queue), the tick and the
+    /// in-game commands. Behind the vehicles_enabled server property: off = no vehicle can be spawned and every HBV1
+    /// action is ignored.
+    /// </summary>
+    public static class VehicleManager
+    {
+        static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
+
+        public const ushort SimHz = FlightModel.SimHz;
+        const double Dt = FlightModel.Dt;
+        const int MaxStepsPerTick = 8;
+        /// <summary>VehicleState rates (DESIGN §5): pilot 20 Hz, capable observers 10 Hz; standard UpdatePosition 10 Hz.</summary>
+        const double PilotStateHz = 20.0, ObserverStateHz = 10.0, UpdatePositionHz = 10.0;
+        const double BoardDistance = 8.0;
+        const double InputTimeoutSeconds = 3.0;
+        const double CrashedDespawnSeconds = 10.0;
+        /// <summary>A vehicle tick longer than this is a world-thread stall caused by a vehicle (M3 criterion: none).</summary>
+        const double StallWarnMs = 50.0;
+
+        static readonly Dictionary<uint, Vehicle> vehicles = new Dictionary<uint, Vehicle>();
+        /// <summary>player guid → (vehicle guid, seat)</summary>
+        static readonly Dictionary<uint, (uint vehicle, int seat)> seated = new Dictionary<uint, (uint, int)>();
+        static readonly Stopwatch clock = Stopwatch.StartNew();
+        static double lastTickSeconds;
+
+        // global counters
+        public static long TotalSteps, TotalLandblockLoads, BackPressureEvents;
+        public static double LastTickMicros, MaxTickMicros;
+
+        public static bool Enabled => PropertyManager.GetBool("vehicles_enabled", false).Item;
+        public static float SpeedCap => (float)PropertyManager.GetDouble("vehicle_speed_cap", 69.0).Item;
+        /// <summary>First-sight radius for seated pilots (M3; 112.5 = ACE's own). Landmarks only beyond 112.5 m.</summary>
+        public static float SightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_sight_radius", 112.5).Item);
+
+        public static int Count => vehicles.Count;
+        public static IEnumerable<Vehicle> All => vehicles.Values;
+
+        public static Vehicle Get(uint guid) => vehicles.TryGetValue(guid, out var v) ? v : null;
+
+        public static bool IsSeated(Player player) => player != null && seated.ContainsKey(player.Guid.Full);
+
+        public static Vehicle VehicleOf(Player player) =>
+            player != null && seated.TryGetValue(player.Guid.Full, out var s) ? Get(s.vehicle) : null;
+
+        static bool HasCap(Session session, uint cap) => session != null && (session.VehicleCapabilities & cap) != 0;
+
+        // ================================================================ tick
+
+        public static void Tick()
+        {
+            LandblockManager.WorldThreadId = Environment.CurrentManagedThreadId;
+            CoWindowWorstMs = 0;
+            CoWindowWorstDesc = "";
+            if (!warmupStarted && Enabled)
+                StartWarmup();
+            VehicleStreaming.ResetBringUpBudget();
+            VehicleStreaming.BeginTick();
+            InVehicleTick = true;
+            try
+            {
+                TickInner();
+            }
+            finally
+            {
+                InVehicleTick = false;
+            }
+        }
+
+        /// <summary>True on the world thread while VehicleManager.Tick runs (landblock loads then are vehicle-caused).</summary>
+        public static bool InVehicleTick;
+
+        static void TickInner()
+        {
+            var now = clock.Elapsed.TotalSeconds;
+            var elapsed = now - lastTickSeconds;
+            lastTickSeconds = now;
+            if (vehicles.Count == 0)
+                return;
+            // a world stall: the time is NOT dropped — piloted vehicles owe the steps (repaid as catch-up), the others
+            // cap it in TickVehicle
+            if (elapsed > 5.0) elapsed = 5.0;
+
+            var sw = Stopwatch.StartNew();
+            var speedCap = SpeedCap;
+            List<(Vehicle v, string why)> despawn = null;
+
+            foreach (var v in vehicles.Values)
+            {
+                if (v.IsDestroyed || v.PhysicsObj == null)
+                {
+                    (despawn ??= new List<(Vehicle, string)>()).Add((v, v.IsDestroyed ? "world object destroyed" : "physics object gone"));
+                    continue;
+                }
+                v.VCap = v.BackPressure ? Math.Min(speedCap, v.BackPressureCap) : speedCap;
+                var loads0 = v.Costs.LandblockLoads;
+                var gcPause0 = GC.GetTotalPauseDuration();
+                var gc2Count0 = GC.CollectionCount(2);
+                var tv = Stopwatch.GetTimestamp();
+                TickVehicle(v, elapsed);
+                var ms = (Stopwatch.GetTimestamp() - tv) * 1000.0 / Stopwatch.Frequency;
+                if (ms > v.Costs.TickMsMax) v.Costs.TickMsMax = ms;
+                if (ms > StallWarnMs)
+                {
+                    v.Costs.Stalls50++;
+                    log.Warn($"[VEHICLE][STALL] {v.Name} 0x{v.Guid.Full:X8} tick took {ms:0.0} ms (landblock loads {v.Costs.LandblockLoads - loads0}, last load {v.Costs.LastLoadMs:0.0} ms, relocate {v.Costs.LastRelocateMs:0.0} ms; " +
+                        $"phases: vehicle {v.Costs.PhaseVehicleMs:0.0}, pilot {v.Costs.PhasePilotMs:0.0} (reloc+monsters {v.Costs.PhasePilotRelocMonstersMs:0.0}; last visibility gather+admit {VisLastHandleMs:0.0} / CreateObjects {VisLastEnqueueMs:0.0} for {VisLastNew}; worst object this tick {CoWindowWorstMs:0.0} ms {CoWindowWorstDesc}; lock waits max {LandblockManager.LockWaitMaxMs:0.0} ms {LandblockManager.LockWaitMaxWhat}), send {v.Costs.PhaseSendMs:0.0}, streaming {v.Costs.PhaseStreamMs:0.0} ms; GC pauses during the tick {(GC.GetTotalPauseDuration() - gcPause0).TotalMilliseconds:0.0} ms, gen2 +{GC.CollectionCount(2) - gc2Count0}) at {v.Location.ToLOCString()}");
+                }
+                if (v.State.Mode == VehicleMode.Crashed && (DateTime.UtcNow - v.ModeSinceUtc).TotalSeconds >= CrashedDespawnSeconds)
+                    (despawn ??= new List<(Vehicle, string)>()).Add((v, "crashed"));
+            }
+
+            if (despawn != null)
+                foreach (var (v, why) in despawn)
+                {
+                    if (why != "crashed")
+                        log.Warn($"[VEHICLE] {v.Name} 0x{v.Guid.Full:X8}: {why} outside VehicleManager — despawning");
+                    Despawn(v, why);
+                }
+
+            LastTickMicros = sw.Elapsed.TotalMilliseconds * 1000.0;
+            if (LastTickMicros > MaxTickMicros) MaxTickMicros = LastTickMicros;
+        }
+
+        /// <summary>A piloted vehicle steps only on the pilot's inputs: after this long without any, it steps on its own.</summary>
+        const double StarvationSeconds = 2.5;
+        /// <summary>Steps owed beyond this are forgiven (the pilot's client runs slower than real time).</summary>
+        const int MaxStepDebt = 150;
+        const int MaxCatchUpPerTick = 10;
+
+        static void TickVehicle(Vehicle v, double elapsed)
+        {
+            v.StepAccumulator += elapsed;
+            var budget = (int)(v.StepAccumulator / Dt);
+            v.StepAccumulator -= budget * Dt;
+            if (budget > MaxStepsPerTick)
+            {
+                // a world-thread stall: the steps beyond the cap are owed, not lost (they are repaid as catch-up)
+                v.StepDebt += budget - MaxStepsPerTick;
+                budget = MaxStepsPerTick;
+            }
+
+            var pilot = PilotOf(v);
+            var ran = 0;
+            if (pilot == null || v.State.Mode == VehicleMode.Derelict || v.State.Mode == VehicleMode.Crashed)
+            {
+                // nobody flying: real-time steps, a stall's excess is simply skipped
+                for (var i = 0; i < budget; i++) { StepVehicle(v, pilot); ran++; }
+                v.StepDebt = 0;
+            }
+            else
+            {
+                // Input-driven (decisions log #15): the server's state after step N is a function of the pilot's inputs
+                // up to N only, so the pilot's prediction stays exact. A step whose input has not arrived is STALLED and
+                // owed; it is repaid (up to 3 extra per tick) once the input is there. A client silent for a second
+                // gets real-time steps on its last input (and is re-anchored when it comes back).
+                var now = DateTime.UtcNow;
+                var starving = v.Input.Starving(now, StarvationSeconds);
+                for (var i = 0; i < budget; i++)
+                {
+                    if (starving || v.Input.HasNext()) { StepVehicle(v, pilot); ran++; }
+                    else { v.StepDebt++; v.Stalls++; }
+                }
+                var extra = 0;
+                while (v.StepDebt > 0 && extra < MaxCatchUpPerTick && v.Input.HasNext())
+                {
+                    StepVehicle(v, pilot);
+                    v.StepDebt--;
+                    extra++;
+                    ran++;
+                    v.CatchUps++;
+                }
+                if (v.StepDebt > MaxStepDebt) v.StepDebt = MaxStepDebt;
+                if (starving) v.StepDebt = 0;
+            }
+            // a vehicle keeps its own landblock loaded (ACE unloads landblocks without players after 5 min, which would
+            // destroy a parked vehicle); refreshed every 5 s, this landblock only (no adjacents)
+            if ((DateTime.UtcNow - v.KeepAliveUtc).TotalSeconds > 5)
+            {
+                v.KeepAliveUtc = DateTime.UtcNow;
+                v.CurrentLandblock?.SetActive(true);
+            }
+
+            if (ran == 0)
+                return;
+
+            ApplyToWorld(v, pilot, ran);
+            var ts = Stopwatch.GetTimestamp();
+            VehicleStreaming.Tick(v, pilot);
+            v.Costs.PhaseStreamMs = (Stopwatch.GetTimestamp() - ts) * 1000.0 / Stopwatch.Frequency;
+            if (v.PendingUnseat != null)
+            {
+                var who = v.PendingUnseat;
+                v.PendingUnseat = null;
+                Unseat(v, who, placeOnGround: true);
+            }
+        }
+
+        static void StepVehicle(Vehicle v, Player pilot)
+        {
+            var t0 = Stopwatch.GetTimestamp();
+            FlightInput u = default;
+            var substituted = false;
+            if (v.State.Mode == VehicleMode.Derelict)
+                u = FlightInput.Derelict;
+            else if (pilot != null)
+            {
+                var frame = v.Input.Next(out substituted);
+                u = FlightInput.FromFrame(frame);
+                if ((DateTime.UtcNow - v.Input.LastReceivedUtc).TotalSeconds > InputTimeoutSeconds)
+                {
+                    // the pilot's client went quiet: level the wings, hold the throttle, never fire
+                    u.Pitch = 0; u.Roll = 0; u.Yaw = 0; u.Fire = false; u.Boost = false;
+                }
+            }
+            v.LastStepSubstituted = substituted;
+            if (substituted && v.Input.Started) v.Costs.Corrections++;
+
+            var prevMode = v.State.Mode;
+            FlightModel.Step(ref v.State, u, v.Params, v.VCap, VehicleTerrain.Ground);
+            v.SimStep++;
+
+            if (pilot != null && u.Fire)
+                VehicleWeapons.StepFire(v, pilot);
+            else
+                v.FireAccumulator = 0;
+
+            if (v.State.Mode != prevMode)
+                OnModeChanged(v, prevMode, pilot);
+
+            var micros = (Stopwatch.GetTimestamp() - t0) * 1_000_000.0 / Stopwatch.Frequency;
+            v.Costs.Steps++;
+            v.Costs.StepMicrosTotal += micros;
+            if (micros > v.Costs.StepMicrosMax) v.Costs.StepMicrosMax = micros;
+            TotalSteps++;
+        }
+
+        static void OnModeChanged(Vehicle v, int prevMode, Player pilot)
+        {
+            v.ModeSinceUtc = DateTime.UtcNow;
+            var kind = v.State.Mode switch
+            {
+                VehicleMode.Flight when prevMode == VehicleMode.Takeoff => VehicleEventKind.Takeoff,
+                VehicleMode.Parked => VehicleEventKind.Landed,
+                VehicleMode.Crashed => VehicleEventKind.Crashed,
+                _ => (VehicleEventKind)0,
+            };
+            if (kind != 0)
+                BroadcastEvent(v, kind, pilot?.Guid.Full ?? 0, 0f);
+            if (v.State.Mode == VehicleMode.Crashed)
+                log.Info($"[VEHICLE] {v.Name} 0x{v.Guid.Full:X8} crashed at {v.VehiclePosition().ToLOCString()}");
+            if (v.State.Mode == VehicleMode.Parked && v.ExitPending != 0)
+            {
+                var who = v.ExitPending;
+                v.ExitPending = 0;
+                if (pilot != null && pilot.Guid.Full == who)
+                    v.PendingUnseat = pilot; // after this step's world placement (TickVehicle)
+            }
+        }
+
+        // ================================================================ world placement
+
+        /// <summary>Moves the vehicle object and its pilot after this tick's steps; fans out state messages.</summary>
+        static void ApplyToWorld(Vehicle v, Player pilot, int steps)
+        {
+            var t0 = Stopwatch.GetTimestamp();
+            MoveWorldObject(v, v.VehiclePosition());
+            var t1 = Stopwatch.GetTimestamp();
+            if (pilot != null)
+                MovePilot(v, pilot, v.SeatPosition(0));
+            var t2 = Stopwatch.GetTimestamp();
+            SendStates(v, pilot, steps);
+            var t3 = Stopwatch.GetTimestamp();
+            double Ms(long a, long b) => (b - a) * 1000.0 / Stopwatch.Frequency;
+            v.Costs.PhaseVehicleMs = Ms(t0, t1);
+            v.Costs.PhasePilotMs = Ms(t1, t2);
+            v.Costs.PhaseSendMs = Ms(t2, t3);
+        }
+
+        static void MoveWorldObject(Vehicle v, Position pos)
+        {
+            var prevLb = v.Location.Landblock;
+            if (pos.Landblock != prevLb)
+                EnsureLoaded(pos, v);
+            v.Location = pos;
+            v.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
+            if (pos.Landblock != prevLb)
+                Relocate(v, v);
+        }
+
+        /// <summary>
+        /// Loads the landblock of `pos` and its neighbours (what the relocation would load) up front: set_current_pos
+        /// would otherwise load the landblock inside LScape.get_landcell, unaccounted. With vehicle_preload on they are
+        /// normally loaded already.
+        /// </summary>
+        static void EnsureLoaded(Position pos, Vehicle v)
+        {
+            var id = new LandblockId(pos.Cell | 0xFFFF);
+            var lbx = id.LandblockX;
+            var lby = id.LandblockY;
+            Span<bool> before = stackalloc bool[9];
+            var missing = 0;
+            for (var i = 0; i < 9; i++)
+            {
+                before[i] = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1) != null;
+                if (!before[i]) missing++;
+            }
+            // with off-thread preload a corridor landblock may still be loading on its background task: let it finish
+            // there rather than loading it here (the relocation below would block on the landblock lock anyway)
+            if (missing == 0)
+                return;
+            var t0 = Stopwatch.GetTimestamp();
+            LandblockManager.GetLandblock(id, true);
+            var ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+            var loaded = 0;
+            for (var i = 0; i < 9; i++)
+            {
+                if (before[i]) continue;
+                var lb = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1);
+                if (lb == null) continue;
+                lb.VehicleOnly = true;
+                loaded++;
+            }
+            v.Costs.LandblockLoads += loaded;
+            TotalLandblockLoads += loaded;
+            for (var i = 0; i < loaded; i++) v.Costs.RecentLoads.Enqueue(DateTime.UtcNow);
+            v.Costs.LoadMsTotal += ms;
+            v.Costs.LastLoadMs = ms;
+            if (ms > v.Costs.LoadMsMax) v.Costs.LoadMsMax = ms;
+        }
+
+        /// <summary>
+        /// The pilot's body is slaved to the seat (DESIGN §4.3): ACE's own player machinery follows unchanged —
+        /// cell-change visibility (set_current_pos → handle_visible_cells), landblock relocation, monster awareness.
+        /// No AutonomousPosition is processed for a seated player, so none of ACE's step checks apply here.
+        /// </summary>
+        static void MovePilot(Vehicle v, Player pilot, Position seatPos)
+        {
+            var prevLb = pilot.Location.Landblock;
+            if (seatPos.Landblock != prevLb)
+                EnsureLoaded(seatPos, v);
+            pilot.Location = seatPos;
+            pilot.PhysicsObj.set_current_pos(new Physics.Common.Position(seatPos));
+            var tc = Stopwatch.GetTimestamp();
+            if (seatPos.Landblock != prevLb)
+                Relocate(pilot, v);
+            if (v.SimStep % 6 == 0)
+                pilot.CheckMonsters();
+            v.Costs.PhasePilotRelocMonstersMs = (Stopwatch.GetTimestamp() - tc) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        static void Relocate(WorldObject wo, Vehicle v)
+        {
+            var wasLoaded = LandblockManager.IsLoaded(wo.Location.LandblockId);
+            // which of the 3×3 the relocation (loadAdjacents) is about to load: those become vehicle-only
+            var lbx = wo.Location.LandblockId.LandblockX;
+            var lby = wo.Location.LandblockId.LandblockY;
+            Span<bool> before = stackalloc bool[9];
+            for (var i = 0; i < 9; i++)
+                before[i] = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1) != null;
+            var t0 = Stopwatch.GetTimestamp();
+            LandblockManager.RelocateObjectForPhysics(wo, true);
+            for (var i = 0; i < 9; i++)
+            {
+                if (before[i]) continue;
+                var lb = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1);
+                if (lb != null) lb.VehicleOnly = true;
+            }
+            v.Costs.LastRelocateMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+            v.Costs.RelocateMsTotal += v.Costs.LastRelocateMs;
+            v.Costs.Relocations++;
+            if (v.Costs.LastRelocateMs > v.Costs.RelocateMsMax) v.Costs.RelocateMsMax = v.Costs.LastRelocateMs;
+            if (!wasLoaded)
+            {
+                v.Costs.LandblockLoads++;
+                v.Costs.RecentLoads.Enqueue(DateTime.UtcNow);
+                TotalLandblockLoads++;
+            }
+        }
+
+        /// <summary>Retail indication (DESIGN §5, M5): seconds between two chat lines to the same standard client.</summary>
+        const double RetailChatPerPlayerSeconds = 60.0;
+        const float RetailChatRange = 250f;
+        static readonly Dictionary<uint, DateTime> retailChatAt = new Dictionary<uint, DateTime>();
+        public static bool RetailChat => PropertyManager.GetBool("vehicle_retail_chat", false).Item;
+
+        /// <summary>
+        /// A standard (non-capable) client near a flying vehicle gets one local system line a minute — standard chat,
+        /// no new opcode. Capable clients draw the vehicle and never get it.
+        /// </summary>
+        static void RetailIndication(Vehicle v, List<Player> observers)
+        {
+            if (!RetailChat || (v.State.Mode != VehicleMode.Flight && v.State.Mode != VehicleMode.Derelict))
+                return;
+            var now = DateTime.UtcNow;
+            if ((now - v.RetailChatCheckUtc).TotalSeconds < 2)
+                return;
+            v.RetailChatCheckUtc = now;
+            foreach (var p in observers)
+            {
+                if (p.Session == null || HasCap(p.Session, VehicleWire.CapObserve) || VehicleOf(p) == v)
+                    continue;
+                if (p.Location.DistanceTo(v.Location) > RetailChatRange)
+                    continue;
+                if (retailChatAt.TryGetValue(p.Guid.Full, out var at) && (now - at).TotalSeconds < RetailChatPerPlayerSeconds)
+                    continue;
+                retailChatAt[p.Guid.Full] = now;
+                var text = v.State.Mode == VehicleMode.Derelict
+                    ? $"An empty {v.Name} drops out of the sky."
+                    : $"A {v.Name} roars overhead.";
+                p.Session.Network.EnqueueSend(new GameMessageSystemChat(text, ChatMessageType.Broadcast));
+            }
+        }
+
+        static void SendStates(Vehicle v, Player pilot, int steps)
+        {
+            var observers = v.PhysicsObj.ObjMaint.GetKnownPlayersValuesAsPlayer();
+            RetailIndication(v, observers);
+
+            v.PilotStateAcc += steps * PilotStateHz / SimHz;
+            v.ObserverStateAcc += steps * ObserverStateHz / SimHz;
+            v.UpdatePosAcc += steps * UpdatePositionHz / SimHz;
+
+            if (pilot != null && v.PilotStateAcc >= 1.0)
+            {
+                v.PilotStateAcc = Math.Min(v.PilotStateAcc - 1.0, 1.0);
+                if (HasCap(pilot.Session, VehicleWire.CapObserve))
+                    SendTo(v, pilot.Session, v.BuildStateMsg(true));
+            }
+
+            if (v.ObserverStateAcc >= 1.0)
+            {
+                v.ObserverStateAcc = Math.Min(v.ObserverStateAcc - 1.0, 1.0);
+                VehicleStateMsg msg = null;
+                foreach (var p in observers)
+                {
+                    if (p == pilot || !HasCap(p.Session, VehicleWire.CapObserve)) continue;
+                    msg ??= v.BuildStateMsg(false);
+                    SendTo(v, p.Session, msg);
+                }
+            }
+
+            if (v.UpdatePosAcc >= 1.0)
+            {
+                v.UpdatePosAcc = Math.Min(v.UpdatePosAcc - 1.0, 1.0);
+                var vel = v.WorldVelocity();
+                var grounded = v.State.Mode == VehicleMode.Parked || v.State.Mode == VehicleMode.Crashed;
+                v.EnqueueBroadcast(new GameMessageVehicleUpdatePosition(v, vel, grounded));
+                if (pilot != null)
+                    pilot.EnqueueBroadcast(false, new GameMessageVehicleUpdatePosition(pilot, vel, grounded));
+            }
+        }
+
+        public static void SendTo(Vehicle v, Session session, VehicleS2C msg)
+        {
+            var ev = new GameEventVehicle(session, msg);
+            if (v != null)
+            {
+                v.Costs.BytesSent += ev.Data.Length;
+                v.Costs.MessagesSent++;
+            }
+            session.Network.EnqueueSend(ev);
+        }
+
+        static void BroadcastToCapable(Vehicle v, Func<VehicleS2C> build, Player alsoTo = null)
+        {
+            VehicleS2C msg = null;
+            var sent = new HashSet<uint>();
+            foreach (var p in v.PhysicsObj?.ObjMaint.GetKnownPlayersValuesAsPlayer() ?? new List<Player>())
+            {
+                if (!HasCap(p.Session, VehicleWire.CapObserve)) continue;
+                msg ??= build();
+                SendTo(v, p.Session, msg);
+                sent.Add(p.Guid.Full);
+            }
+            if (alsoTo != null && !sent.Contains(alsoTo.Guid.Full) && HasCap(alsoTo.Session, VehicleWire.CapObserve))
+                SendTo(v, alsoTo.Session, msg ?? build());
+        }
+
+        public static void BroadcastEvent(Vehicle v, VehicleEventKind kind, uint subject, float value, Position at = null, Player alsoTo = null)
+        {
+            var pos = at ?? v.VehiclePosition();
+            BroadcastToCapable(v, () => new VehicleEventMsg
+            {
+                Vehicle = v.Guid.Full, Kind = (uint)kind, Step = v.SimStep, Subject = subject,
+                Cell = pos.Cell, Position = pos.Pos, Value = value,
+            }, alsoTo ?? PilotOf(v));
+        }
+
+        public static void BroadcastFire(Vehicle v, VehicleFireMsg msg) => BroadcastToCapable(v, () => msg, PilotOf(v));
+
+        static void BroadcastSeat(Vehicle v, int seat, Player alsoTo)
+        {
+            BroadcastToCapable(v, () => new VehicleSeatMsg
+            {
+                Vehicle = v.Guid.Full, Seat = (uint)seat, Occupant = v.SeatOccupants[seat],
+                State = v.SeatOccupants[seat] != 0 ? VehicleSeatMsg.StateOccupied : VehicleSeatMsg.StateEmpty,
+            }, alsoTo);
+        }
+
+        /// <summary>Profile + seats + current state, the first time a capable session sees a vehicle.</summary>
+        static void SendIntro(Player player, Vehicle v)
+        {
+            var session = player.Session;
+            if (!HasCap(session, VehicleWire.CapObserve))
+                return;
+            SendTo(v, session, v.Profile.ToMsg(v.Guid.Full, v.VCap > 0 ? v.VCap : SpeedCap, SimHz));
+            for (var i = 0; i < v.SeatOccupants.Length; i++)
+                if (v.SeatOccupants[i] != 0)
+                    SendTo(v, session, new VehicleSeatMsg { Vehicle = v.Guid.Full, Seat = (uint)i, Occupant = v.SeatOccupants[i], State = VehicleSeatMsg.StateOccupied });
+            SendTo(v, session, v.BuildStateMsg(v.Pilot == player.Guid.Full));
+        }
+
+        // wide-sight visibility cost (PhysicsObj.enter_cell_server for a pilot): the last and the worst call
+        public static double VisLastHandleMs, VisLastEnqueueMs, VisMaxHandleMs, VisMaxEnqueueMs;
+        public static int VisLastNew, VisMaxNew;
+        public static long VisCalls;
+
+        public static void NoteVisibilityCost(double handleMs, double enqueueMs, int newlyVisible)
+        {
+            VisCalls++;
+            VisLastHandleMs = handleMs;
+            VisLastEnqueueMs = enqueueMs;
+            VisLastNew = newlyVisible;
+            if (handleMs > VisMaxHandleMs) VisMaxHandleMs = handleMs;
+            if (enqueueMs > VisMaxEnqueueMs) VisMaxEnqueueMs = enqueueMs;
+            if (newlyVisible > VisMaxNew) VisMaxNew = newlyVisible;
+        }
+
+        static bool warmupStarted;
+        public static double WarmupMs = double.NaN;
+
+        /// <summary>
+        /// One-time costs a pilot would otherwise pay on the world thread, run off-thread once vehicles are enabled:
+        /// HouseCell's static tables (~13,900 entries, ONE huge static constructor: 144 ms idle, 300-950 ms under load —
+        /// the first villa / mansion CreateObject evaluates House.RootGuid; benches m3-e/f/g stalled on it at 0xBCAD).
+        /// Vanilla ACE pays the same cost for the first player who sees a villa or mansion.
+        /// </summary>
+        static void StartWarmup()
+        {
+            warmupStarted = true;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HouseCell).TypeHandle);
+                    WarmupMs = sw.Elapsed.TotalMilliseconds;
+                    log.Info($"[VEHICLE] warm-up: HouseCell tables ready in {WarmupMs:0.0} ms (off the world thread)");
+                }
+                catch (Exception e)
+                {
+                    log.Warn($"[VEHICLE] warm-up failed: {e.Message}");
+                }
+            });
+        }
+
+        // a seated pilot's CreateObject cost per object: the worst since the last tick (for the stall line) and overall
+        public static double CoWindowWorstMs, CoWorstMs;
+        public static string CoWindowWorstDesc = "", CoWorstDesc = "";
+        public static long CoOver20Ms;
+
+        static string Describe(WorldObject wo) =>
+            $"{wo.Name} 0x{wo.Guid.Full:X8} wcid {wo.WeenieClassId} {wo.WeenieType}{(wo is House h ? " " + h.HouseType : "")} at {wo.Location?.Cell ?? 0:X8}";
+
+        public static void NoteCreateObjectCost(WorldObject wo, long t0)
+        {
+            var ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+            if (ms < 2.0 && ms <= CoWindowWorstMs)
+                return;
+            if (ms > CoWindowWorstMs)
+            {
+                CoWindowWorstMs = ms;
+                CoWindowWorstDesc = Describe(wo);
+            }
+            if (ms > CoWorstMs)
+            {
+                CoWorstMs = ms;
+                CoWorstDesc = Describe(wo);
+            }
+            if (ms >= 20.0)
+            {
+                CoOver20Ms++;
+                log.Warn($"[VEHICLE][CO] pilot CreateObject for {Describe(wo)} took {ms:0.0} ms");
+            }
+        }
+
+        /// <summary>Player.TrackObject hook: CreateObject was just sent for this object.</summary>
+        public static void OnTracked(Player player, WorldObject wo)
+        {
+            if (wo is Vehicle v && !v.IsDestroyed)
+                SendIntro(player, v);
+        }
+
+        /// <summary>
+        /// Player.TrackObject hook for a SEATED pilot (M3 metric): the object's along-track distance ÷ the vehicle's speed
+        /// at the moment the server sends its CreateObject — the warning a pilot gets, independent of client rendering.
+        /// </summary>
+        public static void OnFirstSight(Player pilot, WorldObject wo)
+        {
+            var v = VehicleOf(pilot);
+            if (v == null || wo is Vehicle || v.State.Mode != VehicleMode.Flight || v.State.Speed < 20 || wo.Location == null)
+                return;
+            var (ox, oy, _) = Vehicle.ToGlobal(wo.Location);
+            var dx = ox - v.State.X;
+            var dy = oy - v.State.Y;
+            var along = dx * Math.Sin(v.State.Heading) + dy * Math.Cos(v.State.Heading);
+            var warn = along / v.State.Speed;
+            var c = v.Costs;
+            c.FirstSights++;
+            if (warn >= 1.0) c.FirstSightsOver1s++;
+            if (along > 0) c.FirstSightsAhead++;
+            c.FirstSightDistTotal += Math.Sqrt(dx * dx + dy * dy);
+            if (c.WarnSamples.Count < 20000) c.WarnSamples.Add(warn);
+        }
+
+        // ================================================================ C2S handlers (world thread)
+
+        public static void HandleCapabilities(Session session, VehicleClientCapabilities msg)
+        {
+            var granted = Enabled ? msg.Flags & (VehicleWire.CapObserve | VehicleWire.CapPilot) : 0u;
+            session.VehicleCapabilities = granted;
+            session.Network.EnqueueSend(new GameEventVehicle(session, new VehicleCapabilitiesAck { Granted = granted, SimHz = SimHz }));
+            log.Info($"[VEHICLE] {session.Player?.Name}: ClientCapabilities 0x{msg.Flags:X} → granted 0x{granted:X}");
+            if ((granted & VehicleWire.CapObserve) != 0 && session.Player?.PhysicsObj != null)
+            {
+                foreach (var po in session.Player.PhysicsObj.ObjMaint.GetKnownObjectsValues())
+                    if (po.WeenieObj?.WorldObject is Vehicle v && !v.IsDestroyed)
+                        SendIntro(session.Player, v);
+            }
+        }
+
+        static void Refuse(Session session, uint vehicle, uint seat, VehicleRefusal reason)
+        {
+            session.Network.EnqueueSend(new GameEventVehicle(session, new VehicleSeatMsg
+            {
+                Vehicle = vehicle, Seat = seat, Occupant = 0, State = VehicleSeatMsg.StateRefused, Reason = (uint)reason,
+            }));
+        }
+
+        public static void HandleBoard(Session session, VehicleBoard msg)
+        {
+            var player = session.Player;
+            if (!Enabled) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Disabled); return; }
+            if (!HasCap(session, VehicleWire.CapPilot)) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.NoCapability); return; }
+            var v = Get(msg.Vehicle);
+            if (v == null || v.IsDestroyed) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
+            if (IsSeated(player) || player.IsDead || player.Teleporting || player.IsBusy)
+            { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
+            if (player.CombatMode != CombatMode.NonCombat) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.InCombatMode); return; }
+            if (player.Location.Indoors) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Indoors); return; }
+            if (!v.IsParked) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.NotParked); return; }
+            var seat = (int)msg.Seat;
+            if (seat < 0 || seat >= v.SeatOccupants.Length || v.SeatOccupants[seat] != 0)
+            { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.SeatTaken); return; }
+            if (player.Location.DistanceTo(v.Location) > BoardDistance)
+            { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.TooFar); return; }
+
+            v.SeatOccupants[seat] = player.Guid.Full;
+            seated[player.Guid.Full] = (v.Guid.Full, seat);
+            player.PhysicsObj.ObjMaint.SetSightRadius(SightRadius);
+            v.Input.Reset();
+            v.PilotStateAcc = 1.0;
+
+            // the body: no gravity while seated (retail observers would otherwise drop it between updates), seated motion
+            player.PhysicsObj.State &= ~PhysicsState.Gravity;
+            player.EnqueueBroadcastPhysicsState();
+            var sit = new Motion(MotionStance.NonCombat, MotionCommand.Sitting);
+            player.CurrentMotionState = sit;
+            player.EnqueueBroadcastMotion(sit);
+            MovePilot(v, player, v.SeatPosition(seat));
+
+            BroadcastSeat(v, seat, player);
+            SendTo(v, session, v.BuildStateMsg(true));
+            log.Info($"[VEHICLE] {player.Name} boarded {v.Name} 0x{v.Guid.Full:X8} seat {seat}");
+        }
+
+        public static void HandleExit(Session session, VehicleExit msg)
+        {
+            var player = session.Player;
+            if (msg.Mode == VehicleExit.ModeChute)
+            {
+                VehicleBailout.OpenChute(player);
+                return;
+            }
+            var v = VehicleOf(player);
+            if (v == null || v.Guid.Full != msg.Vehicle)
+                return;
+            if (msg.Mode == VehicleExit.ModeExit && !v.IsParked)
+            {
+                if (v.State.Mode == VehicleMode.Landing)
+                {
+                    // the pilot's client predicted the touchdown a few steps ahead of us: exit when we park
+                    v.ExitPending = player.Guid.Full;
+                    return;
+                }
+                // exit only on the ground; in the air the client must bail
+                session.Network.EnqueueSend(new GameMessageSystemChat("Land first (or bail out).", ChatMessageType.Broadcast));
+                return;
+            }
+            if (msg.Mode == VehicleExit.ModeBail && !v.IsParked)
+            {
+                VehicleBailout.Bail(v, player);
+                return;
+            }
+            Unseat(v, player, placeOnGround: true);
+        }
+
+        public static void HandleInput(Session session, VehicleInput msg)
+        {
+            if (!HasCap(session, VehicleWire.CapPilot))
+                return;
+            var v = VehicleOf(session.Player);
+            if (v == null || v.Guid.Full != msg.Vehicle || v.Pilot != session.Player.Guid.Full)
+                return;
+            v.Input.Add(msg, DateTime.UtcNow);
+        }
+
+        public static void HandleRetailUse(Player player, Vehicle v)
+        {
+            var capable = HasCap(player.Session, VehicleWire.CapPilot);
+            var text = capable
+                ? $"The {v.Name} is a vehicle: board it from the vehicle controls."
+                : $"The {v.Name} is a holtburger-web vehicle. You can watch it fly; flying it needs the holtburger-web client.";
+            player.Session.Network.EnqueueSend(new GameMessageSystemChat(text, ChatMessageType.Broadcast));
+        }
+
+        // ================================================================ seats
+
+        /// <summary>Empties the player's seat. placeOnGround: put the body on the terrain beside the vehicle.</summary>
+        public static void Unseat(Vehicle v, Player player, bool placeOnGround, bool keepAirborne = false)
+        {
+            if (!seated.TryGetValue(player.Guid.Full, out var s) || s.vehicle != v.Guid.Full)
+                return;
+            seated.Remove(player.Guid.Full);
+            v.SeatOccupants[s.seat] = 0;
+            v.Input.Reset();
+            player.PhysicsObj?.ObjMaint.SetSightRadius(Physics.Common.ObjectMaint.InitialClamp_Dist);
+
+            if (!keepAirborne)
+            {
+                player.PhysicsObj.State |= PhysicsState.Gravity;
+                player.EnqueueBroadcastPhysicsState();
+            }
+            var ready = new Motion(MotionStance.NonCombat, MotionCommand.Ready);
+            player.CurrentMotionState = ready;
+            player.EnqueueBroadcastMotion(ready);
+
+            // order matters for the capable client: seat released, then the body placed, then Touchdown (carrying the
+            // placement) — the two game events share one ordered stream, the UpdatePosition does not.
+            BroadcastSeat(v, s.seat, player);
+            if (placeOnGround)
+            {
+                var (x, y, _) = v.LocalToWorld(new Vector3(-3.0f, 0.0f, 0.0f));
+                var gz = VehicleTerrain.HeightAt((float)x, (float)y);
+                if (float.IsNaN(gz)) gz = (float)v.State.Z;
+                var pos = Vehicle.ToPosition(x, y, gz + 0.05, Vehicle.YawOnly(v.State.Heading));
+                PlaceBody(player, pos, v);
+                BroadcastEvent(v, VehicleEventKind.Touchdown, player.Guid.Full, 0f, pos, player);
+            }
+            if (!v.IsParked && v.State.Mode != VehicleMode.Crashed && v.State.Mode != VehicleMode.Derelict)
+            {
+                v.State.Mode = VehicleMode.Derelict;
+                v.ModeSinceUtc = DateTime.UtcNow;
+            }
+            log.Info($"[VEHICLE] {player.Name} left {v.Name} 0x{v.Guid.Full:X8} (ground={placeOnGround})");
+        }
+
+        /// <summary>Moves a body the server owns (a falling player): loads ahead, places, relocates. No echo to its client.</summary>
+        public static void MoveBody(Player player, Position pos)
+        {
+            var prevLb = player.Location.Landblock;
+            if (pos.Landblock != prevLb && !LandblockManager.IsLoaded(new LandblockId(pos.Cell | 0xFFFF)))
+                LandblockManager.GetLandblock(new LandblockId(pos.Cell | 0xFFFF), true);
+            player.Location = pos;
+            player.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
+            if (pos.Landblock != prevLb)
+                LandblockManager.RelocateObjectForPhysics(player, true);
+        }
+
+        /// <summary>A vehicle event for one capable player, when the vehicle object is already gone.</summary>
+        public static void SendEventTo(Player player, uint vehicle, VehicleEventKind kind, float value, Position at)
+        {
+            if (!HasCap(player?.Session, VehicleWire.CapObserve))
+                return;
+            SendTo(null, player.Session, new VehicleEventMsg
+            {
+                Vehicle = vehicle, Kind = (uint)kind, Step = 0, Subject = player.Guid.Full, Cell = at.Cell, Position = at.Pos, Value = value,
+            });
+        }
+
+        /// <summary>Server-side placement of a body with a forced position update (the client snaps to it).</summary>
+        public static void PlaceBody(Player player, Position pos, Vehicle v = null)
+        {
+            var prevLb = player.Location.Landblock;
+            player.Location = pos;
+            player.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
+            if (pos.Landblock != prevLb)
+            {
+                if (v != null) Relocate(player, v);
+                else LandblockManager.RelocateObjectForPhysics(player, true);
+            }
+            player.LastGroundPos = new Position(pos);
+            player.Sequences.GetNextSequence(Network.Sequence.SequenceType.ObjectForcePosition);
+            player.SendUpdatePosition();
+        }
+
+        public static Player PilotOf(Vehicle v)
+        {
+            var guid = v.Pilot;
+            if (guid == 0) return null;
+            var p = PlayerManager.GetOnlinePlayer(guid);
+            if (p == null || p.PhysicsObj == null || p.IsLoggingOut)
+                return null;
+            return p;
+        }
+
+        /// <summary>Player.LogOut hook: never save a pilot in the air (DESIGN §4.3).</summary>
+        public static void OnPlayerLogout(Player player)
+        {
+            if (VehicleBailout.IsFalling(player))
+                VehicleBailout.LandNow(player);
+            var v = VehicleOf(player);
+            if (v != null)
+                Unseat(v, player, placeOnGround: true);
+        }
+
+        /// <summary>Player.Teleport hook: any teleport (portal, recall, admin) leaves the vehicle first.</summary>
+        public static void OnPlayerTeleport(Player player)
+        {
+            VehicleBailout.Cancel(player);
+            var v = VehicleOf(player);
+            if (v != null)
+                Unseat(v, player, placeOnGround: false);
+        }
+
+        // ================================================================ spawn / despawn
+
+        public static Vehicle Spawn(Player by, VehicleProfile profile, out string error)
+        {
+            error = null;
+            if (!Enabled) { error = "vehicles_enabled is off (@modifybool vehicles_enabled true)"; return null; }
+            if (by.Location.Indoors) { error = "outdoors only"; return null; }
+
+            var (px, py, _) = Vehicle.ToGlobal(by.Location);
+            var heading = HeadingOf(by.Location.Rotation);
+            // 6 m ahead: clear of the caller, inside the 8 m boarding range
+            var gx = px + 6.0 * Math.Sin(heading);
+            var gy = py + 6.0 * Math.Cos(heading);
+            var gz = VehicleTerrain.Ground(gx, gy);
+            if (double.IsNaN(gz)) { error = "no terrain there"; return null; }
+
+            var guid = GuidManager.NewDynamicGuid();
+            var v = new Vehicle(Vehicle.BuildWeenie(profile), guid, profile);
+            v.State = new FlightState { X = gx, Y = gy, Z = gz, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Parked };
+            v.VCap = SpeedCap;
+            v.SpawnedBy = by.Guid.Full;
+            v.Location = v.VehiclePosition();
+            if (!v.EnterWorld())
+            {
+                GuidManager.RecycleDynamicGuid(guid);
+                error = "EnterWorld failed (placement)";
+                return null;
+            }
+            vehicles[guid.Full] = v;
+            log.Info($"[VEHICLE] {by.Name} spawned {profile.Key} 0x{guid.Full:X8} at {v.Location.ToLOCString()}");
+            return v;
+        }
+
+        public static void Despawn(Vehicle v, string why)
+        {
+            if (!vehicles.Remove(v.Guid.Full))
+                return;
+            for (var i = 0; i < v.SeatOccupants.Length; i++)
+            {
+                var occ = v.SeatOccupants[i] != 0 ? PlayerManager.GetOnlinePlayer(v.SeatOccupants[i]) : null;
+                if (occ != null)
+                    Unseat(v, occ, placeOnGround: true);
+                else if (v.SeatOccupants[i] != 0)
+                {
+                    seated.Remove(v.SeatOccupants[i]);
+                    v.SeatOccupants[i] = 0;
+                }
+            }
+            if (v.PhysicsObj != null)
+                BroadcastEvent(v, VehicleEventKind.Despawn, 0, 0f);
+            log.Info($"[VEHICLE] despawn {v.Name} 0x{v.Guid.Full:X8} ({why})");
+            if (!v.IsDestroyed)
+                v.Destroy();
+        }
+
+        public static double HeadingOf(Quaternion q)
+        {
+            var fwd = Vector3.Transform(Vector3.UnitY, q);
+            return FlightModel.WrapHeading(Math.Atan2(fwd.X, fwd.Y));
+        }
+
+        // ================================================================ costs (@vehicles)
+
+        public static string CostReport()
+        {
+            var sb = new StringBuilder();
+            var now = DateTime.UtcNow;
+            sb.AppendLine(VehicleStreaming.Report() + $"; sight radius {SightRadius:0.#} m; " + VehicleBailout.Report());
+            sb.AppendLine($"wide-sight visibility: {VisCalls} cell changes, worst gather+admit {VisMaxHandleMs:0.0} ms, worst CreateObjects {VisMaxEnqueueMs:0.0} ms, most new per call {VisMaxNew}, deferred {Physics.Common.ObjectMaint.WideSightDeferred}; worst single CreateObject {CoWorstMs:0.0} ms ({CoWorstDesc}), >=20 ms {CoOver20Ms}");
+            sb.AppendLine(LandblockManager.LockReport());
+            sb.AppendLine(WorldTickMonitor.Report() + $"; warm-up {(double.IsNaN(WarmupMs) ? "pending" : $"{WarmupMs:0} ms")}");
+            sb.AppendLine($"vehicles: {vehicles.Count} active, enabled={Enabled}, cap={SpeedCap:0.#} m/s, wake={PropertyManager.GetBool("landblock_wake_on_entry", false).Item}; " +
+                $"steps {TotalSteps}, landblock loads {TotalLandblockLoads}, tick {LastTickMicros:0} us (max {MaxTickMicros:0}), terrain cache {VehicleTerrain.CachedLandblocks} lb");
+            foreach (var v in vehicles.Values)
+            {
+                var pilot = PilotOf(v);
+                var c = v.Costs;
+                var known = pilot?.PhysicsObj?.ObjMaint.GetKnownObjectsValues().Count ?? 0;
+                var age = Math.Max(1.0, (now - v.SpawnedUtc).TotalSeconds);
+                sb.AppendLine($"0x{v.Guid.Full:X8} {v.Profile.Key} {VehicleMode.Name(v.State.Mode)} at {v.Location.ToLOCString()} " +
+                    $"speed {v.State.Speed:0.0} m/s ({v.State.Speed * 3.6:0} km/h) agl {v.State.Z - VehicleTerrain.Ground(v.State.X, v.State.Y):0.0} m");
+                sb.AppendLine($"   pilot {(pilot != null ? pilot.Name : "-")} | steps {c.Steps} avg {(c.Steps > 0 ? c.StepMicrosTotal / c.Steps : 0):0.0} us max {c.StepMicrosMax:0} us" +
+                    $" | lb loads {c.LandblockLoads} (60s: {c.LoadsLast60s(now)}) | input depth {v.Input.Depth} subst {v.Input.Substituted} late {v.Input.LateDropped} dup {v.Input.Duplicates} reanchor {v.Input.Reanchors} stalls {v.Stalls} catchups {v.CatchUps} debt {v.StepDebt}" +
+                    $" | pilot knows {known} objs | {c.MessagesSent} msgs {c.BytesSent / age:0} B/s | bolts {c.BoltsFired} hits {c.BoltsHit} ammo {v.Ammo}");
+                var ws = c.WarnSamples.OrderBy(x => x).ToList();
+                sb.AppendLine($"   first sight (server, in flight): {c.FirstSights} objects, ahead {(c.FirstSights > 0 ? 100.0 * c.FirstSightsAhead / c.FirstSights : 0):0}%, " +
+                    $">=1 s warning {(c.FirstSights > 0 ? 100.0 * c.FirstSightsOver1s / c.FirstSights : 0):0}%, median warning {(ws.Count > 0 ? ws[ws.Count / 2] : 0):0.00} s, mean distance {(c.FirstSights > 0 ? c.FirstSightDistTotal / c.FirstSights : 0):0} m");
+                sb.AppendLine($"   tick max {c.TickMsMax:0.0} ms, stalls>50ms {c.Stalls50} | relocations {c.Relocations} avg {(c.Relocations > 0 ? c.RelocateMsTotal / c.Relocations : 0):0.0} ms max {c.RelocateMsMax:0.0} ms" +
+                    $" | loads on arrival {c.LandblockLoads} (avg {(c.LandblockLoads > 0 ? c.LoadMsTotal / Math.Max(1, c.LandblockLoads) : 0):0.0} ms/lb, max call {c.LoadMsMax:0.0} ms)" +
+                    $" | preloads {v.Stream.Preloads} (max {v.Stream.PreloadMsMax:0.0} ms; construct {v.Stream.ConstructMsTotal / Math.Max(1, v.Stream.Preloads):0.0} / init {v.Stream.InitMsTotal / Math.Max(1, v.Stream.Preloads):0.0} ms avg) lead {v.Stream.LeadSeconds:0.0} s back-pressure {v.BackPressure} ({v.Stream.BackPressureEvents} events) vCap {v.VCap:0.#}");
+            }
+            return sb.ToString();
+        }
+    }
+}

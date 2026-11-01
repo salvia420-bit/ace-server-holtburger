@@ -7,6 +7,10 @@ namespace ACE.Server.Network.GameAction.Actions
         [GameAction(GameActionType.Jump)]
         public static void Handle(ClientMessage message, Session session)
         {
+            // holtburger vehicles fork: no jumping out of a seat (bail-out is VehicleExit)
+            if (Vehicles.VehicleManager.IsSeated(session.Player) || Vehicles.VehicleBailout.IsFalling(session.Player))
+                return;
+
             var jumpPack = new JumpPack(message.Payload);
 
             var objectGuid = message.Payload.ReadUInt32();

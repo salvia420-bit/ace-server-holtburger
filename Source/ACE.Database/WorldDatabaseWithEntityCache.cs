@@ -664,7 +664,7 @@ namespace ACE.Database
                     .AsNoTracking();
 
                 foreach (var result in results)
-                    cachedPointsOfInterest[result.Name.ToLower()] = result;
+                    cachedPointsOfInterest[result.Name.Trim().ToLower()] = result;
             }
         }
 
@@ -686,9 +686,9 @@ namespace ACE.Database
 
         public PointsOfInterest GetCachedPointOfInterest(string name)
         {
-            var nameToLower = name.ToLower();
+            var nameToLower = name.Trim().ToLower();
 
-            if (cachedPointsOfInterest.TryGetValue(nameToLower, out var value))
+            if (cachedPointsOfInterest.TryGetValue(nameToLower, out var value) && value != null)
                 return value;
 
             using (var context = new WorldDbContext())
@@ -697,7 +697,8 @@ namespace ACE.Database
                     .AsNoTracking()
                     .FirstOrDefault(r => r.Name.ToLower() == nameToLower);
 
-                cachedPointsOfInterest[nameToLower] = result;
+                if (result != null)
+                    cachedPointsOfInterest[result.Name.Trim().ToLower()] = result;
                 return result;
             }
         }

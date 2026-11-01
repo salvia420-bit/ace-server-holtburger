@@ -56,6 +56,173 @@ namespace ACE.Server.Vehicles
             var now = Stopwatch.GetTimestamp();
             ms[(int)p] += (now - last) * 1000.0 / Stopwatch.Frequency;
             last = now;
+            lastMarked = p;
+        }
+
+        // the phase the world thread is in now = the one after the last marked (phases are marked when they end)
+        static Phase lastMarked = Phase.Sessions;
+        public static string CurrentPhase => lastMarked switch
+        {
+            Phase.Sessions => "Players",
+            Phase.Players => "Inbound",
+            Phase.Inbound => "Actions",
+            Phase.Actions => "Delay",
+            Phase.Delay => "Vehicles",
+            Phase.Vehicles => "LbPending",
+            Phase.LbPending => "LbPhysics",
+            Phase.LbPhysics => "LbMultiThreaded",
+            Phase.LbMultiThreaded => "LbSingleThreaded",
+            Phase.LbSingleThreaded => "LbUnload",
+            Phase.LbUnload => "Houses",
+            _ => "Sessions",
+        };
+        public static bool Active => active;
+
+        // ---- M3 residual: where a heavy bring-up item spends its time --------------------------------------------------
+        // One bring-up item of a landblock (a landblock instance with all its links, an encounter placement) on its
+        // landblock-group thread: the GC pause inside it, the indoor cells it built (LScape.get_landcell builds an EnvCell
+        // lazily and, through EnvCell.PostInit → build_visible_cells, every cell visible from it), its links' creation and
+        // SetLinkProperties (WorldObject.ActivateLinks), and every AddWorldObject's physics init / placement / notify.
+        // Thread-static, armed only while vehicles exist; a few timestamps per object.
+        [ThreadStatic] static bool itemOn;
+        [ThreadStatic] static int itAdds, itCells, itLinks, cellDepth;
+        [ThreadStatic] static long itInit, itPlace, itNotify, itCellTicks, itLinkCreate, itLinkSet, itLinkWeenie, cellT0;
+        [ThreadStatic] static TimeSpan itGc0;
+
+        public static void BeginItem()
+        {
+            itemOn = active;
+            if (!itemOn)
+                return;
+            itAdds = itCells = itLinks = 0;
+            itInit = itPlace = itNotify = itCellTicks = itLinkCreate = itLinkSet = itLinkWeenie = 0;
+            itGc0 = GC.GetTotalPauseDuration();
+        }
+
+        static double TicksMs(long t) => t * 1000.0 / Stopwatch.Frequency;
+
+        public static long HeavyItems, HeavyItemsGc, HeavyItemsCells, HeavyItemsLinks, HeavyItemsAdds;
+        public static double HeavyItemsMs, HeavyItemsGcMs, HeavyItemsCellsMs;
+
+        /// <summary>Ends the item. For a heavy one (≥ 30 ms) returns its split and counts it by its largest part.</summary>
+        public static string EndItem(double totalMs)
+        {
+            if (!itemOn)
+                return null;
+            itemOn = false;
+            if (totalMs < 30.0)
+                return null;
+            var gcMs = (GC.GetTotalPauseDuration() - itGc0).TotalMilliseconds;
+            var cellsMs = TicksMs(itCellTicks);
+            var linksMs = TicksMs(itLinkWeenie + itLinkCreate + itLinkSet);
+            var addsMs = TicksMs(itInit + itNotify) + Math.Max(0, TicksMs(itPlace) - cellsMs);
+            lock (lbLock)
+            {
+                HeavyItems++;
+                HeavyItemsMs += totalMs;
+                HeavyItemsGcMs += gcMs;
+                HeavyItemsCellsMs += cellsMs;
+                if (gcMs >= cellsMs && gcMs >= linksMs && gcMs >= addsMs) HeavyItemsGc++;
+                else if (cellsMs >= linksMs && cellsMs >= addsMs) HeavyItemsCells++;
+                else if (linksMs >= addsMs) HeavyItemsLinks++;
+                else HeavyItemsAdds++;
+            }
+            return $"gc {gcMs:0.0}, indoor cells built {itCells} in {cellsMs:0.0}, links {itLinks} (weenie fetch {TicksMs(itLinkWeenie):0.0}, construct {TicksMs(itLinkCreate):0.0}, SetLinkProperties {TicksMs(itLinkSet):0.0}), " +
+                $"adds {itAdds} (physics init {TicksMs(itInit):0.0}, placement {TicksMs(itPlace):0.0} incl. the cells, notify {TicksMs(itNotify):0.0})";
+        }
+
+        /// <summary>WorldObject.ActivateLinks: one link's weenie looked up (t0 → tw), constructed (tw → t1) and given its link
+        /// properties (t1 → t2).</summary>
+        public static void NoteLink(long t0, long tw, long t1, long t2)
+        {
+            if (!itemOn)
+                return;
+            itLinks++;
+            itLinkWeenie += tw - t0;
+            itLinkCreate += t1 - tw;
+            itLinkSet += t2 - t1;
+        }
+
+        // indoor cells built while vehicles exist outside a bring-up item (world / landblock-group threads; the vehicle
+        // loader's prewarm is counted by VehicleStreaming): count, ms, the worst outermost build
+        public static long CellBuildsOther, CellBuildCallsOther;
+        public static double CellBuildMsOther, CellBuildWorstMsOther;
+        public static string CellBuildWorstOther = "";
+        [ThreadStatic] static uint cellOuterId;
+
+        /// <summary>LScape.get_landcell: an indoor cell is about to be built (builds nest through visible cells).</summary>
+        public static void CellBuildBegin(uint blockCellId)
+        {
+            if (!active || LandblockManager.IsVehicleLoaderThread)
+                return;
+            if (itemOn)
+                itCells++;
+            else
+                Interlocked.Increment(ref CellBuildsOther);
+            if (cellDepth++ == 0)
+            {
+                cellT0 = Stopwatch.GetTimestamp();
+                cellOuterId = blockCellId;
+            }
+        }
+
+        public static void CellBuildEnd()
+        {
+            if (cellDepth == 0)
+                return;
+            if (--cellDepth != 0)
+                return;
+            var t = Stopwatch.GetTimestamp() - cellT0;
+            if (itemOn)
+            {
+                itCellTicks += t;
+                return;
+            }
+            var msBuilt = TicksMs(t);
+            lock (lbLock)
+            {
+                CellBuildCallsOther++;
+                CellBuildMsOther += msBuilt;
+                if (msBuilt > CellBuildWorstMsOther)
+                {
+                    CellBuildWorstMsOther = msBuilt;
+                    CellBuildWorstOther = $"{cellOuterId:X8} {msBuilt:0.0} ms during {CurrentPhase}{(Environment.CurrentManagedThreadId == LandblockManager.WorldThreadId ? "" : " (group thread)")}";
+                }
+            }
+            if (msBuilt >= 20.0 && Interlocked.Increment(ref cellLogs) <= 40)
+                log.Warn($"[VEHICLE][CELLS] indoor cells from {cellOuterId:X8} built in {msBuilt:0.0} ms outside a bring-up item, during {CurrentPhase}{(Environment.CurrentManagedThreadId == LandblockManager.WorldThreadId ? "" : " (group thread)")}");
+        }
+        static int cellLogs;
+
+        // ---- landblock loads outside the vehicle loader while vehicles exist: who loaded it, and as what -------------
+        static int loadLogs;
+        public static long LoadsOrdinary, LoadsVehicleOnly;
+
+        public static void NoteLoad(Entity.Landblock lb, string origin, double constructMs, double initMs)
+        {
+            if (!active)
+                return;
+            if (lb.VehicleOnly) Interlocked.Increment(ref LoadsVehicleOnly);
+            else Interlocked.Increment(ref LoadsOrdinary);
+            if (Interlocked.Increment(ref loadLogs) <= 150)
+                log.Warn($"[VEHICLE][LOAD] landblock {lb.Id.Raw >> 16:X4} loaded by {origin} in {constructMs:0.0} + {initMs:0.0} ms ({(lb.VehicleOnly ? "vehicle-only" : "ORDINARY")})");
+        }
+
+        // ---- per-landblock single-threaded work (player ticks, heartbeats) over 20 ms while vehicles exist -----------
+        static int stLogs;
+        public static long SlowSingleThreaded;
+
+        public static void NoteSingleThreaded(Entity.Landblock lb, long t0, long t1, long t2, WorldObjects.WorldObject worst, long worstTicks)
+        {
+            if (!active)
+                return;
+            var total = TicksMs(t2 - t0);
+            if (total < 20.0)
+                return;
+            SlowSingleThreaded++;
+            if (stLogs++ < 60)
+                log.Warn($"[VEHICLE][LBSINGLE] landblock {lb.Id.Raw >> 16:X4} single-threaded work {total:0.0} ms ({(lb.VehicleOnly ? "vehicle-only, " : "")}{lb.WorldObjectCount} objects): " +
+                    $"player ticks {TicksMs(t1 - t0):0.0}, heartbeats {TicksMs(t2 - t1):0.0}; worst heartbeat {(worst != null ? $"{worst.Name} 0x{worst.Guid.Full:X8} wcid {worst.WeenieClassId} {worst.WeenieType} {TicksMs(worstTicks):0.0} ms" : "-")}");
         }
 
         public static void End()
@@ -73,8 +240,10 @@ namespace ACE.Server.Vehicles
             var lockMs = LandblockManager.TickLockWaitMs;
             var vehicleMs = ms[(int)Phase.Vehicles] + lockMs;
             string cause;
-            if (vehicleMs >= total * 0.5) { cause = "vehicle"; StallsVehicle++; }
-            else if (gcMs >= total * 0.5) { cause = "gc"; StallsGc++; }
+            // a GC pause suspends whichever phase it lands in: test it first (a pause inside the vehicle phase is not a
+            // vehicle cost — 18:53:52 tour C: 109.9 ms, 105.6 of them GC, was counted as "vehicle")
+            if (gcMs >= total * 0.5) { cause = "gc"; StallsGc++; }
+            else if (vehicleMs >= total * 0.5) { cause = "vehicle"; StallsVehicle++; }
             else { cause = "other"; StallsOther++; }
             Stalls++;
 
@@ -153,6 +322,13 @@ namespace ACE.Server.Vehicles
             lastAddInitMs = f(t0, t1);
             lastAddPlaceMs = f(t1, t2);
             lastAddNotifyMs = f(t3, t4);
+            if (itemOn)
+            {
+                itAdds++;
+                itInit += t1 - t0;
+                itPlace += t2 - t1;
+                itNotify += t4 - t3;
+            }
         }
 
         // creation split of the most recent constructor on this thread (base WorldObject, then Creature)
@@ -229,6 +405,9 @@ namespace ACE.Server.Vehicles
 
         public static string Report() =>
             $"world ticks while vehicles exist: {Ticks}, over {StallMs:0} ms: {Stalls} (vehicle {StallsVehicle}, gc {StallsGc}, other {StallsOther}); worst {(MaxMs > 0 ? MaxDesc : "-")}; " +
-            $"world write-lock deferrals {LandblockManager.WorldWriteLockDeferrals}; DAT stream lock (non-prefetch threads, process lifetime): {ACE.DatLoader.DatDatabase.ForegroundReads} reads, waited {ACE.DatLoader.DatDatabase.ForegroundWaitTicks * 1000.0 / Stopwatch.Frequency:0} ms total, max {ACE.DatLoader.DatDatabase.ForegroundWaitMaxTicks * 1000.0 / Stopwatch.Frequency:0.0} ms; landblock ticks >= 20 ms: {LbSlowTicks} (vehicle-only {LbSlowTicksVehicleOnly}, within 3 ticks of loading {LbSlowFirstTicks}), worst {(LbWorstMs > 0 ? LbWorstDesc : "-")}; generator calls >= 30 ms: {GenSlowCalls}; spawns >= 20 ms: {SpawnsSlow} (create {SpawnFactoryMsTotal:0} ms, place {SpawnPlaceMsTotal:0} ms of which physics init {SpawnInitPhysMsTotal:0}, placement {SpawnAddPhysMsTotal:0}, notify {SpawnNotifyMsTotal:0}); {LandblockManager.LoadReport()}";
+            $"world write-lock deferrals {LandblockManager.WorldWriteLockDeferrals}; DAT stream lock (non-prefetch threads, process lifetime): {ACE.DatLoader.DatDatabase.ForegroundReads} reads, waited {ACE.DatLoader.DatDatabase.ForegroundWaitTicks * 1000.0 / Stopwatch.Frequency:0} ms total, max {ACE.DatLoader.DatDatabase.ForegroundWaitMaxTicks * 1000.0 / Stopwatch.Frequency:0.0} ms; landblock ticks >= 20 ms: {LbSlowTicks} (vehicle-only {LbSlowTicksVehicleOnly}, within 3 ticks of loading {LbSlowFirstTicks}), worst {(LbWorstMs > 0 ? LbWorstDesc : "-")}; generator calls >= 30 ms: {GenSlowCalls}; spawns >= 20 ms: {SpawnsSlow} (create {SpawnFactoryMsTotal:0} ms, place {SpawnPlaceMsTotal:0} ms of which physics init {SpawnInitPhysMsTotal:0}, placement {SpawnAddPhysMsTotal:0}, notify {SpawnNotifyMsTotal:0}); " +
+            $"bring-up items >= 30 ms: {HeavyItems} ({HeavyItemsMs:0} ms; mostly gc {HeavyItemsGc} / indoor cells {HeavyItemsCells} / links {HeavyItemsLinks} / adds {HeavyItemsAdds}; gc {HeavyItemsGcMs:0} ms, cells {HeavyItemsCellsMs:0} ms); " +
+            $"indoor cells built outside items: {CellBuildsOther} in {CellBuildCallsOther} builds ({CellBuildMsOther:0} ms, worst {(CellBuildWorstMsOther > 0 ? CellBuildWorstOther : "-")}); " +
+            $"loads outside the vehicle loader: vehicle-only {LoadsVehicleOnly}, ordinary {LoadsOrdinary}; landblock single-threaded work >= 20 ms: {SlowSingleThreaded}; {LandblockManager.LoadReport()}";
     }
 }

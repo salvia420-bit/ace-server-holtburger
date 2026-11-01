@@ -105,6 +105,7 @@ namespace ACE.Server.Vehicles
             var baseId = lb.Id.Raw & 0xFFFF0000;
             for (uint i = 0; i < info.NumCells; i++)
                 ACE.Server.Physics.Common.LScape.get_landcell(baseId | (0x100 + i));
+            lb.CellsPrewarmed = true;
             var ms = sw.Elapsed.TotalMilliseconds;
             lock (statsLock)
             {
@@ -144,10 +145,13 @@ namespace ACE.Server.Vehicles
         public static void NoteHeavyAdd(WorldObject wo, long ticks, string what)
         {
             var ms = ticks * 1000.0 / Stopwatch.Frequency;
+            var split = WorldTickMonitor.EndItem(ms); // closes the item scope (Landblock bring-up), null below 30 ms
             if (ms < 30.0)
                 return;
-            if (Interlocked.Increment(ref heavyAddLogs) <= 30)
-                log.Warn($"[VEHICLE][HEAVYADD] {what} {wo.Name} 0x{wo.Guid.Full:X8} wcid {wo.WeenieClassId} {wo.WeenieType} took {ms:0.0} ms in landblock {wo.CurrentLandblock?.Id.Raw >> 16:X4}");
+            var lb = wo.CurrentLandblock;
+            if (Interlocked.Increment(ref heavyAddLogs) <= 120)
+                log.Warn($"[VEHICLE][HEAVYADD] {what} {wo.Name} 0x{wo.Guid.Full:X8} wcid {wo.WeenieClassId} {wo.WeenieType}{(wo.LinkedInstances.Count > 0 ? $" ({wo.LinkedInstances.Count} links)" : "")} took {ms:0.0} ms in landblock {lb?.Id.Raw >> 16:X4}" +
+                    $" (loaded by {lb?.LoadOrigin ?? "?"}, indoor cells {(lb?.CellsPrewarmed == true ? "prewarmed" : "lazy")}): {split ?? "-"}");
         }
         static int heavyAddLogs;
 
@@ -381,10 +385,42 @@ namespace ACE.Server.Vehicles
             if (dids.TryGetValue(ACE.Entity.Enum.Properties.PropertyDataId.DeathTreasureType, out var death))
                 ACE.Database.DatabaseManager.World.GetCachedDeathTreasure(death);
             if (dids.TryGetValue(ACE.Entity.Enum.Properties.PropertyDataId.Setup, out var setupId))
-                DatManager.PortalDat.ReadFromDat<SetupModel>(setupId);
+                WarmPhysicsParts(DatManager.PortalDat.ReadFromDat<SetupModel>(setupId));
             if (dids.TryGetValue(ACE.Entity.Enum.Properties.PropertyDataId.MotionTable, out var motionTable))
                 DatManager.PortalDat.ReadFromDat<MotionTable>(motionTable);
         }
+
+        /// <summary>
+        /// The physics GfxObjs (polygons + BSP trees) of a Setup's parts, built off the world thread into ACE's permanent
+        /// GfxObjCache (a ConcurrentDictionary; the polygon / vertex / BSP sub-caches are disabled, so construction shares
+        /// no state). Without it the first InitPhysicsObj of a model builds them on the landblock tick: m3-y on the
+        /// 1070-session server: Royal Guard 106 ms, Necromancer 73 ms, a door 96 ms, a Festival Stone 45 ms.
+        /// </summary>
+        static void WarmPhysicsParts(SetupModel setup)
+        {
+            if (setup?.Parts == null)
+                return;
+            foreach (var part in setup.Parts)
+            {
+                if (part == 0 || !warmedGfxObjs.TryAdd(part, 0))
+                    continue;
+                var t0 = Stopwatch.GetTimestamp();
+                try
+                {
+                    ACE.Server.Physics.Entity.GfxObjCache.Get(part);
+                }
+                catch (Exception e)
+                {
+                    log.Debug($"[VEHICLE] physics warm-up of GfxObj {part:X8} failed: {e.Message}");
+                }
+                Interlocked.Increment(ref GfxObjsWarmed);
+                Interlocked.Add(ref gfxWarmTicks, Stopwatch.GetTimestamp() - t0);
+            }
+        }
+        static readonly ConcurrentDictionary<uint, byte> warmedGfxObjs = new ConcurrentDictionary<uint, byte>();
+        public static long GfxObjsWarmed;
+        static long gfxWarmTicks;
+        public static double GfxObjWarmMs => gfxWarmTicks * 1000.0 / Stopwatch.Frequency;
 
         /// <summary>Per piloted vehicle, after its steps this tick.</summary>
         public static void Tick(Vehicle v, Player pilot)
@@ -584,7 +620,7 @@ namespace ACE.Server.Vehicles
             $"off-thread loads {OffThreadBuilds} (avg {(OffThreadBuilds > 0 ? BuildMsTotal / OffThreadBuilds : 0):0.0} ms, max {BuildMsMax:0.0} ms, on a background task) collected {Published} failed {BuildFailures}, " +
             $"landblock budget={LandblockBudget}: {BringUpChunks} object chunks deferred to later ticks, {PowerUpYields} generator power-ups continued next tick, loot generators deferred {LootGeneratorsDeferred} (restored {LootGeneratorsRestored}), loot profiles held {LootProfilesDeferred}; " +
             $"late spawn warm-ups (vehicle-only landblocks loaded outside the corridor) {LateWarmups}; indoor cells built off-thread {CellsPrewarmed} in {CellPrewarmLandblocks} landblocks (avg {(CellPrewarmLandblocks > 0 ? CellPrewarmMsTotal / CellPrewarmLandblocks : 0):0.0} ms, max {CellPrewarmMsMax:0.0} ms); " +
-            $"prefetches {PrefetchesStarted} (warm at load {PrefetchesWarm}; spawn caches: {WarmupLandblocks} landblocks, {WeeniesWarmed} weenies, avg {(WarmupLandblocks > 0 ? WarmupMsTotal / WarmupLandblocks : 0):0.0} ms, max {WarmupMsMax:0.0} ms, off-thread), back-pressure events {VehicleManager.BackPressureEvents}";
+            $"prefetches {PrefetchesStarted} (warm at load {PrefetchesWarm}; spawn caches: {WarmupLandblocks} landblocks, {WeeniesWarmed} weenies, avg {(WarmupLandblocks > 0 ? WarmupMsTotal / WarmupLandblocks : 0):0.0} ms, max {WarmupMsMax:0.0} ms, off-thread; physics GfxObjs {GfxObjsWarmed} in {GfxObjWarmMs:0} ms), back-pressure events {VehicleManager.BackPressureEvents}";
     }
 
     /// <summary>Per-vehicle streaming state.</summary>

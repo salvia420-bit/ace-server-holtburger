@@ -78,6 +78,11 @@ namespace ACE.Server.Entity
         /// generators wait; VehicleStreaming.WarmSpawnsAsync).</summary>
         public volatile bool SpawnWarmupPending;
 
+        /// <summary>holtburger vehicles fork (diagnostics): who loaded this landblock while vehicles existed, and whether
+        /// its indoor cells were built off-thread before it was published (VehicleStreaming.PrewarmCells).</summary>
+        public string LoadOrigin;
+        public bool CellsPrewarmed;
+
         /// <summary>
         /// This must be true before a player enters a landblock.
         /// This prevents a player from possibly pasing through a door that hasn't spawned in yet, and other scenarios.
@@ -224,6 +229,14 @@ namespace ACE.Server.Entity
             var objects = DatabaseManager.World.GetCachedInstancesByLandblock(Id.Landblock);
             var shardObjects = DatabaseManager.Shard.BaseDatabase.GetStaticObjectsByLandblock(Id.Landblock);
             var factoryObjects = WorldObjectFactory.CreateNewWorldObjects(objects, shardObjects);
+            // holtburger vehicles fork (vehicle_landblock_budget): the factory above skips link children (a house's hooks,
+            // slumlord, storage; a generator's linked spawns) — ActivateLinks fetches their weenies later on the landblock
+            // tick, cold (1070 tour m3-y: a cottage's 53 links 62 ms, a mansion's 27 links 82 ms). Fetch them here, on
+            // this background task, before the adds are queued.
+            if (Vehicles.VehicleStreaming.LandblockBudget)
+                foreach (var inst in objects)
+                    if (inst.IsLinkChild)
+                        DatabaseManager.World.GetCachedWeenie(inst.WeenieClassId);
 
             actionQueue.EnqueueAction(new ActionEventDelegate(() => AddCreatedWorldObjects(factoryObjects, objects, shardObjects, new List<House>(), 0)));
         }
@@ -247,6 +260,8 @@ namespace ACE.Server.Entity
                         return;
                     }
                     var tb = budgeted ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    if (budgeted)
+                        Vehicles.WorldTickMonitor.BeginItem();
                     var fo = factoryObjects[i];
                     WorldObject parent = null;
                     if (fo.WeenieType == WeenieType.House)
@@ -331,6 +346,8 @@ namespace ACE.Server.Entity
                         return;
                     }
                     var tb = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (budgeted)
+                        Vehicles.WorldTickMonitor.BeginItem();
                     PlaceEncounter(wo, encounter);
                     if (budgeted)
                     {
@@ -471,13 +488,26 @@ namespace ACE.Server.Entity
 
             ProcessPendingWorldObjectAdditionsAndRemovals();
 
-            foreach (WorldObject wo in worldObjects.Values)
+            try
             {
-                // set to TRUE if object changes landblock
-                var landblockUpdate = wo.UpdateObjectPhysics();
+                foreach (WorldObject wo in worldObjects.Values)
+                {
+                    // holtburger vehicles fork: a landblock an object's physics step loads here (a cell across the border)
+                    // is vehicle-caused when this one is vehicle-only — unless the mover is a player on foot (decision 35)
+                    TickingVehicleOnly = VehicleOnly && !(wo is Player);
+                    TickingObject = wo;
 
-                if (landblockUpdate)
-                    movedObjects.Add(wo);
+                    // set to TRUE if object changes landblock
+                    var landblockUpdate = wo.UpdateObjectPhysics();
+
+                    if (landblockUpdate)
+                        movedObjects.Add(wo);
+                }
+            }
+            finally
+            {
+                TickingVehicleOnly = false;
+                TickingObject = null;
             }
 
             Monitor5m.Pause();
@@ -726,6 +756,10 @@ namespace ACE.Server.Entity
         /// — an edge object touching an unloaded neighbour — is vehicle-caused as well).</summary>
         [ThreadStatic] public static bool TickingVehicleOnly;
 
+        /// <summary>holtburger vehicles fork (diagnostics): the object whose physics step / heartbeat / relocation this
+        /// thread is running (names the cause of a landblock load in the [LOAD] log).</summary>
+        [ThreadStatic] public static WorldObject TickingObject;
+
         /// <summary>holtburger vehicles fork: multi-threaded ticks since this landblock loaded (the world-tick monitor).</summary>
         public int VehicleTicks;
         public int WorldObjectCount => worldObjects.Count;
@@ -749,29 +783,54 @@ namespace ACE.Server.Entity
 
             ProcessPendingWorldObjectAdditionsAndRemovals();
 
+            var vsT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: single-threaded split (diagnostic)
             stopwatch.Restart();
             foreach (var player in players)
                 player.Player_Tick(currentUnixTime);
             ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_Player_Tick, stopwatch.Elapsed.TotalSeconds);
+            var vsT1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            WorldObject vsWorst = null;
+            long vsWorstTicks = 0;
+            var vsTiming = Vehicles.WorldTickMonitor.Active;
 
             stopwatch.Restart();
-            while (sortedWorldObjectsByNextHeartbeat.Count > 0) // Heartbeat()
+            try
             {
-                var first = sortedWorldObjectsByNextHeartbeat.First.Value;
+                while (sortedWorldObjectsByNextHeartbeat.Count > 0) // Heartbeat()
+                {
+                    var first = sortedWorldObjectsByNextHeartbeat.First.Value;
 
-                // If they wanted to run before or at now
-                if (first.NextHeartbeatTime <= currentUnixTime)
-                {
-                    sortedWorldObjectsByNextHeartbeat.RemoveFirst();
-                    first.Heartbeat(currentUnixTime);
-                    InsertWorldObjectIntoSortedHeartbeatList(first); // WorldObjects can have heartbeats at different intervals
-                }
-                else
-                {
-                    break;
+                    // If they wanted to run before or at now
+                    if (first.NextHeartbeatTime <= currentUnixTime)
+                    {
+                        sortedWorldObjectsByNextHeartbeat.RemoveFirst();
+                        // holtburger vehicles fork: what a heartbeat here loads (a generator spawning across the border) is
+                        // vehicle-caused in a vehicle-only landblock, unless it is a player on foot's (decision 35)
+                        TickingVehicleOnly = VehicleOnly && !(first is Player);
+                        TickingObject = first;
+                        var vsH0 = vsTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                        first.Heartbeat(currentUnixTime);
+                        if (vsTiming)
+                        {
+                            var spent = System.Diagnostics.Stopwatch.GetTimestamp() - vsH0;
+                            if (spent > vsWorstTicks) { vsWorstTicks = spent; vsWorst = first; }
+                        }
+                        InsertWorldObjectIntoSortedHeartbeatList(first); // WorldObjects can have heartbeats at different intervals
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
             }
+            finally
+            {
+                TickingVehicleOnly = false;
+                TickingObject = null;
+            }
             ServerPerformanceMonitor.AddToCumulativeEvent(ServerPerformanceMonitor.CumulativeEventHistoryType.Landblock_Tick_WorldObject_Heartbeat, stopwatch.Elapsed.TotalSeconds);
+            if (vsTiming)
+                Vehicles.WorldTickMonitor.NoteSingleThreaded(this, vsT0, vsT1, System.Diagnostics.Stopwatch.GetTimestamp(), vsWorst, vsWorstTicks);
 
             Monitor5m.RegisterEventEnd();
             Monitor1h.RegisterEventEnd();

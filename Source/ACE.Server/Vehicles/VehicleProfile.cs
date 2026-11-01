@@ -68,11 +68,16 @@ namespace ACE.Server.Vehicles
                 LeadSeconds = 6f, ObjectRadius = 4,
                 SightRadius = 112.5f, PreloadSeconds = 6f, MaxLandblockLoadsPerSec = 4f,
             };
-            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(0f, -0.5f, 0.6f) });
+            // In the stand-in's basket (1070 tour 2026-11-01): Setup 0x020016F1 draws its balloon (envelope + basket, one
+            // part) from z 19 m up, so at the 0.3 scale the basket floor is ~5.7 m above the vehicle origin. The old
+            // (0, -0.5, 0.6) seated the pilot ~5 m BELOW the basket, for retail observers too.
+            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(0f, 0f, 5.75f) });
             p.Weapons.Add(new VehicleWeaponDef
             {
                 Kind = 1, RoundsPerSecond = 8f, Spread = Deg(1.5), Range = 120f, Damage = 12f, Magazine = 200,
-                Muzzle = new Vector3(0f, 4f, 0.5f),
+                // from the basket (with the seat, decision 39): the old (0, 4, 0.5) fired from under the balloon, ~6 m below the
+                // cockpit eye
+                Muzzle = new Vector3(0f, 0.8f, 6.0f),
             });
             // Looks as data (DESIGN §5.1 rule 2): a placeholder composite of retail parts. v1 = the stand-in itself;
             // the composite airframe replaces it in M5 without a protocol change.

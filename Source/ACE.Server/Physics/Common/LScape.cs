@@ -153,10 +153,18 @@ namespace ACE.Server.Physics.Common
                     if (landblock.LandCells.TryGetValue((int)cellID, out cell))
                         return cell;
 
-                    cell = DBObj.GetEnvCell(blockCellID);
-                    landblock.LandCells.TryAdd((int)cellID, cell);
-                    var envCell = (EnvCell)cell;
-                    envCell.PostInit();
+                    Vehicles.WorldTickMonitor.CellBuildBegin(blockCellID); // holtburger vehicles fork: lazy indoor-cell builds (diagnostic)
+                    try
+                    {
+                        cell = DBObj.GetEnvCell(blockCellID);
+                        landblock.LandCells.TryAdd((int)cellID, cell);
+                        var envCell = (EnvCell)cell;
+                        envCell.PostInit();
+                    }
+                    finally
+                    {
+                        Vehicles.WorldTickMonitor.CellBuildEnd();
+                    }
                 }
             }
             return cell;

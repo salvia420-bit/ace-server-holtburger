@@ -32,10 +32,13 @@ namespace ACE.Server.WorldObjects
 
             foreach (var link in LinkedInstances)
             {
+                var vlT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: link cost split (diagnostic)
                 WorldObject wo = null;
                 var biota = biotas.FirstOrDefault(b => b.Id == link.Guid);
+                var vlWeenie = biota == null ? DatabaseManager.World.GetCachedWeenie(link.WeenieClassId) : null;
+                var vlTw = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (biota == null)
-                    wo = WorldObjectFactory.CreateWorldObject(DatabaseManager.World.GetCachedWeenie(link.WeenieClassId), new ObjectGuid(link.Guid));
+                    wo = WorldObjectFactory.CreateWorldObject(vlWeenie, new ObjectGuid(link.Guid));
                 else
                 {
                     wo = WorldObjectFactory.CreateWorldObject(biota);
@@ -45,7 +48,9 @@ namespace ACE.Server.WorldObjects
                 if (wo == null) continue;
 
                 wo.Location = new Position(link.ObjCellId, link.OriginX, link.OriginY, link.OriginZ, link.AnglesX, link.AnglesY, link.AnglesZ, link.AnglesW);
+                var vlT1 = System.Diagnostics.Stopwatch.GetTimestamp();
                 parent.SetLinkProperties(wo);
+                Vehicles.WorldTickMonitor.NoteLink(vlT0, vlTw, vlT1, System.Diagnostics.Stopwatch.GetTimestamp());
                 CurrentLandblock?.AddWorldObject(wo);
                 if (wo.PhysicsObj != null)
                     wo.PhysicsObj.Order = 0;

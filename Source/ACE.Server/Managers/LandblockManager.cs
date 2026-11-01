@@ -360,14 +360,28 @@ namespace ACE.Server.Managers
             }
 
             // iterate through objects that have changed landblocks
-            foreach (var movedObject in movedObjects)
+            try
             {
-                // NOTE: The object's Location can now be null, if a player logs out, or an item is picked up
-                if (movedObject.Location == null)
-                    continue;
+                foreach (var movedObject in movedObjects)
+                {
+                    // NOTE: The object's Location can now be null, if a player logs out, or an item is picked up
+                    if (movedObject.Location == null)
+                        continue;
 
-                // assume adjacency move here?
-                RelocateObjectForPhysics(movedObject, true);
+                    // holtburger vehicles fork: the relocation loads the new landblock WITH its 3x3 for any mover — from a
+                    // vehicle-only landblock (a monster wandering out of the corridor's edge) those loads are vehicle-caused
+                    // too (decision 35), unless the mover is a player on foot
+                    Landblock.TickingVehicleOnly = !(movedObject is Player) && movedObject.CurrentLandblock?.VehicleOnly == true;
+                    Landblock.TickingObject = movedObject;
+
+                    // assume adjacency move here?
+                    RelocateObjectForPhysics(movedObject, true);
+                }
+            }
+            finally
+            {
+                Landblock.TickingVehicleOnly = false;
+                Landblock.TickingObject = null;
             }
         }
 
@@ -582,6 +596,20 @@ namespace ACE.Server.Managers
 
         static readonly object lockStats = new object();
 
+        /// <summary>holtburger vehicles fork (diagnostics, while vehicles exist): who is loading a landblock now.</summary>
+        static string DescribeLoadOrigin()
+        {
+            if (IsVehicleLoaderThread)
+                return "the vehicle loader";
+            var world = Environment.CurrentManagedThreadId == WorldThreadId;
+            if (Vehicles.VehicleManager.InVehicleTick && world)
+                return "the vehicle tick";
+            var who = Landblock.TickingObject;
+            var cause = who != null ? $" ({who.Name} 0x{who.Guid.Full:X8} {who.WeenieType} in {who.CurrentLandblock?.Id.Raw >> 16:X4})" : "";
+            var thread = world ? "world thread" : CurrentMultiThreadedTickingLandblockGroup.Value != null ? "landblock-group thread" : $"thread {Environment.CurrentManagedThreadId}";
+            return $"{(Landblock.TickingVehicleOnly ? "a vehicle-only landblock's " : "")}{Vehicles.WorldTickMonitor.CurrentPhase} on the {thread}{cause}";
+        }
+
         /// <summary>holtburger vehicles fork (M3 diagnosis): landblock loads by the thread that ran them.</summary>
         public static readonly long[] LoadsByKind = new long[4];
         public static readonly double[] LoadMsByKind = new double[4];
@@ -693,6 +721,8 @@ namespace ACE.Server.Managers
                         landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY] = new Landblock(landblockId);
                         landblock.Initializing = true;
                         loadedHere = landblock;
+                        if (Vehicles.WorldTickMonitor.Active)
+                            landblock.LoadOrigin = DescribeLoadOrigin();
                         // before its first tick (object budget, loot deferral): loaded by a vehicle background load, or by
                         // the world thread during the vehicle tick (the pilot's / vehicle's own relocation)
                         if (IsVehicleLoaderThread || Landblock.TickingVehicleOnly || (Vehicles.VehicleManager.InVehicleTick && Environment.CurrentManagedThreadId == WorldThreadId))
@@ -729,6 +759,8 @@ namespace ACE.Server.Managers
                         Vehicles.VehicleStreaming.PrewarmCells(landblock);
                     LastLoadInitMs = swInit.Elapsed.TotalMilliseconds;
                     NoteLoad(landblockId.Raw, swLoad.Elapsed.TotalMilliseconds);
+                    if (!IsVehicleLoaderThread && landblock.LoadOrigin != null)
+                        Vehicles.WorldTickMonitor.NoteLoad(landblock, landblock.LoadOrigin, swLoad.Elapsed.TotalMilliseconds - swInit.Elapsed.TotalMilliseconds, swInit.Elapsed.TotalMilliseconds);
 
                     setAdjacents = true;
                 }

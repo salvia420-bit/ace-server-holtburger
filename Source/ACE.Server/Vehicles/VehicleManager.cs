@@ -927,13 +927,23 @@ namespace ACE.Server.Vehicles
                 Unseat(v, player, placeOnGround: true);
         }
 
-        /// <summary>Player.Teleport hook: any teleport (portal, recall, admin) leaves the vehicle first.</summary>
+        /// <summary>
+        /// Player.Teleport hook: any teleport (portal, recall, admin) leaves the vehicle first. A pilot unseated in the air
+        /// also gets a Touchdown with no placement (cell 0, value -1), as VehicleBailout.Cancel sends a faller: its client
+        /// otherwise takes the bare seat release for the first half of a bail (the bail hand-off) and holds the body on
+        /// the empty aircraft's seat until its own bound, over the teleport's destination (the wasm movement tick snaps the
+        /// body to any seat lock). Sent right after the seat release, on the same ordered game-event stream, so it reaches
+        /// the client ahead of PlayerTeleport and the destination UpdatePosition; the wasm releases any lock on it.
+        /// </summary>
         public static void OnPlayerTeleport(Player player)
         {
             VehicleBailout.Cancel(player);
             var v = VehicleOf(player);
             if (v != null)
+            {
                 Unseat(v, player, placeOnGround: false);
+                SendEventTo(player, v.Guid.Full, VehicleEventKind.Touchdown, -1f, new Position());
+            }
         }
 
         // ================================================================ spawn / despawn

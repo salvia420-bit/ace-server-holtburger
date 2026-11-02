@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
@@ -81,7 +82,9 @@ namespace ACE.Server.Vehicles
             BroadcastFallMotion(p, MotionCommand.Ready);
         }
 
-        static readonly Dictionary<uint, FallState> falls = new Dictionary<uint, FallState>();
+        // concurrent: IsFalling is read from landblock-group threads (damage / collision guards), and a teleport's unseat
+        // (Cancel) may run on one; a plain Dictionary read during a world-thread write can throw or loop
+        static readonly ConcurrentDictionary<uint, FallState> falls = new ConcurrentDictionary<uint, FallState>();
         static readonly Stopwatch clock = Stopwatch.StartNew();
         static double last;
 
@@ -118,6 +121,9 @@ namespace ACE.Server.Vehicles
         {
             var seat = v.SeatPosition(0);
             var (sx, sy, sz) = Vehicle.ToGlobal(seat);
+            // inside the map (the seat of a vehicle banked against the edge sits past it)
+            sx = Math.Clamp(sx, FlightModel.WorldMin, FlightModel.WorldMax);
+            sy = Math.Clamp(sy, FlightModel.WorldMin, FlightModel.WorldMax);
             var vel = v.WorldVelocity();
             var heading = v.State.Heading;
             VehicleManager.Unseat(v, player, placeOnGround: false);
@@ -128,6 +134,7 @@ namespace ACE.Server.Vehicles
                 Heading = heading, StartAgl = double.IsNaN(g) ? 0 : sz - g,
             };
             falls[player.Guid.Full] = f;
+            VehicleManager.MarkAirborne(player, true); // a crash mid-fall: the login puts the body on the ground
             // after Unseat's Ready: the airborne motion for every client (vehicle_fall_motion, default off)
             if (FallMotion)
             {
@@ -211,12 +218,13 @@ namespace ACE.Server.Vehicles
             }
             if (done != null)
                 foreach (var f in done)
-                    falls.Remove(f.Player?.Guid.Full ?? 0);
+                    falls.TryRemove(f.Player?.Guid.Full ?? 0, out _);
         }
 
         static void Land(FallState f, Position pos)
         {
             var p = f.Player;
+            VehicleManager.MarkAirborne(p, false);
             var impact = -f.Vz;
             VehicleManager.PlaceBody(p, pos);
             if (!f.Chute && impact > SafeLandingSpeed)
@@ -247,7 +255,7 @@ namespace ACE.Server.Vehicles
             f.Vz = -ChuteSink;
             f.Chute = true;
             Land(f, Vehicle.ToPosition(f.X, f.Y, f.Z + 0.05, Vehicle.YawOnly(f.Heading)));
-            falls.Remove(player.Guid.Full);
+            falls.TryRemove(player.Guid.Full, out _);
         }
 
         /// <summary>
@@ -261,7 +269,8 @@ namespace ACE.Server.Vehicles
         {
             if (player == null || !falls.TryGetValue(player.Guid.Full, out var f))
                 return;
-            falls.Remove(player.Guid.Full);
+            falls.TryRemove(player.Guid.Full, out _);
+            VehicleManager.MarkAirborne(player, false);
             EndFallMotion(f);
             VehicleManager.SendEventTo(player, f.Vehicle, VehicleEventKind.Touchdown, -1f, new Position());
         }

@@ -69,7 +69,10 @@ namespace ACE.Server.Physics.Common
             CellStructureID = envCell.CellStructure;    // environment can contain multiple?
 
             if (Environment?.Cells != null && Environment.Cells.TryGetValue(CellStructureID, out var cellStruct))
-                CellStructure = new CellStruct(cellStruct);
+                // holtburger vehicles fork (vehicle_shared_cellstructs): one shared, immutable copy per cell structure
+                CellStructure = Vehicles.VehicleStreaming.SharedCellStructs
+                    ? Physics.Entity.CellStructCache.Get(EnvironmentID, CellStructureID, cellStruct)
+                    : new CellStruct(cellStruct);
 
             NumSurfaces = envCell.Surfaces.Count;
         }

@@ -50,7 +50,7 @@ namespace ACE.Server.WorldObjects
                 wo.Location = new Position(link.ObjCellId, link.OriginX, link.OriginY, link.OriginZ, link.AnglesX, link.AnglesY, link.AnglesZ, link.AnglesW);
                 var vlT1 = System.Diagnostics.Stopwatch.GetTimestamp();
                 parent.SetLinkProperties(wo);
-                Vehicles.WorldTickMonitor.NoteLink(vlT0, vlTw, vlT1, System.Diagnostics.Stopwatch.GetTimestamp());
+                Vehicles.WorldTickMonitor.NoteLink(vlT0, vlTw, vlT1, System.Diagnostics.Stopwatch.GetTimestamp(), parent.WeenieType.ToString());
                 CurrentLandblock?.AddWorldObject(wo);
                 if (wo.PhysicsObj != null)
                     wo.PhysicsObj.Order = 0;

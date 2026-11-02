@@ -71,16 +71,27 @@ namespace ACE.Server.WorldObjects
                             i = housePortals[1];
                         else
                         { // there are some houses that for some reason, don't have return locations, so we'll fake the entry with a reference to the root house portal location mimicking other database entries.
+                            // holtburger vehicles fork: the root portal's location from the cached world instances, not
+                            // RootHouse — while the outdoor house's landblock is unloaded every RootHouse access is a full
+                            // House.Load (shard DB read + the whole house, its links, its slumlord): 8 per link spot in the
+                            // original (vehicle bench gc-sea-c, 2026-11-02: 37-150 ms per villa basement), still 19-52 ms for
+                            // one (gc-sea-d) — on the landblock tick, for a location that is static world data.
+                            var rootPortalLoc = RootPortalLocation(House);
+                            if (rootPortalLoc == null)
+                            {
+                                log.Error($"[HOUSE] HousePortal.SetLinkProperties({wo.Name}:0x{wo.Guid}): no root house portal for House 0x{House.Guid} (root 0x{House.RootGuid}) at {Location.ToLOCString()}");
+                                return;
+                            }
                             i = new Database.Models.World.HousePortal
                             {
-                                ObjCellId = House.RootHouse.HousePortal.Location.Cell,
-                                OriginX = House.RootHouse.HousePortal.Location.PositionX,
-                                OriginY = House.RootHouse.HousePortal.Location.PositionY,
-                                OriginZ = House.RootHouse.HousePortal.Location.PositionZ,
-                                AnglesX = House.RootHouse.HousePortal.Location.RotationX,
-                                AnglesY = House.RootHouse.HousePortal.Location.RotationY,
-                                AnglesZ = House.RootHouse.HousePortal.Location.RotationZ,
-                                AnglesW = House.RootHouse.HousePortal.Location.RotationW
+                                ObjCellId = rootPortalLoc.Cell,
+                                OriginX = rootPortalLoc.PositionX,
+                                OriginY = rootPortalLoc.PositionY,
+                                OriginZ = rootPortalLoc.PositionZ,
+                                AnglesX = rootPortalLoc.RotationX,
+                                AnglesY = rootPortalLoc.RotationY,
+                                AnglesZ = rootPortalLoc.RotationZ,
+                                AnglesW = rootPortalLoc.RotationW
                             };
                         }
                     }
@@ -97,6 +108,38 @@ namespace ACE.Server.WorldObjects
             {
                 log.Error($"[HOUSE] HousePortal.SetLinkProperties({(wo != null ? $"{wo.Name}:0x{wo.Guid}:{wo.WeenieClassId}" : "null")}): {(ParentLink != null ? $"ParentLink = {ParentLink.Name}:0x{ParentLink.Guid}:{ParentLink.WeenieClassId}" : "ParentLink is null")} {(House != null ? $"House = {House.Name}:0x{House.Guid}:{House.WeenieClassId}" : "House is null")} for HousePortal 0x{Guid} at {Location.ToLOCString()}\n Exception: {ex}");
             }
+        }
+
+        // holtburger vehicles fork: root house guid -> the location of its HousePortal. The same answer ActivateLinks gives
+        // the portal object (WorldObject_Links: Location = the child instance's position), read from the world DB's cached
+        // landblock instances; RootHouse (a full House.Load while the outdoor landblock is unloaded) only as a fallback.
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, Position> rootPortalLocations = new System.Collections.Concurrent.ConcurrentDictionary<uint, Position>();
+
+        static Position RootPortalLocation(House house)
+        {
+            var rootGuid = house.RootGuid.Full;
+            if (rootPortalLocations.TryGetValue(rootGuid, out var cached))
+                return cached;
+
+            Position found = null;
+            var instances = Database.DatabaseManager.World.GetCachedInstancesByLandblock((ushort)((rootGuid >> 12) & 0xFFFF));
+            var root = instances?.Find(i => i.Guid == rootGuid);
+            if (root != null)
+            {
+                foreach (var link in root.LandblockInstanceLink)
+                {
+                    var child = instances.Find(i => i.Guid == link.ChildGuid);
+                    if (child == null || Database.DatabaseManager.World.GetCachedWeenie(child.WeenieClassId)?.WeenieType != WeenieType.HousePortal)
+                        continue;
+                    found = new Position(child.ObjCellId, child.OriginX, child.OriginY, child.OriginZ, child.AnglesX, child.AnglesY, child.AnglesZ, child.AnglesW);
+                    break;
+                }
+            }
+            if (found == null)
+                found = house.RootHouse?.HousePortal?.Location;
+            if (found != null)
+                rootPortalLocations[rootGuid] = new Position(found);
+            return found;
         }
 
         public override ActivationResult CheckUseRequirements(WorldObject activator)

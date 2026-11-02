@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -7,8 +8,10 @@ using System.Text;
 
 using log4net;
 
+using ACE.Database;
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity;
 using ACE.Server.Managers;
 using ACE.Server.Network;
@@ -48,7 +51,18 @@ namespace ACE.Server.Vehicles
 
         static readonly Dictionary<uint, Vehicle> vehicles = new Dictionary<uint, Vehicle>();
         /// <summary>player guid → (vehicle guid, seat)</summary>
-        static readonly Dictionary<uint, (uint vehicle, int seat)> seated = new Dictionary<uint, (uint, int)>();
+        // concurrent: IsSeated is read from landblock-group threads (Player.TakeDamage, tracking, the spell-collision guard)
+        static readonly ConcurrentDictionary<uint, (uint vehicle, int seat)> seated = new ConcurrentDictionary<uint, (uint, int)>();
+        /// <summary>Seated pilots / fallers who died (Player.OnDeath, any thread): unseated / landed on the world thread.</summary>
+        static readonly ConcurrentQueue<Player> deaths = new ConcurrentQueue<Player>();
+        /// <summary>World ticks run (weapon candidate caching).</summary>
+        public static long TickNumber;
+        /// <summary>Property reads cached once per world tick (PropertyManager allocates per call).</summary>
+        public static bool GunPlayersThisTick;
+        static bool retailChatThisTick;
+        static double highBandThisTick, derelictHighThisTick;
+        /// <summary>A parked vehicle nobody has sat in for this long despawns (DESIGN §4.3: the demo vehicle does not linger).</summary>
+        const double IdleParkedDespawnMinutes = 10.0;
         static readonly Stopwatch clock = Stopwatch.StartNew();
         static double lastTickSeconds;
 
@@ -100,9 +114,21 @@ namespace ACE.Server.Vehicles
                 StartWarmup();
             VehicleStreaming.ResetBringUpBudget();
             VehicleStreaming.BeginTick();
+            TickNumber++;
+            VehicleStreaming.RefreshFlags();
             InVehicleTick = true;
             try
             {
+                ProcessDeaths();
+                if (vehicles.Count > 0 || VehicleOrdnance.InFlight > 0)
+                {
+                    GunPlayersThisTick = VehicleWeapons.GunHitsPlayers;
+                    retailChatThisTick = RetailChat;
+                    highBandThisTick = HighBandAgl;
+                    derelictHighThisTick = DerelictHighAgl;
+                }
+                // bombs outlive their vehicle: stepped even when none is left
+                VehicleOrdnance.Tick();
                 TickInner();
             }
             finally
@@ -154,12 +180,14 @@ namespace ACE.Server.Vehicles
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "crashed"));
                 else if (v.State.Mode == VehicleMode.Derelict && IsDerelictHigh(v))
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "derelict high"));
+                else if (v.IsParked && v.Pilot == 0 && (DateTime.UtcNow - v.EmptySinceUtc).TotalMinutes >= IdleParkedDespawnMinutes)
+                    (despawn ??= new List<(Vehicle, string)>()).Add((v, "idle parked"));
             }
 
             if (despawn != null)
                 foreach (var (v, why) in despawn)
                 {
-                    if (why != "crashed" && why != "derelict high")
+                    if (why != "crashed" && why != "derelict high" && why != "idle parked")
                         log.Warn($"[VEHICLE] {v.Name} 0x{v.Guid.Full:X8}: {why} outside VehicleManager — despawning");
                     Despawn(v, why);
                 }
@@ -171,6 +199,8 @@ namespace ACE.Server.Vehicles
         /// <summary>Height above the ground under the vehicle (NaN off the map).</summary>
         static double Agl(Vehicle v) => v.State.Z - VehicleTerrain.Ground(v.State.X, v.State.Y);
 
+        public static double AglOf(Vehicle v) => Agl(v);
+
         /// <summary>
         /// vehicle_derelict_high_agl (flight experience): an empty vehicle left high in the air (its pilot bailed out of the
         /// high band) glides down at idle for many minutes — ~13 min and ~25 km from 5 km up — loading a 3×3 of landblocks
@@ -178,7 +208,7 @@ namespace ACE.Server.Vehicles
         /// </summary>
         static bool IsDerelictHigh(Vehicle v)
         {
-            var band = DerelictHighAgl;
+            var band = derelictHighThisTick;
             if (band <= 0 || (DateTime.UtcNow - v.ModeSinceUtc).TotalSeconds < DerelictHighDespawnSeconds)
                 return false;
             var agl = Agl(v);
@@ -188,7 +218,7 @@ namespace ACE.Server.Vehicles
         /// <summary>vehicle_high_band_agl (flight experience): the pilot is above the band where the ground matters.</summary>
         public static bool InHighBand(Vehicle v)
         {
-            var band = HighBandAgl;
+            var band = highBandThisTick;
             if (band <= 0)
                 return false;
             var agl = Agl(v);
@@ -269,8 +299,36 @@ namespace ACE.Server.Vehicles
                 v.CurrentLandblock?.SetActive(true);
             }
 
+            // the landing rearm: parked RearmSeconds with anything spent → guns, rails and bomb stations full again
+            if (v.IsParked)
+            {
+                if (v.ParkedSinceUtc == DateTime.MinValue)
+                    v.ParkedSinceUtc = DateTime.UtcNow;
+                else if (!v.FullyArmed && (DateTime.UtcNow - v.ParkedSinceUtc).TotalSeconds >= v.Profile.RearmSeconds)
+                {
+                    v.Rearm();
+                    v.Costs.Rearms++;
+                    BroadcastEvent(v, VehicleEventKind.Rearmed, v.Pilot, 0f);
+                }
+            }
+            else
+                v.ParkedSinceUtc = DateTime.MinValue;
+
             if (ran == 0)
                 return;
+
+            // a parked vehicle nobody sits in never moves: place it once, then only its (rarer) observer sends
+            if (pilot == null && v.IsParked)
+            {
+                if (v.PlacedIdle)
+                {
+                    SendStates(v, null, ran);
+                    return;
+                }
+                v.PlacedIdle = true;
+            }
+            else
+                v.PlacedIdle = false;
 
             ApplyToWorld(v, pilot, ran);
             var ts = Stopwatch.GetTimestamp();
@@ -289,16 +347,19 @@ namespace ACE.Server.Vehicles
             var t0 = Stopwatch.GetTimestamp();
             FlightInput u = default;
             var substituted = false;
+            byte buttons = 0;
             if (v.State.Mode == VehicleMode.Derelict)
                 u = FlightInput.Derelict;
             else if (pilot != null)
             {
                 var frame = v.Input.Next(out substituted);
                 u = FlightInput.FromFrame(frame);
+                buttons = frame.Buttons;
                 if ((DateTime.UtcNow - v.Input.LastReceivedUtc).TotalSeconds > InputTimeoutSeconds)
                 {
                     // the pilot's client went quiet: level the wings, hold the throttle, never fire
                     u.Pitch = 0; u.Roll = 0; u.Yaw = 0; u.Fire = false; u.Boost = false;
+                    buttons = 0;
                 }
             }
             v.LastStepSubstituted = substituted;
@@ -308,10 +369,14 @@ namespace ACE.Server.Vehicles
             FlightModel.Step(ref v.State, u, v.Params, v.VCap, VehicleTerrain.Ground);
             v.SimStep++;
 
-            if (pilot != null && u.Fire)
-                VehicleWeapons.StepFire(v, pilot);
+            if (pilot != null)
+                VehicleWeapons.Step(v, pilot, buttons);
             else
+            {
                 v.FireAccumulator = 0;
+                v.PrevButtons = 0;
+                v.PendingHits.Clear();
+            }
 
             if (v.State.Mode != prevMode)
                 OnModeChanged(v, prevMode, pilot);
@@ -412,6 +477,7 @@ namespace ACE.Server.Vehicles
             v.Costs.LandblockLoads += loaded;
             TotalLandblockLoads += loaded;
             for (var i = 0; i < loaded; i++) v.Costs.RecentLoads.Enqueue(DateTime.UtcNow);
+            v.Costs.LoadsLast60s(DateTime.UtcNow); // prune
             v.Costs.LoadMsTotal += ms;
             v.Costs.LastLoadMs = ms;
             if (ms > v.Costs.LoadMsMax) v.Costs.LoadMsMax = ms;
@@ -467,6 +533,7 @@ namespace ACE.Server.Vehicles
             {
                 v.Costs.LandblockLoads++;
                 v.Costs.RecentLoads.Enqueue(DateTime.UtcNow);
+                v.Costs.LoadsLast60s(DateTime.UtcNow); // prune
                 TotalLandblockLoads++;
             }
         }
@@ -483,12 +550,14 @@ namespace ACE.Server.Vehicles
         /// </summary>
         static void RetailIndication(Vehicle v, List<Player> observers)
         {
-            if (!RetailChat || (v.State.Mode != VehicleMode.Flight && v.State.Mode != VehicleMode.Derelict))
+            if (!retailChatThisTick || (v.State.Mode != VehicleMode.Flight && v.State.Mode != VehicleMode.Derelict))
                 return;
             var now = DateTime.UtcNow;
             if ((now - v.RetailChatCheckUtc).TotalSeconds < 2)
                 return;
             v.RetailChatCheckUtc = now;
+            if (retailChatAt.Count > 4096)
+                retailChatAt.Clear();
             foreach (var p in observers)
             {
                 if (p.Session == null || HasCap(p.Session, VehicleWire.CapObserve) || VehicleOf(p) == v)
@@ -505,14 +574,20 @@ namespace ACE.Server.Vehicles
             }
         }
 
+        static readonly List<Player> observerBuffer = new List<Player>();
+
         static void SendStates(Vehicle v, Player pilot, int steps)
         {
-            var observers = v.PhysicsObj.ObjMaint.GetKnownPlayersValuesAsPlayer();
-            RetailIndication(v, observers);
-
             v.PilotStateAcc += steps * PilotStateHz / SimHz;
             v.ObserverStateAcc += steps * ObserverStateHz / SimHz;
             v.UpdatePosAcc += steps * UpdatePositionHz / SimHz;
+
+            // the observers, gathered only on ticks that send to them (a reused buffer, no LINQ list per tick)
+            var observers = observerBuffer;
+            observers.Clear();
+            if (v.ObserverStateAcc >= 1.0 || retailChatThisTick)
+                v.PhysicsObj.ObjMaint.CopyKnownPlayersTo(observers);
+            RetailIndication(v, observers);
 
             if (pilot != null && v.PilotStateAcc >= 1.0)
             {
@@ -555,28 +630,57 @@ namespace ACE.Server.Vehicles
             session.Network.EnqueueSend(ev);
         }
 
+        static readonly List<Player> broadcastBuffer = new List<Player>();
+
         static void BroadcastToCapable(Vehicle v, Func<VehicleS2C> build, Player alsoTo = null)
         {
             VehicleS2C msg = null;
-            var sent = new HashSet<uint>();
-            foreach (var p in v.PhysicsObj?.ObjMaint.GetKnownPlayersValuesAsPlayer() ?? new List<Player>())
+            var alsoSent = false;
+            var list = broadcastBuffer;
+            list.Clear();
+            v.PhysicsObj?.ObjMaint.CopyKnownPlayersTo(list);
+            foreach (var p in list)
             {
                 if (!HasCap(p.Session, VehicleWire.CapObserve)) continue;
                 msg ??= build();
                 SendTo(v, p.Session, msg);
-                sent.Add(p.Guid.Full);
+                if (p == alsoTo) alsoSent = true;
             }
-            if (alsoTo != null && !sent.Contains(alsoTo.Guid.Full) && HasCap(alsoTo.Session, VehicleWire.CapObserve))
+            list.Clear();
+            if (alsoTo != null && !alsoSent && HasCap(alsoTo.Session, VehicleWire.CapObserve))
                 SendTo(v, alsoTo.Session, msg ?? build());
         }
 
-        public static void BroadcastEvent(Vehicle v, VehicleEventKind kind, uint subject, float value, Position at = null, Player alsoTo = null)
+        /// <summary>
+        /// A message for every capable player within `range` m (horizontal) of a point, plus `alsoTo` — for events that
+        /// outlive their vehicle or land outside its observers' sight (a bomb's explosion).
+        /// </summary>
+        public static void BroadcastNear(Position at, double range, Player alsoTo, Func<VehicleS2C> build)
+        {
+            VehicleS2C msg = null;
+            var (ax, ay, _) = Vehicle.ToGlobal(at);
+            var alsoSent = false;
+            foreach (var p in PlayerManager.GetAllOnline())
+            {
+                if (p?.Session == null || p.Location == null || !HasCap(p.Session, VehicleWire.CapObserve)) continue;
+                var (px, py, _) = Vehicle.ToGlobal(p.Location);
+                if (p != alsoTo && (px - ax) * (px - ax) + (py - ay) * (py - ay) > range * range) continue;
+                msg ??= build();
+                SendTo(null, p.Session, msg);
+                if (p == alsoTo) alsoSent = true;
+            }
+            if (alsoTo != null && !alsoSent && HasCap(alsoTo.Session, VehicleWire.CapObserve))
+                SendTo(null, alsoTo.Session, msg ?? build());
+        }
+
+        public static void BroadcastEvent(Vehicle v, VehicleEventKind kind, uint subject, float value, Position at = null, Player alsoTo = null,
+            uint aux = 0, Vector3 velocity = default)
         {
             var pos = at ?? v.VehiclePosition();
             BroadcastToCapable(v, () => new VehicleEventMsg
             {
                 Vehicle = v.Guid.Full, Kind = (uint)kind, Step = v.SimStep, Subject = subject,
-                Cell = pos.Cell, Position = pos.Pos, Value = value,
+                Cell = pos.Cell, Position = pos.Pos, Value = value, Aux = aux, Velocity = velocity,
             }, alsoTo ?? PilotOf(v));
         }
 
@@ -629,6 +733,38 @@ namespace ACE.Server.Vehicles
         /// the first villa / mansion CreateObject evaluates House.RootGuid; benches m3-e/f/g stalled on it at 0xBCAD).
         /// Vanilla ACE pays the same cost for the first player who sees a villa or mansion.
         /// </summary>
+        /// <summary>
+        /// The armament's first use cost 75-85 ms on the world thread (bench armament-a, 2026-11-02): the rails' war spell and the
+        /// bombs' fireball spell loaded from the world DB (Spell → DatabaseManager.World), their projectile weenies fetched, and
+        /// the weapon / ordnance code JIT-compiled at the first salvo, launch and explosion. Done here, off the world thread.
+        /// </summary>
+        static void WarmArmament()
+        {
+            var sw = Stopwatch.StartNew();
+            var spells = new HashSet<uint> { 85 }; // VehicleOrdnance's fireball (Flame Bolt VI)
+            var profile = VehicleProfile.HellcatDemo();
+            foreach (var x in profile.WeaponExt)
+                if (x.SpellId != 0) spells.Add(x.SpellId);
+            foreach (var id in spells)
+            {
+                var sp = new Spell(id);
+                if (sp.NotFound || sp.Wcid == 0)
+                    continue;
+                // the projectile's weenie and the physics of its model (the fireball builds 7 of them at once)
+                var w = DatabaseManager.World.GetCachedWeenie(sp.Wcid);
+                if (w != null && w.PropertiesDID != null && w.PropertiesDID.TryGetValue(ACE.Entity.Enum.Properties.PropertyDataId.Setup, out var setupId))
+                    VehicleStreaming.WarmPhysicsParts(ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.SetupModel>(setupId));
+            }
+            foreach (var t in new[] { typeof(VehicleWeapons), typeof(VehicleOrdnance), typeof(VehicleWire), typeof(VehicleFireMsg), typeof(VehicleEventMsg), typeof(VehicleStateMsg) })
+                foreach (var m in t.GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                    | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                {
+                    if (m.IsAbstract || m.ContainsGenericParameters) continue;
+                    try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle); } catch (Exception) { /* best effort */ }
+                }
+            log.Info($"[VEHICLE] warm-up: armament ({spells.Count} spells, their projectile weenies, the weapon code) ready in {sw.Elapsed.TotalMilliseconds:0.0} ms (off the world thread)");
+        }
+
         static void StartWarmup()
         {
             warmupStarted = true;
@@ -640,6 +776,15 @@ namespace ACE.Server.Vehicles
                     System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HouseCell).TypeHandle);
                     WarmupMs = sw.Elapsed.TotalMilliseconds;
                     log.Info($"[VEHICLE] warm-up: HouseCell tables ready in {WarmupMs:0.0} ms (off the world thread)");
+                    // villa / mansion basements under the flight path link to their outdoor house: the house-portal table
+                    // (only precached with WorldDatabasePrecaching, off on this server) and the shard query House.SetLinkProperties
+                    // runs (its first use compiles the EF query) — 105 ms on the landblock tick for the first basement (gc-sea-f)
+                    var hsw = Stopwatch.StartNew();
+                    if (!ACE.Common.ConfigManager.Config.Server.WorldDatabasePrecaching)
+                        DatabaseManager.World.CacheAllHousePortals();
+                    DatabaseManager.Shard.BaseDatabase.GetBiotasByWcid(0);
+                    log.Info($"[VEHICLE] warm-up: house portals + the outdoor-house query ready in {hsw.Elapsed.TotalMilliseconds:0.0} ms (off the world thread)");
+                    WarmArmament();
                 }
                 catch (Exception e)
                 {
@@ -741,7 +886,7 @@ namespace ACE.Server.Vehicles
             if (!HasCap(session, VehicleWire.CapPilot)) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.NoCapability); return; }
             var v = Get(msg.Vehicle);
             if (v == null || v.IsDestroyed) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
-            if (IsSeated(player) || player.IsDead || player.Teleporting || player.IsBusy)
+            if (IsSeated(player) || VehicleBailout.IsFalling(player) || player.IsDead || player.Teleporting || player.IsBusy)
             { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
             if (player.CombatMode != CombatMode.NonCombat) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.InCombatMode); return; }
             if (player.Location.Indoors) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Indoors); return; }
@@ -754,6 +899,8 @@ namespace ACE.Server.Vehicles
 
             v.SeatOccupants[seat] = player.Guid.Full;
             seated[player.Guid.Full] = (v.Guid.Full, seat);
+            v.PlacedIdle = false;
+            MarkAirborne(player, true);
             player.PhysicsObj.ObjMaint.SetSightRadius(SightRadius);
             v.Input.Reset();
             v.PilotStateAcc = 1.0;
@@ -828,20 +975,27 @@ namespace ACE.Server.Vehicles
         {
             if (!seated.TryGetValue(player.Guid.Full, out var s) || s.vehicle != v.Guid.Full)
                 return;
-            seated.Remove(player.Guid.Full);
+            seated.TryRemove(player.Guid.Full, out _);
             v.SeatOccupants[s.seat] = 0;
+            MarkAirborne(player, false);
             v.Input.Reset();
             player.PhysicsObj?.ObjMaint.SetSightRadius(OnFootSightRadius(player));
             if (player.PhysicsObj != null) player.PhysicsObj.ObjMaint.Sight3D = false;
 
-            if (!keepAirborne)
+            if (s.seat == 0)
+                v.EmptySinceUtc = DateTime.UtcNow;
+            if (!keepAirborne && player.PhysicsObj != null)
             {
                 player.PhysicsObj.State |= PhysicsState.Gravity;
                 player.EnqueueBroadcastPhysicsState();
             }
-            var ready = new Motion(MotionStance.NonCombat, MotionCommand.Ready);
-            player.CurrentMotionState = ready;
-            player.EnqueueBroadcastMotion(ready);
+            // never over a dead body's Dead motion
+            if (!player.IsDead)
+            {
+                var ready = new Motion(MotionStance.NonCombat, MotionCommand.Ready);
+                player.CurrentMotionState = ready;
+                player.EnqueueBroadcastMotion(ready);
+            }
 
             // order matters for the capable client: seat released, then the body placed, then Touchdown (carrying the
             // placement) — the two game events share one ordered stream, the UpdatePosition does not.
@@ -912,9 +1066,74 @@ namespace ACE.Server.Vehicles
             var guid = v.Pilot;
             if (guid == 0) return null;
             var p = PlayerManager.GetOnlinePlayer(guid);
-            if (p == null || p.PhysicsObj == null || p.IsLoggingOut)
+            if (p == null || p.PhysicsObj == null || p.IsLoggingOut || p.IsDead)
                 return null;
             return p;
+        }
+
+        /// <summary>
+        /// Player.OnDeath hook (any thread: a war spell's collision kills on a landblock-group thread, a fall's landing inside
+        /// VehicleBailout.Tick's loop): only queue — the unseat / landing runs on the world thread (ProcessDeaths).
+        /// </summary>
+        public static void OnPlayerDeath(Player player)
+        {
+            if (player != null && (IsSeated(player) || VehicleBailout.IsFalling(player)))
+                deaths.Enqueue(player);
+        }
+
+        /// <summary>A dead pilot leaves the seat (the body on the ground beside the vehicle: no corpse in the sky); a dead faller lands.</summary>
+        static void ProcessDeaths()
+        {
+            while (deaths.TryDequeue(out var dp))
+            {
+                if (VehicleBailout.IsFalling(dp))
+                    VehicleBailout.LandNow(dp);
+                var dv = VehicleOf(dp);
+                if (dv != null)
+                    Unseat(dv, dp, placeOnGround: true);
+            }
+        }
+
+        /// <summary>
+        /// A biota bool the server sets while the character is seated in a vehicle or in a server-owned fall, and clears when the
+        /// body is back on the ground: the periodic save (every 5 min) carries it, so a crash mid-flight is recognized at login.
+        /// A custom id outside retail's PropertyBool range (biota property types are u16).
+        /// </summary>
+        public const PropertyBool AirborneSaveMark = (PropertyBool)9001;
+
+        public static void MarkAirborne(Player p, bool on)
+        {
+            if (p == null) return;
+            if (on) p.SetProperty(AirborneSaveMark, true);
+            else if (p.GetProperty(AirborneSaveMark) != null) p.RemoveProperty(AirborneSaveMark);
+        }
+
+        /// <summary>
+        /// WorldManager.DoPlayerEnterWorld hook: a character saved in the sky (the periodic save of a pilot / faller before a
+        /// crash, an OOM kill or a power loss: AirborneSaveMark) or in the non-existent landblock 0xFF enters the world on the
+        /// ground beneath. Saves from before the mark existed: only when more than 150 m above the ground.
+        /// </summary>
+        public static void SanitizeLoginLocation(Player p)
+        {
+            var loc = p?.Location;
+            if (loc == null)
+                return;
+            var marked = p.GetProperty(AirborneSaveMark) == true;
+            if (marked) MarkAirborne(p, false);
+            if (loc.Indoors)
+                return;
+            var (x, y, z) = Vehicle.ToGlobal(loc);
+            var offMap = loc.LandblockId.LandblockX > 254 || loc.LandblockId.LandblockY > 254;
+            var g = VehicleTerrain.HeightAt((float)x, (float)y);
+            var above = float.IsNaN(g) ? 0.0 : z - g;
+            if (!offMap && (float.IsNaN(g) || above < (marked ? 2.0 : 150.0)))
+                return;
+            x = Math.Clamp(x, BodyEdgeMin, BodyEdgeMax);
+            y = Math.Clamp(y, BodyEdgeMin, BodyEdgeMax);
+            var gz = VehicleTerrain.HeightAt((float)x, (float)y);
+            var fixedPos = Vehicle.ToPosition(x, y, (float.IsNaN(gz) ? z : gz) + 0.05, loc.Rotation);
+            log.Warn($"[VEHICLE] {p.Name} was saved in the air ({loc.ToLOCString()}, {(float.IsNaN(g) ? double.NaN : z - g):0} m above the ground): entering at {fixedPos.ToLOCString()}");
+            p.Location = fixedPos;
         }
 
         /// <summary>Player.LogOut hook: never save a pilot in the air (DESIGN §4.3).</summary>
@@ -968,6 +1187,7 @@ namespace ACE.Server.Vehicles
             v.State = new FlightState { X = gx, Y = gy, Z = gz, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Parked };
             v.VCap = SpeedCap;
             v.SpawnedBy = by.Guid.Full;
+            v.EmptySinceUtc = DateTime.UtcNow;
             v.Location = v.VehiclePosition();
             if (!v.EnterWorld())
             {
@@ -991,7 +1211,7 @@ namespace ACE.Server.Vehicles
                     Unseat(v, occ, placeOnGround: true);
                 else if (v.SeatOccupants[i] != 0)
                 {
-                    seated.Remove(v.SeatOccupants[i]);
+                    seated.TryRemove(v.SeatOccupants[i], out _);
                     v.SeatOccupants[i] = 0;
                 }
             }
@@ -1000,6 +1220,14 @@ namespace ACE.Server.Vehicles
             log.Info($"[VEHICLE] despawn {v.Name} 0x{v.Guid.Full:X8} ({why})");
             if (!v.IsDestroyed)
                 v.Destroy();
+        }
+
+        /// <summary>@vehicle rearm: full guns, rails and bomb stations now (and the capable clients told).</summary>
+        public static void RearmNow(Vehicle v)
+        {
+            v.Rearm();
+            v.Costs.Rearms++;
+            BroadcastEvent(v, VehicleEventKind.Rearmed, v.Pilot, 0f);
         }
 
         public static double HeadingOf(Quaternion q)
@@ -1014,7 +1242,7 @@ namespace ACE.Server.Vehicles
         {
             var sb = new StringBuilder();
             var now = DateTime.UtcNow;
-            sb.AppendLine(VehicleStreaming.Report() + $"; sight radius {SightRadius:0.#} m; " + VehicleBailout.Report());
+            sb.AppendLine(VehicleStreaming.Report() + $"; sight radius {SightRadius:0.#} m; " + VehicleBailout.Report() + "; " + VehicleOrdnance.Report());
             sb.AppendLine($"wide-sight visibility: {VisCalls} cell changes, worst gather+admit {VisMaxHandleMs:0.0} ms, worst CreateObjects {VisMaxEnqueueMs:0.0} ms, most new per call {VisMaxNew}, deferred {Physics.Common.ObjectMaint.WideSightDeferred}; worst single CreateObject {CoWorstMs:0.0} ms ({CoWorstDesc}), >=20 ms {CoOver20Ms}");
             sb.AppendLine(LandblockManager.LockReport());
             sb.AppendLine(WorldTickMonitor.Report() + $"; warm-up {(double.IsNaN(WarmupMs) ? "pending" : $"{WarmupMs:0} ms")}");
@@ -1030,7 +1258,7 @@ namespace ACE.Server.Vehicles
                     $"speed {v.State.Speed:0.0} m/s ({v.State.Speed * 3.6:0} km/h) agl {v.State.Z - VehicleTerrain.Ground(v.State.X, v.State.Y):0.0} m");
                 sb.AppendLine($"   pilot {(pilot != null ? pilot.Name : "-")} | steps {c.Steps} avg {(c.Steps > 0 ? c.StepMicrosTotal / c.Steps : 0):0.0} us max {c.StepMicrosMax:0} us" +
                     $" | lb loads {c.LandblockLoads} (60s: {c.LoadsLast60s(now)}) | input depth {v.Input.Depth} subst {v.Input.Substituted} late {v.Input.LateDropped} dup {v.Input.Duplicates} reanchor {v.Input.Reanchors} stalls {v.Stalls} catchups {v.CatchUps} debt {v.StepDebt}" +
-                    $" | pilot knows {known} objs | {c.MessagesSent} msgs {c.BytesSent / age:0} B/s | bolts {c.BoltsFired} hits {c.BoltsHit} ammo {v.Ammo}");
+                    $" | pilot knows {known} objs | {c.MessagesSent} msgs {c.BytesSent / age:0} B/s | quarrels {c.BoltsFired} hits {c.BoltsHit} left {v.Ammo} | bolts {c.MissilesFired} rails 0x{v.MissileMask:X2} | bombs {c.BombsDropped} hit {c.BombHits} killed {c.BombKills} stations 0x{v.BombMask:X2} | rearms {c.Rearms}");
                 var ws = c.WarnSamples.OrderBy(x => x).ToList();
                 sb.AppendLine($"   first sight (server, in flight): {c.FirstSights} objects, ahead {(c.FirstSights > 0 ? 100.0 * c.FirstSightsAhead / c.FirstSights : 0):0}%, " +
                     $">=1 s warning {(c.FirstSights > 0 ? 100.0 * c.FirstSightsOver1s / c.FirstSights : 0):0}%, median warning {(ws.Count > 0 ? ws[ws.Count / 2] : 0):0.00} s, mean distance {(c.FirstSights > 0 ? c.FirstSightDistTotal / c.FirstSights : 0):0} m");

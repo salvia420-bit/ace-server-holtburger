@@ -33,6 +33,10 @@ namespace ACE.Server.WorldObjects
         /// <param name="damageType">The damage type for the death message</param>
         public override DeathMessage OnDeath(DamageHistoryInfo lastDamager, DamageType damageType, bool criticalHit = false)
         {
+            // holtburger vehicles fork: a seated pilot / a faller who died is unseated / landed on the world thread (queued:
+            // this can run on a landblock-group thread, or inside the fall loop)
+            Vehicles.VehicleManager.OnPlayerDeath(this);
+
             var topDamager = DamageHistory.GetTopDamager(false);
 
             HandlePKDeathBroadcast(lastDamager, topDamager);

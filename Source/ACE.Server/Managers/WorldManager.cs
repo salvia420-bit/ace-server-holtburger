@@ -217,6 +217,10 @@ namespace ACE.Server.Managers
             if (olthoiPlayerReturnedToLifestone)
                 session.Player.Location = new Position(session.Player.Sanctuary);
 
+            // holtburger vehicles fork: a character saved in the sky (a pilot's / faller's periodic save before a crash) or in
+            // the non-existent landblock 0xFF enters on the ground beneath
+            Vehicles.VehicleManager.SanitizeLoginLocation(session.Player);
+
             session.Player.PlayerEnterWorld();
 
             var success = LandblockManager.AddObject(session.Player, true);

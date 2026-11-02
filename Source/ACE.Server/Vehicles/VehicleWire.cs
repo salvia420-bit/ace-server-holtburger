@@ -16,13 +16,20 @@ namespace ACE.Server.Vehicles
     /// This file is its C# mirror; ACE.Server.Tests/Vehicles/VehicleWireTests.cs round-trips the shared byte fixtures
     /// (vehicle-wire-fixtures.json, generated from the XML) so the two sides cannot drift.
     ///
-    /// Every payload starts with the 8-byte header: the tag "HBV1" (0x31564248), version (1), reserved (0).
-    /// Readers reject a payload without the tag; a higher version is parsed for its v1 fields (versions only append).
+    /// Every payload starts with the 8-byte header: the tag "HBV1" (0x31564248), version (2), reserved (0).
+    /// Readers reject a payload without the tag. Versions only append fields: a v1 payload parses with the v2 fields at
+    /// their defaults (0 / empty; VehicleFireMsg.MountCount = 1); a payload newer than v2 is parsed for its v2 fields and
+    /// its trailing bytes are skipped. v2 appends VehicleProfileMsg.PartRoles / WeaponExt, VehicleStateMsg.MissileMask /
+    /// BombMask / Reserved2, VehicleFireMsg.MountCount / Reserved2 / Speed and VehicleEventMsg.Aux / Velocity; C2S
+    /// messages are unchanged apart from the header version.
     /// </summary>
     public static class VehicleWire
     {
         public const uint Tag = 0x31564248;
-        public const ushort Version = 1;
+        /// <summary>The version every writer here emits, and the newest one read in full.</summary>
+        public const ushort Version = 2;
+        /// <summary>The first version carrying the v2 fields.</summary>
+        public const ushort V2 = 2;
 
         // capability bits (ClientCapabilities.Flags / CapabilitiesAck.Granted)
         public const uint CapObserve = 0x1;
@@ -129,15 +136,11 @@ namespace ACE.Server.Vehicles
                 VehicleS2C msg = opcode switch
                 {
                     OpCapabilitiesAck => new VehicleCapabilitiesAck { Granted = r.ReadUInt32(), SimHz = r.ReadUInt16(), Reserved = r.ReadUInt16() },
-                    OpProfile => VehicleProfileMsg.ReadBody(r),
+                    OpProfile => VehicleProfileMsg.ReadBody(r, version),
                     OpSeat => new VehicleSeatMsg { Vehicle = r.ReadUInt32(), Seat = r.ReadUInt32(), Occupant = r.ReadUInt32(), State = r.ReadUInt32(), Reason = r.ReadUInt32() },
-                    OpState => VehicleStateMsg.ReadBody(r),
-                    OpFire => VehicleFireMsg.ReadBody(r),
-                    OpEvent => new VehicleEventMsg
-                    {
-                        Vehicle = r.ReadUInt32(), Kind = r.ReadUInt32(), Step = r.ReadUInt32(), Subject = r.ReadUInt32(),
-                        Cell = r.ReadUInt32(), Position = ReadVec3(r), Value = r.ReadSingle()
-                    },
+                    OpState => VehicleStateMsg.ReadBody(r, version),
+                    OpFire => VehicleFireMsg.ReadBody(r, version),
+                    OpEvent => VehicleEventMsg.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -214,6 +217,10 @@ namespace ACE.Server.Vehicles
         public const byte ButtonBoost = 0x01;
         public const byte ButtonFire = 0x02;
         public const byte ButtonLand = 0x04;
+        /// <summary>v2: fire a lightning-bolt rail; held: the next rail every 0.3 s.</summary>
+        public const byte ButtonMissile = 0x08;
+        /// <summary>v2: rising edge: release the next bomb.</summary>
+        public const byte ButtonBomb = 0x10;
 
         public uint Seq;
         public byte Throttle;
@@ -275,6 +282,13 @@ namespace ACE.Server.Vehicles
 
     public struct VehicleWeaponDef
     {
+        // Kind (VehicleWeaponKind)
+        public const uint KindRepeatingCrossbow = 1;
+        /// <summary>v2: a war-magic projectile spell launched from a rail; VehicleWeaponExt.SpellId.</summary>
+        public const uint KindMissile = 2;
+        /// <summary>v2: free-fall bomb; Damage = blast damage at the centre, Range = blast radius, Magazine = 1.</summary>
+        public const uint KindBomb = 3;
+
         public uint Kind;
         public float RoundsPerSecond;
         public float Spread;
@@ -282,6 +296,58 @@ namespace ACE.Server.Vehicles
         public float Damage;
         public uint Magazine;
         public Vector3 Muzzle;
+    }
+
+    /// <summary>v2: per-weapon extras, parallel to VehicleProfileMsg.Weapons (20 bytes on the wire).</summary>
+    public struct VehicleWeaponExt
+    {
+        public const int WireSize = 20;
+
+        /// <summary>m/s relative to the vehicle: the quarrel / bolt launch speed.</summary>
+        public float MuzzleVelocity;
+        /// <summary>m: guns aim at the boresight point this far ahead; 0 = parallel.</summary>
+        public float Convergence;
+        /// <summary>Bombs.</summary>
+        public float MassKg;
+        /// <summary>m/s: a bomb's terminal velocity.</summary>
+        public float DragTerminal;
+        /// <summary>Missiles: the war spell launched.</summary>
+        public uint SpellId;
+
+        public static VehicleWeaponExt Read(BinaryReader r) => new VehicleWeaponExt
+        {
+            MuzzleVelocity = r.ReadSingle(), Convergence = r.ReadSingle(), MassKg = r.ReadSingle(), DragTerminal = r.ReadSingle(),
+            SpellId = r.ReadUInt32(),
+        };
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(MuzzleVelocity); w.Write(Convergence); w.Write(MassKg); w.Write(DragTerminal); w.Write(SpellId);
+        }
+    }
+
+    /// <summary>
+    /// v2: VehicleProfileMsg.PartRoles values. The role is in the low 16 bits; Ordnance carries its weapon index in bits
+    /// 16-23 (role = Ordnance | (weaponIndex &lt;&lt; 16)).
+    /// </summary>
+    public static class VehiclePartRole
+    {
+        public const uint Static = 0;
+        /// <summary>Spins about the vehicle's forward (y) axis through the part's Offset.</summary>
+        public const uint Propeller = 1;
+        /// <summary>Drawn only while Parked / Takeoff / Landing.</summary>
+        public const uint Gear = 2;
+        /// <summary>Hidden in the cockpit view.</summary>
+        public const uint Canopy = 3;
+        /// <summary>Drawn while its weapon is loaded; the weapon index is in bits 16-23.</summary>
+        public const uint Ordnance = 4;
+
+        /// <summary>The Ordnance role for weapon weaponIndex.</summary>
+        public static uint OrdnanceFor(int weaponIndex) => Ordnance | ((uint)(weaponIndex & 0xFF) << 16);
+        /// <summary>The role without its weapon index.</summary>
+        public static uint RoleOf(uint partRole) => partRole & 0xFFFF;
+        /// <summary>The weapon index of an Ordnance role.</summary>
+        public static int WeaponIndexOf(uint partRole) => (int)((partRole >> 16) & 0xFF);
     }
 
     public struct VehiclePartDef
@@ -308,6 +374,10 @@ namespace ACE.Server.Vehicles
         public List<VehicleSeatDef> Seats = new List<VehicleSeatDef>();
         public List<VehicleWeaponDef> Weapons = new List<VehicleWeaponDef>();
         public List<VehiclePartDef> Parts = new List<VehiclePartDef>();
+        /// <summary>v2: a VehiclePartRole per part, in Parts order (empty, or Parts.Count).</summary>
+        public List<uint> PartRoles = new List<uint>();
+        /// <summary>v2: one per weapon, in Weapons order (empty, or Weapons.Count).</summary>
+        public List<VehicleWeaponExt> WeaponExt = new List<VehicleWeaponExt>();
 
         public override uint Opcode => VehicleWire.OpProfile;
 
@@ -346,9 +416,16 @@ namespace ACE.Server.Vehicles
                 w.Write(p.Rotation.W); w.Write(p.Rotation.X); w.Write(p.Rotation.Y); w.Write(p.Rotation.Z);
                 w.Write(p.Scale);
             }
+            // v2
+            w.Write((uint)PartRoles.Count);
+            foreach (var role in PartRoles)
+                w.Write(role);
+            w.Write((uint)WeaponExt.Count);
+            foreach (var x in WeaponExt)
+                x.Write(w);
         }
 
-        internal static VehicleProfileMsg ReadBody(BinaryReader r)
+        internal static VehicleProfileMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
         {
             var p = new VehicleProfileMsg
             {
@@ -384,6 +461,15 @@ namespace ACE.Server.Vehicles
                 var qw = r.ReadSingle(); var qx = r.ReadSingle(); var qy = r.ReadSingle(); var qz = r.ReadSingle();
                 p.Parts.Add(new VehiclePartDef { Did = did, Offset = off, Rotation = new Quaternion(qx, qy, qz, qw), Scale = r.ReadSingle() });
             }
+            if (version >= VehicleWire.V2)
+            {
+                n = VehicleWire.ReadCount(r, 4);
+                for (var i = 0; i < n; i++)
+                    p.PartRoles.Add(r.ReadUInt32());
+                n = VehicleWire.ReadCount(r, VehicleWeaponExt.WireSize);
+                for (var i = 0; i < n; i++)
+                    p.WeaponExt.Add(VehicleWeaponExt.Read(r));
+            }
             return p;
         }
     }
@@ -413,9 +499,16 @@ namespace ACE.Server.Vehicles
         public uint Vehicle, Step, AckInputSeq, Cell;
         public Vector3 Position;
         public float Heading, Pitch, Bank, Speed, VCap;
+        /// <summary>Rounds left across all gun mounts.</summary>
         public ushort Ammo;
         public byte Mode;
         public byte Flags;
+        /// <summary>v2: bit i = the i-th Missile weapon in profile order is loaded.</summary>
+        public byte MissileMask;
+        /// <summary>v2: bit i = the i-th Bomb weapon is loaded.</summary>
+        public byte BombMask;
+        /// <summary>v2.</summary>
+        public ushort Reserved2;
 
         public override uint Opcode => VehicleWire.OpState;
 
@@ -425,14 +518,26 @@ namespace ACE.Server.Vehicles
             VehicleWire.WriteVec3(w, Position);
             w.Write(Heading); w.Write(Pitch); w.Write(Bank); w.Write(Speed); w.Write(VCap);
             w.Write(Ammo); w.Write(Mode); w.Write(Flags);
+            // v2
+            w.Write(MissileMask); w.Write(BombMask); w.Write(Reserved2);
         }
 
-        internal static VehicleStateMsg ReadBody(BinaryReader r) => new VehicleStateMsg
+        internal static VehicleStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
         {
-            Vehicle = r.ReadUInt32(), Step = r.ReadUInt32(), AckInputSeq = r.ReadUInt32(), Cell = r.ReadUInt32(),
-            Position = VehicleWire.ReadVec3(r), Heading = r.ReadSingle(), Pitch = r.ReadSingle(), Bank = r.ReadSingle(),
-            Speed = r.ReadSingle(), VCap = r.ReadSingle(), Ammo = r.ReadUInt16(), Mode = r.ReadByte(), Flags = r.ReadByte(),
-        };
+            var s = new VehicleStateMsg
+            {
+                Vehicle = r.ReadUInt32(), Step = r.ReadUInt32(), AckInputSeq = r.ReadUInt32(), Cell = r.ReadUInt32(),
+                Position = VehicleWire.ReadVec3(r), Heading = r.ReadSingle(), Pitch = r.ReadSingle(), Bank = r.ReadSingle(),
+                Speed = r.ReadSingle(), VCap = r.ReadSingle(), Ammo = r.ReadUInt16(), Mode = r.ReadByte(), Flags = r.ReadByte(),
+            };
+            if (version >= VehicleWire.V2)
+            {
+                s.MissileMask = r.ReadByte();
+                s.BombMask = r.ReadByte();
+                s.Reserved2 = r.ReadUInt16();
+            }
+            return s;
+        }
     }
 
     public sealed class VehicleFireMsg : VehicleS2C
@@ -444,6 +549,12 @@ namespace ACE.Server.Vehicles
         public short DirX, DirY, DirZ;
         public ushort Reserved;
         public uint Seed;
+        /// <summary>v2: Mount, Mount+1, ... Mount+MountCount-1 each fired Count rounds this step (1 for a v1 payload).</summary>
+        public ushort MountCount = 1;
+        /// <summary>v2.</summary>
+        public ushort Reserved2;
+        /// <summary>v2: m/s, the rounds' speed over the ground (for drawing).</summary>
+        public float Speed;
 
         public override uint Opcode => VehicleWire.OpFire;
 
@@ -452,19 +563,37 @@ namespace ACE.Server.Vehicles
             w.Write(Vehicle); w.Write(Step); w.Write(Mount); w.Write(Count); w.Write(Cell);
             VehicleWire.WriteVec3(w, Muzzle);
             w.Write(DirX); w.Write(DirY); w.Write(DirZ); w.Write(Reserved); w.Write(Seed);
+            // v2
+            w.Write(MountCount); w.Write(Reserved2); w.Write(Speed);
         }
 
-        internal static VehicleFireMsg ReadBody(BinaryReader r) => new VehicleFireMsg
+        internal static VehicleFireMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
         {
-            Vehicle = r.ReadUInt32(), Step = r.ReadUInt32(), Mount = r.ReadUInt16(), Count = r.ReadUInt16(), Cell = r.ReadUInt32(),
-            Muzzle = VehicleWire.ReadVec3(r), DirX = r.ReadInt16(), DirY = r.ReadInt16(), DirZ = r.ReadInt16(),
-            Reserved = r.ReadUInt16(), Seed = r.ReadUInt32(),
-        };
+            var f = new VehicleFireMsg
+            {
+                Vehicle = r.ReadUInt32(), Step = r.ReadUInt32(), Mount = r.ReadUInt16(), Count = r.ReadUInt16(), Cell = r.ReadUInt32(),
+                Muzzle = VehicleWire.ReadVec3(r), DirX = r.ReadInt16(), DirY = r.ReadInt16(), DirZ = r.ReadInt16(),
+                Reserved = r.ReadUInt16(), Seed = r.ReadUInt32(),
+            };
+            if (version >= VehicleWire.V2)
+            {
+                f.MountCount = r.ReadUInt16();
+                f.Reserved2 = r.ReadUInt16();
+                f.Speed = r.ReadSingle();
+            }
+            return f;
+        }
     }
 
     public enum VehicleEventKind : uint
     {
         Takeoff = 1, Landed = 2, Crashed = 3, Despawn = 4, Bail = 5, Chute = 6, Touchdown = 7, Hit = 8,
+        /// <summary>v2: Subject = the pilot; Cell/Position = release point; Value = mass in lb; Aux = the station's weapon index; Velocity = the bomb's initial velocity.</summary>
+        BombRelease = 9,
+        /// <summary>v2: Subject = the pilot; Cell/Position = the impact point; Value = mass in lb; Aux = the station's weapon index.</summary>
+        Explosion = 10,
+        /// <summary>v2: Subject = the pilot; the vehicle's guns, rails and bomb stations are full again.</summary>
+        Rearmed = 11,
     }
 
     public sealed class VehicleEventMsg : VehicleS2C
@@ -472,12 +601,34 @@ namespace ACE.Server.Vehicles
         public uint Vehicle, Kind, Step, Subject, Cell;
         public Vector3 Position;
         public float Value;
+        /// <summary>v2: per Kind (BombRelease / Explosion: the station's weapon index).</summary>
+        public uint Aux;
+        /// <summary>v2: per Kind (BombRelease: the bomb's initial velocity, m/s).</summary>
+        public Vector3 Velocity;
         public override uint Opcode => VehicleWire.OpEvent;
         protected override void WriteBody(BinaryWriter w)
         {
             w.Write(Vehicle); w.Write(Kind); w.Write(Step); w.Write(Subject); w.Write(Cell);
             VehicleWire.WriteVec3(w, Position);
             w.Write(Value);
+            // v2
+            w.Write(Aux);
+            VehicleWire.WriteVec3(w, Velocity);
+        }
+
+        internal static VehicleEventMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
+        {
+            var e = new VehicleEventMsg
+            {
+                Vehicle = r.ReadUInt32(), Kind = r.ReadUInt32(), Step = r.ReadUInt32(), Subject = r.ReadUInt32(),
+                Cell = r.ReadUInt32(), Position = VehicleWire.ReadVec3(r), Value = r.ReadSingle(),
+            };
+            if (version >= VehicleWire.V2)
+            {
+                e.Aux = r.ReadUInt32();
+                e.Velocity = VehicleWire.ReadVec3(r);
+            }
+            return e;
         }
     }
 }

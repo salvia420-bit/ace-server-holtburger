@@ -214,16 +214,32 @@ namespace ACE.Server.WorldObjects
             return rentDue;
         }
 
+        // holtburger vehicles fork: the outdoor house of a house dungeon, resolved once per bring-up pass. ActivateLinks calls
+        // SetLinkProperties for EVERY link child (22-47 hooks / storage / slumlord per villa or mansion), and each call ran a
+        // shard-DB query (GetBiotasByWcid) and built a House from the result — the same answer every time: 150-360 ms per
+        // villa on the landblock tick (vehicle bench gc-sea-a, 2026-11-02, the housing block 0x554C-0x5554). Cached for a
+        // few seconds only, so a later call (an ownership change, @createinst) sees fresh data.
+        House dungeonOutdoorHouse;
+        DateTime dungeonOutdoorHouseAt = DateTime.MinValue;
+
         public override void SetLinkProperties(WorldObject wo)
         {
             // for house dungeons, link to outdoor house properties
             var house = this;
             if (CurrentLandblock != null && CurrentLandblock.HasDungeon && HouseType != HouseType.Apartment)
             {
-                var biota = DatabaseManager.Shard.BaseDatabase.GetBiotasByWcid(WeenieClassId).Where(bio => bio.BiotaPropertiesPosition.Count > 0).FirstOrDefault(b => b.BiotaPropertiesPosition.FirstOrDefault(p => p.PositionType == (ushort)PositionType.Location).ObjCellId >> 16 != Location.Landblock);
-                if (biota != null)
+                if ((DateTime.UtcNow - dungeonOutdoorHouseAt).TotalSeconds > 5.0)
                 {
-                    house = WorldObjectFactory.CreateWorldObject(biota) as House;
+                    var qT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    dungeonOutdoorHouseAt = DateTime.UtcNow;
+                    var biota = DatabaseManager.Shard.BaseDatabase.GetBiotasByWcid(WeenieClassId).Where(bio => bio.BiotaPropertiesPosition.Count > 0).FirstOrDefault(b => b.BiotaPropertiesPosition.FirstOrDefault(p => p.PositionType == (ushort)PositionType.Location).ObjCellId >> 16 != Location.Landblock);
+                    dungeonOutdoorHouse = biota != null ? WorldObjectFactory.CreateWorldObject(biota) as House : null;
+                    Vehicles.WorldTickMonitor.ItHouseOutdoorQueryTicks += System.Diagnostics.Stopwatch.GetTimestamp() - qT0;
+                    Vehicles.WorldTickMonitor.ItHouseOutdoorQueries++;
+                }
+                if (dungeonOutdoorHouse != null)
+                {
+                    house = dungeonOutdoorHouse;
                     HouseOwner = house.HouseOwner;
                     HouseOwnerName = house.HouseOwnerName;
                 }

@@ -2,8 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
+using log4net;
+
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Server.Entity;
+using ACE.Server.Entity.Actions;
+using ACE.Server.Factories;
+using ACE.Server.Managers;
 using ACE.Server.Network.GameEvent.Events;
 using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.WorldObjects;
@@ -11,19 +17,34 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Vehicles
 {
     /// <summary>
-    /// Vehicle guns vs monsters (DESIGN.md §4.7). The server owns the rate (accumulator per mount), the spread (a seeded
-    /// RNG the clients can replay from VehicleFire.Seed) and the ammo. No per-bolt projectile objects: each bolt is a ray
-    /// from the muzzle, tested against the cylinders of the creatures the pilot already tracks, occluded by the terrain
-    /// heightmap. Damage goes through ACE's normal creature path (Creature.TakeDamage with the pilot as the source), so
-    /// aggro, death, XP and loot behave as for any player attack and retail clients see monsters take damage and die.
+    /// The vehicle's armament (DESIGN.md §4.7, decisions 62-): the server owns every rate, spread, ammo count and hit.
+    /// <list type="bullet">
+    /// <item><b>Guns</b> (kind 1, repeating crossbows): every gun mount fires together, `count` quarrels each per step, from
+    /// its own muzzle, harmonized on the boresight point `Convergence` m ahead. Spread comes from a seeded xorshift32 that
+    /// capable clients replay from VehicleFire.Seed (mount-major, round-minor), so everyone draws the same quarrels. No
+    /// per-quarrel world objects: each quarrel is a ray tested against the cylinders of the creatures the pilot tracks,
+    /// occluded by the terrain heightmap; its damage lands when the quarrel would arrive (distance / its speed over the
+    /// ground), through ACE's normal creature damage path.</item>
+    /// <item><b>Rails</b> (kind 2): each launches one real war-magic projectile (a Lightning Bolt spell) — an ACE
+    /// SpellProjectile every client sees, retail included — with the aircraft's velocity added. The vehicle is the
+    /// launcher (IsWeaponSpell): ACE resists it by the vehicle's ItemSpellcraft, so a pilot who is no war mage still
+    /// lands bolts. Held, the next rail fires every 0.3 s.</item>
+    /// <item><b>Bombs</b> (kind 3): a rising edge releases the next station (heaviest first); the bomb falls under gravity
+    /// and drag on the server (VehicleOrdnance) and explodes on the ground.</item>
+    /// </list>
+    /// Everything here runs on the world thread inside VehicleManager's vehicle loop: never spawn / despawn a vehicle here.
     /// </summary>
     public static class VehicleWeapons
     {
-        /// <summary>Seconds after the magazine empties before it is full again (demo: effectively unlimited ammo).</summary>
-        public const double ReloadSeconds = 2.0;
-        const double OcclusionStep = 4.0;
+        static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
-        /// <summary>xorshift32 — the spread RNG, mirrored by the client's tracer code (scene3d/vehicle/weapons.js).</summary>
+        /// <summary>Steps between two rail launches while the missile button is held (0.3 s).</summary>
+        public const int MissileIntervalSteps = 9;
+        const double OcclusionStep = 4.0;
+        /// <summary>Quarrel hits still in flight per vehicle, at most (a guard; ~30 quarrels/s × &lt; 2 s).</summary>
+        const int MaxPendingHits = 256;
+
+        /// <summary>xorshift32 — the spread RNG, mirrored by the client's quarrel code (scene3d/vehicle/weapons.js).</summary>
         public static uint XorShift(ref uint s)
         {
             unchecked
@@ -39,8 +60,8 @@ namespace ACE.Server.Vehicles
         public static double Unit(ref uint s) => (XorShift(ref s) >> 8) * (1.0 / 16777216.0);
 
         /// <summary>
-        /// The k-th bolt's spread offsets (radians, right / up) for a burst seed: uniform over the cone's disc.
-        /// The client replays exactly this to draw the tracers.
+        /// The k-th round's spread offsets (radians, right / up) for a burst seed: uniform over the cone's disc.
+        /// The client replays exactly this to draw the quarrels.
         /// </summary>
         public static (double dRight, double dUp) SpreadOffset(ref uint rng, double spread)
         {
@@ -49,32 +70,68 @@ namespace ACE.Server.Vehicles
             return (r * Math.Cos(a), r * Math.Sin(a));
         }
 
-        public static void StepFire(Vehicle v, Player pilot)
+        /// <summary>
+        /// A gun's aim in the vehicle frame: from its muzzle to the boresight point `Convergence` m ahead (in the plane of
+        /// the guns, on the centreline) — the guns toe in. Mirrored by weapons.js gunDirLocal.
+        /// </summary>
+        public static Vector3 GunDirLocal(in VehicleWeaponDef w, in VehicleWeaponExt ext)
         {
-            if (v.Profile.Weapons.Count == 0 || v.State.Mode != VehicleMode.Flight)
+            if (!(ext.Convergence > 0f))
+                return Vector3.UnitY;
+            return Vector3.Normalize(new Vector3(-w.Muzzle.X, ext.Convergence, 0f));
+        }
+
+        /// <summary>A quarrel that hit: its damage lands at DueStep (the quarrel's flight time).</summary>
+        public struct PendingHit
+        {
+            public uint DueStep;
+            public Creature Target;
+            public float Amount;
+        }
+
+        /// <summary>
+        /// One step of the pilot's armament, after the flight step (StepVehicle). `buttons` = this step's input buttons
+        /// (0 when the pilot's client went quiet).
+        /// </summary>
+        public static void Step(Vehicle v, Player pilot, byte buttons)
+        {
+            var prev = v.PrevButtons;
+            v.PrevButtons = buttons;
+            ApplyDueHits(v, pilot);
+            if (v.MissileCooldownSteps > 0)
+                v.MissileCooldownSteps--;
+            var armed = pilot != null && !pilot.IsDead && (v.State.Mode == VehicleMode.Flight || v.State.Mode == VehicleMode.Landing);
+            if (armed && (buttons & VehicleInputFrame.ButtonFire) != 0)
+                StepGuns(v, pilot);
+            else
+                v.FireAccumulator = 0;
+            if (armed && (buttons & VehicleInputFrame.ButtonMissile) != 0 && v.MissileCooldownSteps == 0)
+                FireMissile(v, pilot);
+            if (armed && (buttons & VehicleInputFrame.ButtonBomb) != 0 && (prev & VehicleInputFrame.ButtonBomb) == 0)
+                ReleaseBomb(v, pilot);
+        }
+
+        // ------------------------------------------------------------------------------------------------ guns
+
+        static void StepGuns(Vehicle v, Player pilot)
+        {
+            var guns = v.GunIdx;
+            if (guns.Length == 0 || v.GunRounds <= 0)
             {
                 v.FireAccumulator = 0;
                 return;
             }
-            var wpn = v.Profile.Weapons[0];
-            if (v.Ammo <= 0)
-            {
-                if (v.ReloadAtUtc == DateTime.MinValue)
-                    v.ReloadAtUtc = DateTime.UtcNow.AddSeconds(ReloadSeconds);
-                if (DateTime.UtcNow < v.ReloadAtUtc)
-                    return;
-                v.Ammo = (int)wpn.Magazine;
-                v.ReloadAtUtc = DateTime.MinValue;
-            }
-
-            v.FireAccumulator += wpn.RoundsPerSecond * FlightModel.Dt;
+            var w0 = v.Profile.Weapons[guns[0]];
+            v.FireAccumulator += w0.RoundsPerSecond * FlightModel.Dt;
             var count = 0;
-            while (v.FireAccumulator >= 1.0 && v.Ammo > 0)
+            while (v.FireAccumulator >= 1.0 && v.GunRounds > 0)
             {
                 v.FireAccumulator -= 1.0;
-                v.Ammo--;
+                v.GunRounds--;
                 count++;
             }
+            if (v.GunRounds == 0)
+                v.FireAccumulator = 0;
             if (count == 0)
                 return;
 
@@ -82,36 +139,80 @@ namespace ACE.Server.Vehicles
             var fwd = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, q));
             var right = Vector3.Normalize(Vector3.Transform(Vector3.UnitX, q));
             var up = Vector3.Normalize(Vector3.Transform(Vector3.UnitZ, q));
-            var (mx, my, mz) = v.LocalToWorld(wpn.Muzzle);
-            var muzzle = new Vector3((float)mx, (float)my, (float)mz);
+            var ext0 = v.Profile.ExtOf(guns[0]);
+            // the quarrels' speed over the ground (launched along the flight path: the aircraft's speed adds)
+            var speed = (float)Math.Max(0.0, v.State.Speed) + Math.Max(1f, ext0.MuzzleVelocity);
 
             var seed = v.FireSeed;
             if (seed == 0) seed = 0x9E3779B9;
-            var burstSeed = seed;
             var rng = seed;
 
-            var candidates = Candidates(pilot, muzzle, wpn.Range);
-            for (var i = 0; i < count; i++)
+            var maxRange = 0f;
+            foreach (var gi in guns)
+                maxRange = Math.Max(maxRange, v.Profile.Weapons[gi].Range);
+            var cands = Candidates(v, pilot, maxRange + 8f);
+
+            for (var m = 0; m < guns.Length; m++)
             {
-                var (dr, du) = SpreadOffset(ref rng, wpn.Spread);
-                var dir = Vector3.Normalize(fwd + right * (float)Math.Tan(dr) + up * (float)Math.Tan(du));
-                v.Costs.BoltsFired++;
-                var hit = Resolve(candidates, muzzle, dir, wpn.Range);
-                if (hit != null)
-                    ApplyHit(v, pilot, hit, wpn);
+                var w = v.Profile.Weapons[guns[m]];
+                var baseDir = Vector3.Normalize(Vector3.Transform(GunDirLocal(w, v.Profile.ExtOf(guns[m])), q));
+                var (mx, my, mz) = v.LocalToWorld(w.Muzzle);
+                var muzzle = new Vector3((float)mx, (float)my, (float)mz);
+                for (var k = 0; k < count; k++)
+                {
+                    var (dr, du) = SpreadOffset(ref rng, w.Spread);
+                    var dir = Vector3.Normalize(baseDir + right * (float)Math.Tan(dr) + up * (float)Math.Tan(du));
+                    v.Costs.BoltsFired++;
+                    var hit = Resolve(cands, muzzle, dir, w.Range, out var t);
+                    if (hit == null)
+                        continue;
+                    if (v.PendingHits.Count >= MaxPendingHits)
+                        v.PendingHits.RemoveAt(0);
+                    var flightSteps = (int)Math.Ceiling(t / speed / FlightModel.Dt);
+                    v.PendingHits.Add(new PendingHit
+                    {
+                        DueStep = v.SimStep + (uint)Math.Clamp(flightSteps, 0, 300),
+                        Target = hit,
+                        Amount = w.Damage * (float)(0.85 + 0.3 * VehicleRng.NextDouble()),
+                    });
+                }
             }
-            // next burst continues the stream
+            // the next salvo continues the stream
             v.FireSeed = XorShift(ref rng) | 1u;
 
-            // tracers for capable clients (pilot included)
-            var pos = Vehicle.ToPosition(mx, my, mz, q);
-            var fire = new VehicleFireMsg
+            // one message for the salvo (capable clients, the pilot included): every gun fired `count` quarrels
+            var (ox, oy, oz) = v.LocalToWorld(w0.Muzzle);
+            var pos = Vehicle.ToPosition(ox, oy, oz, q);
+            VehicleManager.BroadcastFire(v, new VehicleFireMsg
             {
-                Vehicle = v.Guid.Full, Step = v.SimStep, Mount = 0, Count = (ushort)count, Cell = pos.Cell, Muzzle = pos.Pos,
+                Vehicle = v.Guid.Full, Step = v.SimStep, Mount = (ushort)guns[0], Count = (ushort)count, MountCount = (ushort)guns.Length,
+                Cell = pos.Cell, Muzzle = pos.Pos,
                 DirX = (short)Math.Round(fwd.X * 32767f), DirY = (short)Math.Round(fwd.Y * 32767f), DirZ = (short)Math.Round(fwd.Z * 32767f),
-                Seed = burstSeed,
-            };
-            VehicleManager.BroadcastFire(v, fire);
+                Seed = seed, Speed = speed,
+            });
+        }
+
+        static void ApplyDueHits(Vehicle v, Player pilot)
+        {
+            var list = v.PendingHits;
+            if (list.Count == 0)
+                return;
+            for (var i = 0; i < list.Count;)
+            {
+                var h = list[i];
+                if (h.DueStep > v.SimStep)
+                {
+                    i++;
+                    continue;
+                }
+                list.RemoveAt(i);
+                var target = h.Target;
+                // the pilot may have bailed / died / logged out, the target died or left the world in flight
+                if (pilot == null || pilot.IsDead || pilot.Session == null || target == null || target.IsDestroyed || target.IsDead
+                    || target.PhysicsObj == null || target.CurrentLandblock == null)
+                    continue;
+                ApplyHit(v, pilot, target, h.Amount);
+            }
         }
 
         struct Candidate
@@ -121,13 +222,29 @@ namespace ACE.Server.Vehicles
             public float Radius, Height;
         }
 
-        static List<Candidate> Candidates(Player pilot, Vector3 muzzle, float range)
+        // reused every world tick (world thread only): the pilot's known creatures in reach of the guns
+        static readonly List<Creature> knownBuffer = new List<Creature>();
+        static readonly List<Candidate> candidateBuffer = new List<Candidate>();
+        static Vehicle candidatesFor;
+        static long candidatesTick = -1;
+
+        /// <summary>
+        /// The creatures the pilot tracks within `reach` of the vehicle, built once per world tick per vehicle (a tick runs
+        /// up to 18 steps; monsters do not move far in 0.6 s) into a reused buffer.
+        /// </summary>
+        static List<Candidate> Candidates(Vehicle v, Player pilot, float reach)
         {
-            var list = new List<Candidate>();
+            if (candidatesFor == v && candidatesTick == VehicleManager.TickNumber)
+                return candidateBuffer;
+            candidatesFor = v;
+            candidatesTick = VehicleManager.TickNumber;
+            candidateBuffer.Clear();
             if (pilot?.PhysicsObj == null)
-                return list;
-            var gunPlayers = GunHitsPlayers;
-            foreach (var c in pilot.PhysicsObj.ObjMaint.GetKnownObjectsValuesAsCreature())
+                return candidateBuffer;
+            var gunPlayers = VehicleManager.GunPlayersThisTick;
+            var center = new Vector3((float)v.State.X, (float)v.State.Y, (float)v.State.Z);
+            pilot.PhysicsObj.ObjMaint.CopyKnownCreaturesTo(knownBuffer);
+            foreach (var c in knownBuffer)
             {
                 if (c == null || c.IsDead || c.PhysicsObj == null || c.Location == null || c.Location.Indoors)
                     continue;
@@ -143,15 +260,16 @@ namespace ACE.Server.Vehicles
                 var b = new Vector3((float)cx, (float)cy, (float)cz);
                 var radius = Math.Max(0.3f, c.PhysicsObj.GetRadius());
                 var height = Math.Max(0.5f, c.PhysicsObj.GetHeight());
-                if (Vector3.Distance(muzzle, b) > range + radius + height)
+                if (Vector3.Distance(center, b) > reach + radius + height)
                     continue;
-                list.Add(new Candidate { Creature = c, Base = b, Radius = radius, Height = height });
+                candidateBuffer.Add(new Candidate { Creature = c, Base = b, Radius = radius, Height = height });
             }
-            return list;
+            knownBuffer.Clear();
+            return candidateBuffer;
         }
 
         /// <summary>Nearest creature cylinder the ray enters within range, unless the terrain is in the way.</summary>
-        static Creature Resolve(List<Candidate> candidates, Vector3 o, Vector3 d, float range)
+        static Creature Resolve(List<Candidate> candidates, Vector3 o, Vector3 d, float range, out double tHit)
         {
             Creature best = null;
             var bestT = double.MaxValue;
@@ -164,6 +282,7 @@ namespace ACE.Server.Vehicles
                 best = c.Creature;
                 bestT = t;
             }
+            tHit = best != null ? bestT : 0;
             return best;
         }
 
@@ -220,15 +339,17 @@ namespace ACE.Server.Vehicles
             return false;
         }
 
-        /// <summary>vehicle_gun_players (default off): the gun also hits players on foot (filming vehicle PvP).</summary>
-        public static bool GunHitsPlayers => ACE.Server.Managers.PropertyManager.GetBool("vehicle_gun_players", false).Item;
+        /// <summary>vehicle_gun_players (default off): the guns, rails and bombs also hit players on foot (filming vehicle PvP).</summary>
+        public static bool GunHitsPlayers => PropertyManager.GetBool("vehicle_gun_players", false).Item;
 
-        static void ApplyHit(Vehicle v, Player pilot, Creature target, VehicleWeaponDef wpn)
+        static void ApplyHit(Vehicle v, Player pilot, Creature target, float amount)
         {
             v.Costs.BoltsHit++;
-            var amount = wpn.Damage * (float)(0.85 + 0.3 * VehicleRng.NextDouble());
             if (target is Player victim)
             {
+                // re-checked at arrival: the victim may have boarded or bailed since the quarrel left
+                if (!VehicleManager.GunPlayersThisTick || victim == pilot || VehicleManager.IsSeated(victim) || VehicleBailout.IsFalling(victim))
+                    return;
                 // the player's own path: invincibility, lifestone protection, hit sound / splatter, death, corpse
                 var taken = victim.TakeDamage(pilot, DamageType.Pierce, amount, BodyPart.Chest, false);
                 VehicleManager.BroadcastEvent(v, VehicleEventKind.Hit, victim.Guid.Full, (uint)Math.Max(0, taken));
@@ -238,7 +359,7 @@ namespace ACE.Server.Vehicles
 
             if (target.IsAlive && dealt > 0)
             {
-                pilot.Session.Network.EnqueueSend(new GameEventAttackerNotification(pilot.Session, target.Name, DamageType.Pierce,
+                pilot.Session?.Network.EnqueueSend(new GameEventAttackerNotification(pilot.Session, target.Name, DamageType.Pierce,
                     (float)dealt / Math.Max(1u, target.Health.MaxValue), dealt, false, AttackConditions.None));
                 // visible to everyone around the target (retail included)
                 target.EnqueueBroadcast(new GameMessageSound(target.Guid, Sound.HitFlesh1, 0.5f));
@@ -248,8 +369,145 @@ namespace ACE.Server.Vehicles
             VehicleManager.BroadcastEvent(v, VehicleEventKind.Hit, target.Guid.Full, dealt);
         }
 
+        // ------------------------------------------------------------------------------------------------ rails
+
+        /// <summary>Within this cone of the boresight a rail's bolt is aimed at a tracked creature (ACE bolts track: they lead).</summary>
+        const float MissileAssistCos = 0.9962f; // 5°
+        const float MissileAssistRange = 400f;
+
+        static void FireMissile(Vehicle v, Player pilot)
+        {
+            var ordinal = -1;
+            foreach (var o in v.RailOrder)
+                if ((v.MissileMask & (1 << o)) != 0) { ordinal = o; break; }
+            if (ordinal < 0)
+                return;
+            var gi = v.RailIdx[ordinal];
+            var w = v.Profile.Weapons[gi];
+            var ext = v.Profile.ExtOf(gi);
+            v.MissileCooldownSteps = MissileIntervalSteps;
+            v.MissileMask &= (byte)~(1 << ordinal);
+            v.Costs.MissilesFired++;
+
+            var spell = new Spell(ext.SpellId);
+            if (spell.NotFound || spell.Wcid == 0)
+            {
+                log.Warn($"[VEHICLE] {v.Name}: rail spell {ext.SpellId} not found");
+                return;
+            }
+            var q = v.CurrentOrientation;
+            var fwd = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, q));
+            var (mx, my, mz) = v.LocalToWorld(w.Muzzle);
+            var muzzle = new Vector3((float)mx, (float)my, (float)mz);
+            var vVel = v.WorldVelocity();
+            var launch = Math.Max(1f, ext.MuzzleVelocity);
+
+            // aim: the tracked creature nearest the boresight within 5°, else straight ahead
+            Creature target = null;
+            var bestCos = MissileAssistCos;
+            Vector3 aimPoint = default;
+            foreach (var c in Candidates(v, pilot, MissileAssistRange + 10f))
+            {
+                var centre = c.Base + new Vector3(0, 0, c.Height * 0.5f);
+                var to = centre - muzzle;
+                var dist = to.Length();
+                if (dist < 5f || dist > MissileAssistRange)
+                    continue;
+                var cos = Vector3.Dot(to / dist, fwd);
+                if (cos <= bestCos)
+                    continue;
+                bestCos = cos;
+                target = c.Creature;
+                aimPoint = centre;
+            }
+            Vector3 velocity;
+            if (target != null)
+            {
+                // straight at the target, at the speed the bolt leaves the aircraft with, leading a moving target once
+                var speed = Math.Max(launch, Vector3.Dot(vVel, fwd) + launch);
+                var tFlight = Vector3.Distance(aimPoint, muzzle) / speed;
+                var lead = target.PhysicsObj?.CachedVelocity ?? Vector3.Zero;
+                velocity = Vector3.Normalize(aimPoint + lead * tFlight - muzzle) * speed;
+            }
+            else
+                velocity = vVel + fwd * launch;
+
+            var sp = WorldObjectFactory.CreateNewWorldObject(spell.Wcid) as SpellProjectile;
+            if (sp == null)
+            {
+                log.Warn($"[VEHICLE] {v.Name}: could not create the rail projectile (wcid {spell.Wcid})");
+                return;
+            }
+            sp.Setup(spell, ProjectileSpellType.Bolt);
+            sp.Location = Vehicle.ToPosition(mx, my, mz, q);
+            sp.PhysicsObj.Velocity = velocity;
+            var dir = Vector3.Normalize(velocity);
+            sp.PhysicsObj.Position.Frame.set_vector_heading(dir);
+            sp.Location.Rotation = sp.PhysicsObj.Position.Frame.Orientation;
+            sp.ProjectileSource = pilot;
+            sp.ProjectileTarget = target;
+            sp.ProjectileLauncher = v;   // resisted by the vehicle's ItemSpellcraft (VehicleProfile.RailSpellcraft)
+            sp.IsWeaponSpell = true;
+            sp.FromProc = false;
+            sp.SetProjectilePhysicsState(target, false);
+            sp.SpawnPos = new Position(sp.Location);
+            if (!LandblockManager.AddObject(sp))
+            {
+                sp.Destroy();
+                return;
+            }
+            sp.EnqueueBroadcast(new GameMessageScript(sp.Guid, PlayScript.Launch, sp.GetProjectileScriptIntensity(ProjectileSpellType.Bolt)));
+
+            // a bolt that hits nothing within the rail's range bursts there (ACE bolts otherwise fly until they hit something)
+            var life = Math.Clamp(w.Range / Math.Max(1f, velocity.Length()), 0.5f, 20f);
+            var chain = new ActionChain();
+            chain.AddDelaySeconds(life);
+            chain.AddAction(sp, () =>
+            {
+                if (!sp.IsDestroyed && sp.PhysicsObj != null && sp.PhysicsObj.is_active())
+                    sp.ProjectileImpact();
+            });
+            chain.EnqueueChain();
+
+            // the launch for capable clients (the rail's wand empties; a flash at the muzzle)
+            var pos = Vehicle.ToPosition(mx, my, mz, q);
+            VehicleManager.BroadcastFire(v, new VehicleFireMsg
+            {
+                Vehicle = v.Guid.Full, Step = v.SimStep, Mount = (ushort)gi, Count = 1, MountCount = 1, Cell = pos.Cell, Muzzle = pos.Pos,
+                DirX = (short)Math.Round(dir.X * 32767f), DirY = (short)Math.Round(dir.Y * 32767f), DirZ = (short)Math.Round(dir.Z * 32767f),
+                Seed = target?.Guid.Full ?? 0, Speed = velocity.Length(),
+            });
+        }
+
+        // ------------------------------------------------------------------------------------------------ bombs
+
+        /// <summary>The bomb leaves the rack with this extra downward speed (m/s): it falls clear of the airframe.</summary>
+        const float BombEjectSpeed = 1.5f;
+
+        static void ReleaseBomb(Vehicle v, Player pilot)
+        {
+            var ordinal = -1;
+            foreach (var o in v.BombOrder)
+                if ((v.BombMask & (1 << o)) != 0) { ordinal = o; break; }
+            if (ordinal < 0)
+                return;
+            var gi = v.BombIdx[ordinal];
+            var w = v.Profile.Weapons[gi];
+            var ext = v.Profile.ExtOf(gi);
+            v.BombMask &= (byte)~(1 << ordinal);
+            v.Costs.BombsDropped++;
+
+            var (x, y, z) = v.LocalToWorld(w.Muzzle);
+            var vel = v.WorldVelocity() - Vector3.UnitZ * BombEjectSpeed;
+            var lb = VehicleOrdnance.MassLb(ext.MassKg);
+            VehicleOrdnance.Release(v, pilot, gi, x, y, z, vel, ext, w);
+            var pos = Vehicle.ToPosition(x, y, z, v.CurrentOrientation);
+            VehicleManager.BroadcastEvent(v, VehicleEventKind.BombRelease, pilot.Guid.Full, lb, pos, pilot, (uint)gi, vel);
+            log.Info($"[VEHICLE] {pilot.Name} released a {lb:0} lb bomb from {v.Name} 0x{v.Guid.Full:X8} at {VehicleManager.AglOf(v):0} m AGL, {v.State.Speed * 3.6:0} km/h");
+        }
+
         /// <summary>Server-only randomness (damage variance), not replayed by clients.</summary>
-        static class VehicleRng
+        internal static class VehicleRng
         {
             [ThreadStatic] static Random rng;
             public static double NextDouble() => (rng ??= new Random()).NextDouble();

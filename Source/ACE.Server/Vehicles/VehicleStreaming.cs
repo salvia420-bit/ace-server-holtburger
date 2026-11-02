@@ -46,6 +46,26 @@ namespace ACE.Server.Vehicles
         /// budget (Landblock.AddCreatedWorldObjects), and its loot generators wait for a player on foot (Landblock tick).
         /// </summary>
         public static bool LandblockBudget => PropertyManager.GetBool("vehicle_landblock_budget", false).Item;
+
+        /// <summary>vehicle_defer_dungeons / vehicle_shared_cellstructs, read once per world tick (RefreshFlags) — they are
+        /// consulted per landblock load and per indoor cell, on loader threads.</summary>
+        public static volatile bool DeferDungeons, SharedCellStructs;
+        public static long DungeonsDeferred, DungeonsResumed, DungeonPrefetchesSkipped;
+
+        public static void RefreshFlags()
+        {
+            DeferDungeons = PropertyManager.GetBool("vehicle_defer_dungeons", false).Item;
+            SharedCellStructs = PropertyManager.GetBool("vehicle_shared_cellstructs", false).Item;
+        }
+
+        /// <summary>ACE's Landblock.IsDungeon on the DAT records (all heights 0, indoor cells, no buildings; not the NW island).</summary>
+        public static bool IsDungeonRecord(ushort key, CellLandblock cl, LandblockInfo info)
+        {
+            if ((key >> 8) < 0x08 && (key & 0xFF) > 0xF8) return false;
+            if (cl?.Height == null) return false;
+            foreach (var h in cl.Height) if (h != 0) return false;
+            return info != null && info.NumCells > 0 && (info.Buildings == null || info.Buildings.Count == 0);
+        }
         public const double BringUpBudgetMs = 8.0;
         static long bringUpTicksUsed;
         public static long BringUpChunks, LootGeneratorsDeferred, LootGeneratorsRestored;
@@ -232,8 +252,14 @@ namespace ACE.Server.Vehicles
                 try
                 {
                     var id = (uint)key << 16;
-                    DatManager.CellDat.ReadFromDat<CellLandblock>(id | 0xFFFF);
+                    var cl = DatManager.CellDat.ReadFromDat<CellLandblock>(id | 0xFFFF);
                     var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(id | 0xFFFE);
+                    // vehicle_defer_dungeons: a dungeon under the flight path is never brought up for the aircraft
+                    if (DeferDungeons && IsDungeonRecord(key, cl, info))
+                    {
+                        Interlocked.Increment(ref DungeonPrefetchesSkipped);
+                        return true;
+                    }
                     if (info != null)
                         for (uint i = 0; i < info.NumCells; i++)
                             DatManager.CellDat.ReadFromDat<EnvCell>(id | (0x100 + i));
@@ -246,12 +272,15 @@ namespace ACE.Server.Vehicles
                 {
                     DatDatabase.BackgroundReaderThread = false;
                 }
+                return false;
             });
             prefetch[key] = dat;
-            spawnWarmups[key] = dat.ContinueWith(async _ =>
+            spawnWarmups[key] = dat.ContinueWith(async t =>
             {
                 try
                 {
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result)
+                        return; // a deferred dungeon: no spawn warm-up (ACE's own cold path if a player ever arrives)
                     await WarmSpawns(key).ConfigureAwait(false);
                 }
                 catch (Exception e)
@@ -327,7 +356,14 @@ namespace ACE.Server.Vehicles
             var instances = ACE.Database.DatabaseManager.World.GetCachedInstancesByLandblock(key);
             if (instances != null)
                 foreach (var inst in instances)
+                {
                     WarmWeenie(inst.WeenieClassId, seen, 0);
+                    // a house dungeon (villa / mansion basement): HousePortal.SetLinkProperties reads the outdoor house's
+                    // portal from that landblock's instances — otherwise a cold world-DB query on the landblock tick
+                    // (33 ms, bench gc-sea-e). HouseCell.RootGuids is a static table (read-only after init).
+                    if (HouseCell.RootGuids.TryGetValue(inst.Guid, out var rootGuid) && (ushort)((rootGuid >> 12) & 0xFFFF) != key)
+                        ACE.Database.DatabaseManager.World.GetCachedInstancesByLandblock((ushort)((rootGuid >> 12) & 0xFFFF));
+                }
             // region encounters (Landblock.SpawnEncounters): most outdoor monster generators come from these, not from
             // the landblock's instances (m3-n: the cold spawns were "Newbie / Low A Aluvian" encounter generators)
             var encounters = ACE.Database.DatabaseManager.World.GetCachedEncountersByLandblock(key);
@@ -396,7 +432,7 @@ namespace ACE.Server.Vehicles
         /// no state). Without it the first InitPhysicsObj of a model builds them on the landblock tick: m3-y on the
         /// 1070-session server: Royal Guard 106 ms, Necromancer 73 ms, a door 96 ms, a Festival Stone 45 ms.
         /// </summary>
-        static void WarmPhysicsParts(SetupModel setup)
+        internal static void WarmPhysicsParts(SetupModel setup)
         {
             if (setup?.Parts == null)
                 return;
@@ -620,7 +656,10 @@ namespace ACE.Server.Vehicles
             $"off-thread loads {OffThreadBuilds} (avg {(OffThreadBuilds > 0 ? BuildMsTotal / OffThreadBuilds : 0):0.0} ms, max {BuildMsMax:0.0} ms, on a background task) collected {Published} failed {BuildFailures}, " +
             $"landblock budget={LandblockBudget}: {BringUpChunks} object chunks deferred to later ticks, {PowerUpYields} generator power-ups continued next tick, loot generators deferred {LootGeneratorsDeferred} (restored {LootGeneratorsRestored}), loot profiles held {LootProfilesDeferred}; " +
             $"late spawn warm-ups (vehicle-only landblocks loaded outside the corridor) {LateWarmups}; indoor cells built off-thread {CellsPrewarmed} in {CellPrewarmLandblocks} landblocks (avg {(CellPrewarmLandblocks > 0 ? CellPrewarmMsTotal / CellPrewarmLandblocks : 0):0.0} ms, max {CellPrewarmMsMax:0.0} ms); " +
-            $"prefetches {PrefetchesStarted} (warm at load {PrefetchesWarm}; spawn caches: {WarmupLandblocks} landblocks, {WeeniesWarmed} weenies, avg {(WarmupLandblocks > 0 ? WarmupMsTotal / WarmupLandblocks : 0):0.0} ms, max {WarmupMsMax:0.0} ms, off-thread; physics GfxObjs {GfxObjsWarmed} in {GfxObjWarmMs:0} ms), back-pressure events {VehicleManager.BackPressureEvents}";
+            $"prefetches {PrefetchesStarted} (warm at load {PrefetchesWarm}; spawn caches: {WarmupLandblocks} landblocks, {WeeniesWarmed} weenies, avg {(WarmupLandblocks > 0 ? WarmupMsTotal / WarmupLandblocks : 0):0.0} ms, max {WarmupMsMax:0.0} ms, off-thread; physics GfxObjs {GfxObjsWarmed} in {GfxObjWarmMs:0} ms), back-pressure events {VehicleManager.BackPressureEvents}; " +
+            $"GC fixes: defer dungeons={DeferDungeons} (deferred {DungeonsDeferred}, resumed {DungeonsResumed}, cell prefetches skipped {DungeonPrefetchesSkipped}), " +
+            $"shared cell structs={SharedCellStructs} ({Physics.Entity.CellStructCache.Count} shapes, hits {Physics.Entity.CellStructCache.Hits}, built {Physics.Entity.CellStructCache.Misses}), " +
+            $"GC: {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)} collections (gen0/1/2), total pause {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms, heap {GC.GetTotalMemory(false) / 1048576} MB";
     }
 
     /// <summary>Per-vehicle streaming state.</summary>

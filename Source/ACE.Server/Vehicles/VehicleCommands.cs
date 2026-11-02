@@ -20,7 +20,8 @@ namespace ACE.Server.Vehicles
             "despawn [all]     - remove the nearest vehicle (or all)\n" +
             "list              - list vehicles\n" +
             "terrain           - the vehicle terrain sampler's height under you (parity check vs the client)\n" +
-            "board             - (debug) seat yourself in the nearest vehicle regardless of capability")]
+            "board             - (debug) seat yourself in the nearest vehicle regardless of capability\n" +
+            "rearm [all]       - fill the guns, lightning rails and bomb stations of the nearest vehicle (or all) now")]
         public static void HandleVehicle(Session session, params string[] parameters)
         {
             var player = session.Player;
@@ -86,8 +87,18 @@ namespace ACE.Server.Vehicles
                     session.VehicleCapabilities = caps | (VehicleManager.IsSeated(player) ? VehicleWire.CapPilot : 0);
                     return;
                 }
+                case "rearm":
+                {
+                    var targets = parameters.Length > 1 && parameters[1].Equals("all", StringComparison.OrdinalIgnoreCase)
+                        ? VehicleManager.All.ToList()
+                        : VehicleManager.All.OrderBy(v => v.Location.DistanceTo(player.Location)).Take(1).ToList();
+                    foreach (var v in targets)
+                        VehicleManager.RearmNow(v);
+                    CommandHandlerHelper.WriteOutputInfo(session, targets.Count == 0 ? "no vehicles" : $"rearmed {targets.Count} vehicle(s)");
+                    return;
+                }
                 default:
-                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @vehicle spawn [profile] | despawn [all] | list | terrain | board");
+                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @vehicle spawn [profile] | despawn [all] | list | terrain | board | rearm [all]");
                     return;
             }
         }

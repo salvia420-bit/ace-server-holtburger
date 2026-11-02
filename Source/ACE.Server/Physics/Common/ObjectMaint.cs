@@ -526,7 +526,9 @@ namespace ACE.Server.Physics.Common
                 // at 400 km/h) so one call never builds a hundred CreateObjects on the world thread
                 IEnumerable<PhysicsObj> order = objs;
                 var budget = int.MaxValue;
-                if (SightRings > 1)
+                // only for a seated pilot: a capable observer on foot (vehicle_observer_sight_radius) also has SightRings 2, and
+                // a budget there left a standing player without most of a town until they changed cell
+                if (SightRings > 1 && PhysicsObj.WeenieObj?.WorldObject is Player sightPlayer && Vehicles.VehicleManager.IsSeated(sightPlayer))
                 {
                     budget = WideSightNewPerCall;
                     order = objs.OrderBy(o => PhysicsObj.Position.Distance2DSquared(o.Position));
@@ -791,6 +793,43 @@ namespace ACE.Server.Physics.Common
             try
             {
                 return KnownPlayers.Values.Select(v => v.WeenieObj.WorldObject).OfType<Player>().ToList();
+            }
+            finally
+            {
+                rwLock.ExitReadLock();
+            }
+        }
+
+        /// <summary>
+        /// holtburger vehicles fork: the known players into a caller-owned buffer (cleared first) — the vehicle tick reads
+        /// them every world tick, and GetKnownPlayersValuesAsPlayer builds a LINQ list each call.
+        /// </summary>
+        public void CopyKnownPlayersTo(List<Player> into)
+        {
+            into.Clear();
+            rwLock.EnterReadLock();
+            try
+            {
+                foreach (var po in KnownPlayers.Values)
+                    if (po.WeenieObj?.WorldObject is Player p)
+                        into.Add(p);
+            }
+            finally
+            {
+                rwLock.ExitReadLock();
+            }
+        }
+
+        /// <summary>holtburger vehicles fork: the known creatures into a caller-owned buffer (cleared first), no LINQ.</summary>
+        public void CopyKnownCreaturesTo(List<Creature> into)
+        {
+            into.Clear();
+            rwLock.EnterReadLock();
+            try
+            {
+                foreach (var po in KnownObjects.Values)
+                    if (po.WeenieObj?.WorldObject is Creature c)
+                        into.Add(c);
             }
             finally
             {

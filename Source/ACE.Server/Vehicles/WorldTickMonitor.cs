@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
@@ -37,11 +39,26 @@ namespace ACE.Server.Vehicles
         public static string MaxDesc = "";
         static int stallLogs;
 
+        static bool gcConfigLogged;
+        public static long PromotedBytesInGcStalls;
+
         public static void Begin()
         {
-            active = VehicleManager.Count > 0 || VehicleBailout.Count > 0;
+            active = VehicleManager.Count > 0 || VehicleBailout.Count > 0 || VehicleOrdnance.InFlight > 0;
             if (!active)
                 return;
+            if (!gcConfigLogged)
+            {
+                gcConfigLogged = true;
+                try
+                {
+                    var sb = new StringBuilder();
+                    foreach (var kv in GC.GetConfigurationVariables())
+                        sb.Append(kv.Key).Append('=').Append(kv.Value).Append(", ");
+                    log.Info($"[VEHICLE][GCCONFIG] server GC {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}: {sb}");
+                }
+                catch (Exception) { /* diagnostics only */ }
+            }
             Array.Clear(ms, 0, ms.Length);
             gc0 = GC.GetTotalPauseDuration();
             gen2_0 = GC.CollectionCount(2);
@@ -88,6 +105,10 @@ namespace ACE.Server.Vehicles
         [ThreadStatic] static int itAdds, itCells, itLinks, cellDepth;
         [ThreadStatic] static long itInit, itPlace, itNotify, itCellTicks, itLinkCreate, itLinkSet, itLinkWeenie, cellT0;
         [ThreadStatic] static TimeSpan itGc0;
+        // SetLinkProperties split by the parent's type (which parent makes a House bring-up cost 100-350 ms)
+        [ThreadStatic] static Dictionary<string, (int n, long ticks)> itLinkByParent;
+        [ThreadStatic] public static long ItHouseOutdoorQueryTicks;
+        [ThreadStatic] public static int ItHouseOutdoorQueries;
 
         public static void BeginItem()
         {
@@ -96,6 +117,9 @@ namespace ACE.Server.Vehicles
                 return;
             itAdds = itCells = itLinks = 0;
             itInit = itPlace = itNotify = itCellTicks = itLinkCreate = itLinkSet = itLinkWeenie = 0;
+            (itLinkByParent ??= new Dictionary<string, (int, long)>()).Clear();
+            ItHouseOutdoorQueryTicks = 0;
+            ItHouseOutdoorQueries = 0;
             itGc0 = GC.GetTotalPauseDuration();
         }
 
@@ -127,13 +151,30 @@ namespace ACE.Server.Vehicles
                 else if (linksMs >= addsMs) HeavyItemsLinks++;
                 else HeavyItemsAdds++;
             }
-            return $"gc {gcMs:0.0}, indoor cells built {itCells} in {cellsMs:0.0}, links {itLinks} (weenie fetch {TicksMs(itLinkWeenie):0.0}, construct {TicksMs(itLinkCreate):0.0}, SetLinkProperties {TicksMs(itLinkSet):0.0}), " +
+            var byParent = itLinks > 0 && itLinkByParent != null && itLinkByParent.Count > 0
+                ? " [by parent: " + string.Join(", ", itLinkByParent.OrderByDescending(kv => kv.Value.ticks).Take(4).Select(kv => $"{kv.Key} {kv.Value.n}x {TicksMs(kv.Value.ticks):0.0} ms")) +
+                  $"; outdoor-house queries {ItHouseOutdoorQueries} in {TicksMs(ItHouseOutdoorQueryTicks):0.0} ms]"
+                : "";
+            return $"gc {gcMs:0.0}, indoor cells built {itCells} in {cellsMs:0.0}, links {itLinks} (weenie fetch {TicksMs(itLinkWeenie):0.0}, construct {TicksMs(itLinkCreate):0.0}, SetLinkProperties {TicksMs(itLinkSet):0.0}{byParent}), " +
                 $"adds {itAdds} (physics init {TicksMs(itInit):0.0}, placement {TicksMs(itPlace):0.0} incl. the cells, notify {TicksMs(itNotify):0.0})";
         }
 
         /// <summary>WorldObject.ActivateLinks: one link's weenie looked up (t0 → tw), constructed (tw → t1) and given its link
         /// properties (t1 → t2).</summary>
-        public static void NoteLink(long t0, long tw, long t1, long t2)
+        /// <summary>InboundMessageManager hook (diagnostic, only while a vehicle / faller / bomb is active): names an inbound
+        /// message or game action that held the world thread over 30 ms — the "[other]: Inbound" stalls (bench gc-sea-e/f/g:
+        /// 77-156 ms ~5 s after boarding, no GC).</summary>
+        public static void NoteInbound(long t0, string what, ACE.Server.Network.Session session)
+        {
+            if (!active)
+                return;
+            var ms = TicksMs(Stopwatch.GetTimestamp() - t0);
+            if (ms < 30.0)
+                return;
+            log.Warn($"[VEHICLE][INBOUND] {what} took {ms:0.0} ms on the world thread ({session?.Player?.Name ?? session?.Account ?? "?"}{(session?.Player != null && VehicleManager.VehicleOf(session.Player) != null ? ", seated" : "")})");
+        }
+
+        public static void NoteLink(long t0, long tw, long t1, long t2, string parentType = null)
         {
             if (!itemOn)
                 return;
@@ -141,6 +182,11 @@ namespace ACE.Server.Vehicles
             itLinkWeenie += tw - t0;
             itLinkCreate += t1 - tw;
             itLinkSet += t2 - t1;
+            if (parentType != null && itLinkByParent != null)
+            {
+                itLinkByParent.TryGetValue(parentType, out var e);
+                itLinkByParent[parentType] = (e.n + 1, e.ticks + (t2 - t1));
+            }
         }
 
         // indoor cells built while vehicles exist outside a bring-up item (world / landblock-group threads; the vehicle
@@ -252,6 +298,17 @@ namespace ACE.Server.Vehicles
                 if (ms[i] >= 1.0)
                     sb.Append($" {(Phase)i} {ms[i]:0.0}");
             var desc = $"{total:0.0} ms [{cause}]:{sb} | lock waits {lockMs:0.0} ms, GC pause {gcMs:0.0} ms (gen2 +{gen2}), background loads running {VehicleStreaming.LoadsActive}";
+            if (cause == "gc")
+            {
+                // what the last ephemeral GC promoted: the pause scales with the survivors, not the garbage (GC fixes:
+                // vehicle_defer_dungeons / vehicle_shared_cellstructs remove the 20-30 MB bursts of a whole dungeon's cells)
+                var gi = GC.GetGCMemoryInfo(GCKind.Ephemeral);
+                PromotedBytesInGcStalls += gi.PromotedBytes;
+                desc += $" | last ephemeral GC #{gi.Index} gen{gi.Generation} promoted {gi.PromotedBytes / 1048576.0:0.0} MB" +
+                    $" (pause {(gi.PauseDurations.Length > 0 ? gi.PauseDurations[0].TotalMilliseconds : 0):0.0} ms, gen0 before {(gi.GenerationInfo.Length > 0 ? gi.GenerationInfo[0].SizeBeforeBytes / 1048576.0 : 0):0.0} MB," +
+                    $" gen1 before {(gi.GenerationInfo.Length > 1 ? gi.GenerationInfo[1].SizeBeforeBytes / 1048576.0 : 0):0.0} MB, heap {gi.HeapSizeBytes / 1048576.0:0} MB, compacted {gi.Compacted})" +
+                    $" | dungeons deferred {VehicleStreaming.DungeonsDeferred} resumed {VehicleStreaming.DungeonsResumed}, shared cell structs {Physics.Entity.CellStructCache.Count}";
+            }
             if (total > MaxMs)
             {
                 MaxMs = total;

@@ -102,7 +102,10 @@ namespace ACE.Server.Network.Managers
 
                         try
                         {
+                            var vT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: stall diagnostic
                             messageHandlerInfo.Handler.Invoke(message, session);
+                            if (opcode != GameMessageOpcode.GameAction)
+                                Vehicles.WorldTickMonitor.NoteInbound(vT0, $"message 0x{(int)opcode:X4} {opcode}", session);
                         }
                         catch (Exception ex)
                         {
@@ -134,7 +137,9 @@ namespace ACE.Server.Network.Managers
 
                 try
                 {
+                    var vT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // holtburger vehicles fork: stall diagnostic
                     actionHandlerInfo.Handler.Invoke(message, session);
+                    Vehicles.WorldTickMonitor.NoteInbound(vT0, $"game action 0x{(int)opcode:X4} {opcode}", session);
                 }
                 catch (Exception ex)
                 {

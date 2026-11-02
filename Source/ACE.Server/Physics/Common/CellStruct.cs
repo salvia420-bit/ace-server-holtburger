@@ -22,6 +22,35 @@ namespace ACE.Server.Physics.Common
 
         public CellStruct() { }
 
+        /// <summary>
+        /// holtburger vehicles fork (vehicle_shared_cellstructs): the server's copy for Physics.Entity.CellStructCache — one per
+        /// (environment, cell structure), shared by every EnvCell built from it (never written after construction), without
+        /// the DrawingBSP (no reader on the server).
+        /// </summary>
+        public CellStruct(DatLoader.Entity.CellStruct cellStruct, bool serverOnly)
+        {
+            Polygons = new Dictionary<ushort, Polygon>(cellStruct.Polygons.Count);
+            foreach (var poly in cellStruct.Polygons)
+                Polygons.Add(poly.Key, PolygonCache.Get(poly.Value, cellStruct.VertexArray));
+
+            Portals = new List<Polygon>(cellStruct.Portals.Count);
+            foreach (var portal in cellStruct.Portals)
+                Portals.Add(Polygons[portal]);
+
+            PhysicsPolygons = new Dictionary<ushort, Polygon>(cellStruct.PhysicsPolygons.Count);
+            foreach (var poly in cellStruct.PhysicsPolygons)
+                PhysicsPolygons.Add(poly.Key, PolygonCache.Get(poly.Value, cellStruct.VertexArray));
+
+            if (cellStruct.CellBSP != null)
+                CellBSP = BSPCache.Get(cellStruct.CellBSP, cellStruct.PhysicsPolygons, cellStruct.VertexArray);
+
+            if (cellStruct.DrawingBSP != null && !serverOnly)
+                DrawingBSP = BSPCache.Get(cellStruct.DrawingBSP, cellStruct.Polygons, cellStruct.VertexArray);
+
+            if (cellStruct.PhysicsBSP != null)
+                PhysicsBSP = BSPCache.Get(cellStruct.PhysicsBSP, cellStruct.PhysicsPolygons, cellStruct.VertexArray);
+        }
+
         public CellStruct(DatLoader.Entity.CellStruct cellStruct)
         {
             Polygons = new Dictionary<ushort, Polygon>();

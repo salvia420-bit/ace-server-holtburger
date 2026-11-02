@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using ACE.Entity;
@@ -165,6 +166,7 @@ namespace ACE.Server.Vehicles
         public long BytesSent;
         public long MessagesSent;
         public long BoltsFired, BoltsHit;
+        public long MissilesFired, BombsDropped, BombHits, BombKills, Rearms;
         public long Corrections; // substituted steps seen by the pilot
         public double TickMsMax, LastRelocateMs, RelocateMsTotal, RelocateMsMax, LoadMsTotal, LastLoadMs, LoadMsMax;
         public long Stalls50, Relocations;
@@ -203,10 +205,44 @@ namespace ACE.Server.Vehicles
         public uint[] SeatOccupants;
         public readonly PilotInputQueue Input = new PilotInputQueue();
         public bool LastStepSubstituted;
-        public int Ammo;
+        // armament (VehicleWeapons / VehicleOrdnance): the profile's weapons by kind, in profile order
+        public readonly int[] GunIdx, RailIdx, BombIdx;
+        /// <summary>Firing order: rail ordinals inboard first, alternating left / right; bomb ordinals heaviest first.</summary>
+        public readonly int[] RailOrder, BombOrder;
+        /// <summary>Quarrels left in EACH gun (all guns fire together).</summary>
+        public int GunRounds;
+        /// <summary>Bit i = the i-th rail (RailIdx[i]) / bomb station (BombIdx[i]) is loaded.</summary>
+        public byte MissileMask, BombMask;
+        public int MissileCooldownSteps;
+        public byte PrevButtons;
         public double FireAccumulator;
-        public DateTime ReloadAtUtc = DateTime.MinValue;
         public uint FireSeed = 0x9E3779B9;
+        public readonly List<VehicleWeapons.PendingHit> PendingHits = new List<VehicleWeapons.PendingHit>();
+        /// <summary>Parked since (the rearm timer); MinValue while not parked.</summary>
+        public DateTime ParkedSinceUtc = DateTime.MinValue;
+        /// <summary>The pilot seat has been empty since (the idle-parked despawn).</summary>
+        public DateTime EmptySinceUtc = DateTime.UtcNow;
+        /// <summary>A parked, empty vehicle already placed in the world (TickVehicle skips re-placing it every tick).</summary>
+        public bool PlacedIdle;
+
+        /// <summary>Quarrels left across every gun (the state's Ammo).</summary>
+        public int Ammo => GunRounds * GunIdx.Length;
+
+        public bool FullyArmed =>
+            GunRounds >= (GunIdx.Length > 0 ? (int)Profile.Weapons[GunIdx[0]].Magazine : 0)
+            && MissileMask == FullMask(RailIdx.Length) && BombMask == FullMask(BombIdx.Length);
+
+        static byte FullMask(int n) => (byte)((1 << Math.Min(8, n)) - 1);
+
+        /// <summary>Guns, rails and bomb stations full (the landing rearm, @vehicle rearm).</summary>
+        public void Rearm()
+        {
+            GunRounds = GunIdx.Length > 0 ? (int)Profile.Weapons[GunIdx[0]].Magazine : 0;
+            MissileMask = FullMask(RailIdx.Length);
+            BombMask = FullMask(BombIdx.Length);
+            FireAccumulator = 0;
+            MissileCooldownSteps = 0;
+        }
         public float VCap;
         public bool BackPressure;
         /// <summary>The speed cap back-pressure imposes (float.MaxValue = none).</summary>
@@ -231,7 +267,15 @@ namespace ACE.Server.Vehicles
             Profile = profile;
             Params = FlightParams.FromProfile(profile);
             SeatOccupants = new uint[Math.Max(1, profile.Seats.Count)];
-            Ammo = profile.Weapons.Count > 0 ? (int)profile.Weapons[0].Magazine : 0;
+            GunIdx = profile.WeaponsOfKind(VehicleProfile.KindCrossbow).ToArray();
+            RailIdx = profile.WeaponsOfKind(VehicleProfile.KindMissile).Take(8).ToArray();
+            BombIdx = profile.WeaponsOfKind(VehicleProfile.KindBomb).Take(8).ToArray();
+            // rails inboard first (|x|), left before right; bombs heaviest first, then left before right
+            RailOrder = Enumerable.Range(0, RailIdx.Length)
+                .OrderBy(i => Math.Round(Math.Abs(profile.Weapons[RailIdx[i]].Muzzle.X), 2)).ThenBy(i => profile.Weapons[RailIdx[i]].Muzzle.X).ToArray();
+            BombOrder = Enumerable.Range(0, BombIdx.Length)
+                .OrderByDescending(i => profile.ExtOf(BombIdx[i]).MassKg).ThenBy(i => profile.Weapons[BombIdx[i]].Muzzle.X).ToArray();
+            Rearm();
             State.Mode = VehicleMode.Parked;
         }
 
@@ -255,7 +299,7 @@ namespace ACE.Server.Vehicles
                 PropertiesDID = new Dictionary<PropertyDataId, uint>
                 {
                     [PropertyDataId.Setup] = p.StandInSetup,
-                    [PropertyDataId.Icon] = 0x06003711, // the Drudge Balloon's icon
+                    [PropertyDataId.Icon] = 0x06003711, // the Drudge Balloon's icon (the radar / selection icon of every vehicle)
                 },
                 PropertiesFloat = new Dictionary<PropertyFloat, double>
                 {
@@ -272,6 +316,8 @@ namespace ACE.Server.Vehicles
                     [PropertyInt.RadarBlipColor] = (int)ACE.Entity.Enum.RadarColor.Yellow,
                     [PropertyInt.Value] = 0,
                     [PropertyInt.EncumbranceVal] = 0,
+                    // the rails' war spells are resisted by the launcher's spellcraft (SpellProjectile IsWeaponSpell)
+                    [PropertyInt.ItemSpellcraft] = p.RailSpellcraft,
                 },
                 PropertiesString = new Dictionary<PropertyString, string>
                 {
@@ -303,8 +349,10 @@ namespace ACE.Server.Vehicles
         {
             var lbX = (int)Math.Floor(gx / 192.0);
             var lbY = (int)Math.Floor(gy / 192.0);
-            lbX = Math.Clamp(lbX, 0, 255);
-            lbY = Math.Clamp(lbY, 0, 255);
+            // 0..254: ACE's landblock table is [255, 255] (landblock 0xFF does not exist) — a Position in 0xFF made
+            // GetLandblock / IsLoaded throw IndexOutOfRange on the world thread (a seat tilted past the east edge, a muzzle)
+            lbX = Math.Clamp(lbX, 0, 254);
+            lbY = Math.Clamp(lbY, 0, 254);
             var lx = (float)(gx - lbX * 192.0);
             var ly = (float)(gy - lbY * 192.0);
             lx = Math.Clamp(lx, 0.0f, 191.999f);
@@ -368,6 +416,8 @@ namespace ACE.Server.Vehicles
                 Ammo = (ushort)Math.Clamp(Ammo, 0, ushort.MaxValue),
                 Mode = (byte)State.Mode,
                 Flags = flags,
+                MissileMask = MissileMask,
+                BombMask = BombMask,
             };
         }
 

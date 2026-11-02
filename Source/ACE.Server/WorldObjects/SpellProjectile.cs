@@ -279,6 +279,17 @@ namespace ACE.Server.WorldObjects
             if (creatureTarget == null || target == ProjectileSource)
                 return;
 
+            // holtburger vehicles fork: a seated pilot takes no damage (DESIGN decision 12; Player.TakeDamage holds the same
+            // rule, spell damage goes around it), and a vehicle's lightning rails hit players only with vehicle_gun_players,
+            // never a player in a server-owned fall
+            if (creatureTarget is Player vehicleTargetPlayer)
+            {
+                if (Vehicles.VehicleManager.IsSeated(vehicleTargetPlayer))
+                    return;
+                if (ProjectileLauncher is Vehicles.Vehicle && (!Vehicles.VehicleWeapons.GunHitsPlayers || Vehicles.VehicleBailout.IsFalling(vehicleTargetPlayer)))
+                    return;
+            }
+
             if (player != null)
                 player.LastHitSpellProjectile = Spell;
             

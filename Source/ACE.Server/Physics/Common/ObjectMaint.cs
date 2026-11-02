@@ -447,6 +447,13 @@ namespace ACE.Server.Physics.Common
         /// <summary>Landblock rings searched for first sight outdoors: 1 = ACE's 3×3; 2 = 5×5 (pilots beyond 192 m).</summary>
         public int SightRings = 1;
 
+        /// <summary>
+        /// holtburger flight experience (vehicle_high_band_agl): a pilot high above the ground admits by 3D distance —
+        /// the ground objects hundreds of metres below are out of sight, another aircraft alongside is not. Set by
+        /// VehicleManager per pilot tick; false = ACE's 2D first-sight test.
+        /// </summary>
+        public bool Sight3D;
+
         public void SetSightRadius(float radius)
         {
             var r = Math.Max(InitialClamp_Dist, radius);
@@ -476,7 +483,7 @@ namespace ACE.Server.Physics.Common
 
                 if (InitialClamp && !KnownObjects.ContainsKey(obj.ID))
                 {
-                    var distSq = PhysicsObj.Position.Distance2DSquared(obj.Position);
+                    var distSq = Sight3D ? PhysicsObj.Position.DistanceSquared(obj.Position) : PhysicsObj.Position.Distance2DSquared(obj.Position);
 
                     if (distSq > SightRadiusSq)
                         return false;

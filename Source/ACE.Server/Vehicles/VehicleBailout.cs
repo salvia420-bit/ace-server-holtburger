@@ -5,6 +5,9 @@ using System.Numerics;
 
 using log4net;
 
+using ACE.Entity.Enum;
+using ACE.Server.Entity;
+using ACE.Server.Managers;
 using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.WorldObjects;
 
@@ -47,6 +50,35 @@ namespace ACE.Server.Vehicles
             public uint Steps;
             public DateTime StartedUtc = DateTime.UtcNow;
             public double StartAgl;
+            /// <summary>The Falling motion went out for this fall (vehicle_fall_motion): Ready follows at its end.</summary>
+            public bool FallMotionSent;
+        }
+
+        /// <summary>
+        /// `vehicle_fall_motion` (default off): the falling body is broadcast in the retail airborne motion,
+        /// MotionCommand.Falling (0x40000015) — the one motion retail plays for every body off the ground, jumping or
+        /// falling (CMotionInterp::apply_interpreted_movement, acclient.c:344193) — and back to Ready when the fall
+        /// ends (touchdown, logout, teleport). Standard UpdateMotion messages only: every client shows it, retail and
+        /// non-capable ones included, and a client that first sees the faller mid-fall gets it in the CreateObject
+        /// (CurrentMotionState). Off: the bail broadcasts Ready only (VehicleManager.Unseat), as before.
+        /// </summary>
+        public static bool FallMotion => PropertyManager.GetBool("vehicle_fall_motion", false).Item;
+
+        static void BroadcastFallMotion(Player p, MotionCommand command)
+        {
+            var motion = new Motion(MotionStance.NonCombat, command);
+            p.CurrentMotionState = motion;
+            p.EnqueueBroadcastMotion(motion);
+        }
+
+        /// <summary>The fall is over: Ready again for everyone (never on a corpse: its Dead motion stands).</summary>
+        static void EndFallMotion(FallState f)
+        {
+            var p = f.Player;
+            if (!f.FallMotionSent || p == null || p.IsDead)
+                return;
+            f.FallMotionSent = false;
+            BroadcastFallMotion(p, MotionCommand.Ready);
         }
 
         static readonly Dictionary<uint, FallState> falls = new Dictionary<uint, FallState>();
@@ -96,6 +128,12 @@ namespace ACE.Server.Vehicles
                 Heading = heading, StartAgl = double.IsNaN(g) ? 0 : sz - g,
             };
             falls[player.Guid.Full] = f;
+            // after Unseat's Ready: the airborne motion for every client (vehicle_fall_motion, default off)
+            if (FallMotion)
+            {
+                BroadcastFallMotion(player, MotionCommand.Falling);
+                f.FallMotionSent = true;
+            }
             // Value = the vehicle's heading at the bail: the chute glides along it (the client needs the same number)
             VehicleManager.BroadcastEvent(v, VehicleEventKind.Bail, player.Guid.Full, (float)heading, seat, player);
             log.Info($"[VEHICLE] {player.Name} bailed out of {v.Name} 0x{v.Guid.Full:X8} at {f.StartAgl:0} m AGL");
@@ -190,6 +228,7 @@ namespace ACE.Server.Vehicles
                 if (ratio > 0)
                     p.TakeDamage_Falling((float)(ratio * 87.293810));
             }
+            EndFallMotion(f); // back to Ready (after the damage: a body the landing killed keeps its Dead motion)
             var v = VehicleManager.Get(f.Vehicle);
             if (v != null && !v.IsDestroyed && v.PhysicsObj != null)
                 VehicleManager.BroadcastEvent(v, VehicleEventKind.Touchdown, p.Guid.Full, (float)impact, pos, p);
@@ -211,11 +250,20 @@ namespace ACE.Server.Vehicles
             falls.Remove(player.Guid.Full);
         }
 
-        /// <summary>A teleport while falling ends the fall (the teleport places the body).</summary>
+        /// <summary>
+        /// A teleport while falling ends the fall (the teleport places the body). The capable faller gets a Touchdown
+        /// with no placement (cell 0, value -1): its client ends the fall twin and releases the seat lock (the wasm only
+        /// snaps to a non-zero cell), instead of holding the body in the air until its own bound — the client's bound
+        /// is long now (up to ~20 min for a 5 km bail). With vehicle_fall_motion the body is back in Ready before the
+        /// teleport re-creates it at the destination.
+        /// </summary>
         public static void Cancel(Player player)
         {
-            if (player != null)
-                falls.Remove(player.Guid.Full);
+            if (player == null || !falls.TryGetValue(player.Guid.Full, out var f))
+                return;
+            falls.Remove(player.Guid.Full);
+            EndFallMotion(f);
+            VehicleManager.SendEventTo(player, f.Vehicle, VehicleEventKind.Touchdown, -1f, new Position());
         }
 
         public static string Report() => $"falling: {falls.Count}";

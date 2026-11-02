@@ -58,8 +58,24 @@ namespace ACE.Server.Vehicles
 
         public static bool Enabled => PropertyManager.GetBool("vehicles_enabled", false).Item;
         public static float SpeedCap => (float)PropertyManager.GetDouble("vehicle_speed_cap", 69.0).Item;
+        // the flight-experience high band (2026-11-01); all 0 = off
+        public static double CeilingAglOverride => PropertyManager.GetDouble("vehicle_ceiling_agl", 0.0).Item;
+        public static double ClimbMaxOverride => PropertyManager.GetDouble("vehicle_climb_max", 0.0).Item;
+        public static double DerelictHighAgl => PropertyManager.GetDouble("vehicle_derelict_high_agl", 0.0).Item;
+        public static double HighBandAgl => PropertyManager.GetDouble("vehicle_high_band_agl", 0.0).Item;
+        const double DerelictHighDespawnSeconds = 30.0;
         /// <summary>First-sight radius for seated pilots (M3; 112.5 = ACE's own). Landmarks only beyond 112.5 m.</summary>
         public static float SightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_sight_radius", 112.5).Item);
+
+        /// <summary>Body placement bounds: landblocks 1..253 (the edge rows cannot load their adjacents).</summary>
+        const double BodyEdgeMin = 192.0 + 1.0, BodyEdgeMax = 254.0 * 192.0 - 1.0;
+
+        /// <summary>vehicle_observer_sight_radius (default 0 = off): the first-sight radius of a capable client on foot.</summary>
+        public static float ObserverSightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_observer_sight_radius", 0.0).Item);
+
+        /// <summary>The on-foot sight radius for this player: the observer radius for a capable (observe) session, else ACE's.</summary>
+        public static float OnFootSightRadius(Player player) =>
+            player?.Session != null && (player.Session.VehicleCapabilities & VehicleWire.CapObserve) != 0 ? ObserverSightRadius : Physics.Common.ObjectMaint.InitialClamp_Dist;
 
         public static int Count => vehicles.Count;
         public static IEnumerable<Vehicle> All => vehicles.Values;
@@ -136,18 +152,62 @@ namespace ACE.Server.Vehicles
                 }
                 if (v.State.Mode == VehicleMode.Crashed && (DateTime.UtcNow - v.ModeSinceUtc).TotalSeconds >= CrashedDespawnSeconds)
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "crashed"));
+                else if (v.State.Mode == VehicleMode.Derelict && IsDerelictHigh(v))
+                    (despawn ??= new List<(Vehicle, string)>()).Add((v, "derelict high"));
             }
 
             if (despawn != null)
                 foreach (var (v, why) in despawn)
                 {
-                    if (why != "crashed")
+                    if (why != "crashed" && why != "derelict high")
                         log.Warn($"[VEHICLE] {v.Name} 0x{v.Guid.Full:X8}: {why} outside VehicleManager — despawning");
                     Despawn(v, why);
                 }
 
             LastTickMicros = sw.Elapsed.TotalMilliseconds * 1000.0;
             if (LastTickMicros > MaxTickMicros) MaxTickMicros = LastTickMicros;
+        }
+
+        /// <summary>Height above the ground under the vehicle (NaN off the map).</summary>
+        static double Agl(Vehicle v) => v.State.Z - VehicleTerrain.Ground(v.State.X, v.State.Y);
+
+        /// <summary>
+        /// vehicle_derelict_high_agl (flight experience): an empty vehicle left high in the air (its pilot bailed out of the
+        /// high band) glides down at idle for many minutes — ~13 min and ~25 km from 5 km up — loading a 3×3 of landblocks
+        /// at every crossing for nobody. Above the threshold it despawns 30 s after it went derelict (it is a dot by then).
+        /// </summary>
+        static bool IsDerelictHigh(Vehicle v)
+        {
+            var band = DerelictHighAgl;
+            if (band <= 0 || (DateTime.UtcNow - v.ModeSinceUtc).TotalSeconds < DerelictHighDespawnSeconds)
+                return false;
+            var agl = Agl(v);
+            return !double.IsNaN(agl) && agl > band;
+        }
+
+        /// <summary>vehicle_high_band_agl (flight experience): the pilot is above the band where the ground matters.</summary>
+        public static bool InHighBand(Vehicle v)
+        {
+            var band = HighBandAgl;
+            if (band <= 0)
+                return false;
+            var agl = Agl(v);
+            return !double.IsNaN(agl) && agl > band;
+        }
+
+        /// <summary>
+        /// The flight-experience high band (2026-11-01): vehicle_ceiling_agl / vehicle_climb_max replace the profile's
+        /// ceiling and climb rate for vehicles spawned from now on (0 = the profile's own). The profile travels to capable
+        /// clients in VehicleProfileMsg, so their predictors integrate with exactly the same numbers.
+        /// </summary>
+        static void ApplyEnvelopeOverrides(VehicleProfile p)
+        {
+            var ceiling = CeilingAglOverride;
+            if (ceiling > 0)
+                p.CeilingAgl = (float)Math.Clamp(ceiling, p.FloorAgl + 10.0, 20000.0);
+            var climb = ClimbMaxOverride;
+            if (climb > 0)
+                p.ClimbMax = (float)Math.Clamp(climb, 1.0, 200.0);
         }
 
         /// <summary>A piloted vehicle steps only on the pilot's inputs: after this long without any, it steps on its own.</summary>
@@ -372,7 +432,12 @@ namespace ACE.Server.Vehicles
             var tc = Stopwatch.GetTimestamp();
             if (seatPos.Landblock != prevLb)
                 Relocate(pilot, v);
-            if (v.SimStep % 6 == 0)
+            // vehicle_high_band_agl: high above the ground the pilot sees by 3D distance (no ground objects from
+            // hundreds of metres up) and wakes no monsters
+            var high = InHighBand(v);
+            if (pilot.PhysicsObj.ObjMaint.Sight3D != high)
+                pilot.PhysicsObj.ObjMaint.Sight3D = high;
+            if (v.SimStep % 6 == 0 && !high)
                 pilot.CheckMonsters();
             v.Costs.PhasePilotRelocMonstersMs = (Stopwatch.GetTimestamp() - tc) * 1000.0 / Stopwatch.Frequency;
         }
@@ -652,6 +717,9 @@ namespace ACE.Server.Vehicles
             log.Info($"[VEHICLE] {session.Player?.Name}: ClientCapabilities 0x{msg.Flags:X} → granted 0x{granted:X}");
             if ((granted & VehicleWire.CapObserve) != 0 && session.Player?.PhysicsObj != null)
             {
+                // vehicle_observer_sight_radius: a capable client on foot sees aircraft (landmarks) from farther than 112.5 m
+                if (!IsSeated(session.Player) && ObserverSightRadius > Physics.Common.ObjectMaint.InitialClamp_Dist)
+                    session.Player.PhysicsObj.ObjMaint.SetSightRadius(ObserverSightRadius);
                 foreach (var po in session.Player.PhysicsObj.ObjMaint.GetKnownObjectsValues())
                     if (po.WeenieObj?.WorldObject is Vehicle v && !v.IsDestroyed)
                         SendIntro(session.Player, v);
@@ -763,7 +831,8 @@ namespace ACE.Server.Vehicles
             seated.Remove(player.Guid.Full);
             v.SeatOccupants[s.seat] = 0;
             v.Input.Reset();
-            player.PhysicsObj?.ObjMaint.SetSightRadius(Physics.Common.ObjectMaint.InitialClamp_Dist);
+            player.PhysicsObj?.ObjMaint.SetSightRadius(OnFootSightRadius(player));
+            if (player.PhysicsObj != null) player.PhysicsObj.ObjMaint.Sight3D = false;
 
             if (!keepAirborne)
             {
@@ -780,6 +849,11 @@ namespace ACE.Server.Vehicles
             if (placeOnGround)
             {
                 var (x, y, _) = v.LocalToWorld(new Vector3(-3.0f, 0.0f, 0.0f));
+                // a vehicle at the world's edge (FlightModel WorldMax) would put the body in the map's last landblock
+                // row / column, whose adjacents ACE cannot load (GetLandblock IndexOutOfRange took the world thread
+                // down, 2026-11-02 03:23, a pilot logging out from a Hellcat drifted into the north-east corner)
+                x = Math.Clamp(x, BodyEdgeMin, BodyEdgeMax);
+                y = Math.Clamp(y, BodyEdgeMin, BodyEdgeMax);
                 var gz = VehicleTerrain.HeightAt((float)x, (float)y);
                 if (float.IsNaN(gz)) gz = (float)v.State.Z;
                 var pos = Vehicle.ToPosition(x, y, gz + 0.05, Vehicle.YawOnly(v.State.Heading));
@@ -878,6 +952,7 @@ namespace ACE.Server.Vehicles
             var gz = VehicleTerrain.Ground(gx, gy);
             if (double.IsNaN(gz)) { error = "no terrain there"; return null; }
 
+            ApplyEnvelopeOverrides(profile);
             var guid = GuidManager.NewDynamicGuid();
             var v = new Vehicle(Vehicle.BuildWeenie(profile), guid, profile);
             v.State = new FlightState { X = gx, Y = gy, Z = gz, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Parked };
@@ -891,7 +966,7 @@ namespace ACE.Server.Vehicles
                 return null;
             }
             vehicles[guid.Full] = v;
-            log.Info($"[VEHICLE] {by.Name} spawned {profile.Key} 0x{guid.Full:X8} at {v.Location.ToLOCString()}");
+            log.Info($"[VEHICLE] {by.Name} spawned {profile.Key} 0x{guid.Full:X8} at {v.Location.ToLOCString()} (ceiling {profile.CeilingAgl:0} m AGL, climb {profile.ClimbMax:0.#} m/s)");
             return v;
         }
 

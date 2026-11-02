@@ -93,7 +93,9 @@ namespace ACE.Server.Vehicles
         /// <summary>Flight → Landing once the speed is within this of LandingSpeed (with Land held).</summary>
         public const double LandingSpeedSlack = 0.5;
         public const double WorldMin = 0.5;
-        public const double WorldMax = 256.0 * 192.0 - 0.5;
+        // 255 landblocks a side (0x00-0xFE): landblock 0xFF does not exist, so the last metre inside the map is 255 × 192
+        // (the old 256 × 192 let a vehicle — and a bail-out fall — reach x / y in 0xFF at the north / east edge)
+        public const double WorldMax = 255.0 * 192.0 - 0.5;
         const double TwoPi = 2.0 * Math.PI;
 
         public static double MoveToward(double cur, double target, double maxDelta)

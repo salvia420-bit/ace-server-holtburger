@@ -613,6 +613,8 @@ namespace ACE.Server.Managers
                 ("vehicle_preload_offthread", new Property<bool>(false, "(holtburger vehicles, M3 v2) with vehicle_preload: load corridor landblocks with ACE's own GetLandblock on a background task (after their DAT / spawn-cache warm-up) instead of on the world thread")),
                 ("vehicle_short_retention", new Property<bool>(false, "(holtburger vehicles, M3) landblocks only a vehicle caused to load unload after 60 s instead of 5 min (until a player on foot is in one)")),
                 ("vehicle_landblock_budget", new Property<bool>(false, "(holtburger vehicles, M3) landblocks only a vehicle caused to load add their objects within a shared 8 ms per world tick, and their loot generators (chests, decorative corpses, treasure, shops) wait until a player on foot is there")),
+                ("vehicle_gun_players", new Property<bool>(false, "(holtburger vehicles, 2026-11-02) a vehicle's gun also hits players on foot (not the pilot, not a seated or falling player), through the player's own damage path (lifestone protection, death, corpse); vehicle PvP for filming, PK status not checked; false = monsters only")),
+                ("vehicle_fall_motion", new Property<bool>(false, "(holtburger vehicles, M4/M5) a bailed-out player's body is broadcast in the retail Falling motion (0x40000015) while the server owns its fall, and back to Ready at touchdown / logout / teleport, so retail and non-capable clients show the airborne pose too")),
                 ("landblock_wake_on_entry", new Property<bool>(false, "(holtburger vehicles) wake a dormant landblock (and its neighbours) when a player or vehicle is relocated into it, so fast movers never stall in dormant landblocks")),
                 ("use_wield_requirements", new Property<bool>(true, "disable this to bypass wield requirements. mostly for dev debugging")),
                 ("version_info_enabled", new Property<bool>(false, "toggles the /aceversion player command")),
@@ -643,8 +645,14 @@ namespace ACE.Server.Managers
             DictOf(
 
                 ("cantrip_drop_rate", new Property<double>(1.0, "Scales the chance for cantrips to drop in each tier. Defaults to 1.0, as per end of retail")),
+                ("vehicle_observer_sight_radius", new Property<double>(0.0, "(holtburger vehicles, 2026-11-02) first-sight radius in metres for capable (HBV1) clients ON FOOT — beyond ACE's 112.5 m only landmarks (vehicles, creatures, portals, lifestones, doors), at most two landblock rings (~380 m); so a ground observer sees an aircraft coming from that far instead of 112.5 m; 0 = off")),
                 ("vehicle_sight_radius", new Property<double>(112.5, "(holtburger vehicles, M3) first-sight radius in metres for seated pilots (landmarks only beyond ACE's 112.5 m; 350 = the M3 value)")),
                 ("vehicle_speed_cap", new Property<double>(69.0, "(holtburger vehicles) hard speed cap for vehicles in m/s: 69 = 250 km/h (demo, M1); 111 = 400 km/h after M3")),
+                // holtburger flight experience (2026-11-01), the high band. All default 0 = off (today's behaviour).
+                ("vehicle_ceiling_agl", new Property<double>(0.0, "(holtburger vehicles, flight experience) flight ceiling in metres above ground for vehicles spawned from now on; 0 = the profile's own (Hellcat 450); 5000 = the high band above the clouds")),
+                ("vehicle_climb_max", new Property<double>(0.0, "(holtburger vehicles, flight experience) maximum climb rate in m/s for vehicles spawned from now on; 0 = the profile's own (Hellcat 20); 40 = the high band (about 2.5 min to 5 km)")),
+                ("vehicle_derelict_high_agl", new Property<double>(0.0, "(holtburger vehicles, flight experience) an empty (derelict) vehicle more than this many metres above ground despawns 30 s after it went derelict instead of gliding down for minutes and loading landblocks nobody sees; 0 = off")),
+                ("vehicle_high_band_agl", new Property<double>(0.0, "(holtburger vehicles, flight experience) a pilot more than this many metres above ground sees by 3D distance (no ground objects from hundreds of metres up; ACE's first sight is 2D) and skips the monster-awareness checks; 0 = off")),
                 ("cloak_cooldown_seconds", new Property<double>(5.0, "The number of seconds between possible cloak procs.")),
                 ("cloak_max_proc_base", new Property<double>(0.25, "The max proc chance of a cloak.")),
                 ("cloak_max_proc_damage_percentage", new Property<double>(0.30, "The damage percentage at which cloak proc chance plateaus.")),

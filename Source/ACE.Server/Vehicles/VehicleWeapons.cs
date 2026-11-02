@@ -126,9 +126,18 @@ namespace ACE.Server.Vehicles
             var list = new List<Candidate>();
             if (pilot?.PhysicsObj == null)
                 return list;
+            var gunPlayers = GunHitsPlayers;
             foreach (var c in pilot.PhysicsObj.ObjMaint.GetKnownObjectsValuesAsCreature())
             {
-                if (c == null || c is Player || c.IsDead || !c.Attackable || c.PhysicsObj == null || c.Location == null || c.Location.Indoors)
+                if (c == null || c.IsDead || c.PhysicsObj == null || c.Location == null || c.Location.Indoors)
+                    continue;
+                // players only with vehicle_gun_players, and never the pilot, a seated player or a player in a server-owned fall
+                if (c is Player p)
+                {
+                    if (!gunPlayers || p == pilot || VehicleManager.IsSeated(p) || VehicleBailout.IsFalling(p))
+                        continue;
+                }
+                else if (!c.Attackable)
                     continue;
                 var (cx, cy, cz) = Vehicle.ToGlobal(c.Location);
                 var b = new Vector3((float)cx, (float)cy, (float)cz);
@@ -211,10 +220,20 @@ namespace ACE.Server.Vehicles
             return false;
         }
 
+        /// <summary>vehicle_gun_players (default off): the gun also hits players on foot (filming vehicle PvP).</summary>
+        public static bool GunHitsPlayers => ACE.Server.Managers.PropertyManager.GetBool("vehicle_gun_players", false).Item;
+
         static void ApplyHit(Vehicle v, Player pilot, Creature target, VehicleWeaponDef wpn)
         {
             v.Costs.BoltsHit++;
             var amount = wpn.Damage * (float)(0.85 + 0.3 * VehicleRng.NextDouble());
+            if (target is Player victim)
+            {
+                // the player's own path: invincibility, lifestone protection, hit sound / splatter, death, corpse
+                var taken = victim.TakeDamage(pilot, DamageType.Pierce, amount, BodyPart.Chest, false);
+                VehicleManager.BroadcastEvent(v, VehicleEventKind.Hit, victim.Guid.Full, (uint)Math.Max(0, taken));
+                return;
+            }
             var dealt = target.TakeDamage(pilot, DamageType.Pierce, amount, false);
 
             if (target.IsAlive && dealt > 0)

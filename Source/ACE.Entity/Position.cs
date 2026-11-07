@@ -195,12 +195,12 @@ namespace ACE.Entity
 
             var cellID = cellX * CellSide + cellY + 1;
 
-            var curCellID = LandblockId.Raw & 0xFFFF;
+            var curCellID = LandblockId.Raw & 0x7FFF;
 
             if (cellID == curCellID)
                 return false;
 
-            LandblockId = new LandblockId((uint)((LandblockId.Raw & 0xFFFF0000) | cellID));
+            LandblockId = new LandblockId((uint)((LandblockId.Raw & 0xFFFF8000) | cellID));
             return true;
         }
 
@@ -226,7 +226,7 @@ namespace ACE.Entity
                 Pos = new Vector3(newPositionX, newPositionY, newPositionZ);
                 Rotation = new Quaternion(newRotationX, newRotationY, newRotationZ, newRotationW);
 
-                if ((blockCellID & 0xFFFF) == 0)
+                if ((blockCellID & 0x7FFF) == 0)
                     SetPosition(Pos);
             }
             else
@@ -244,7 +244,7 @@ namespace ACE.Entity
             Pos = position;
             Rotation = rotation;
 
-            if ((blockCellID & 0xFFFF) == 0)
+            if ((blockCellID & 0x7FFF) == 0)
                 SetPosition(Pos);
         }
 
@@ -407,10 +407,11 @@ namespace ACE.Entity
             else
             {
                 // verify this is working correctly if one of these is indoors
+                var contDelta = ((int)this.LandblockId.Continent - (int)p.LandblockId.Continent) * 68928.0;
                 var dx = (this.LandblockId.LandblockX - p.LandblockId.LandblockX) * 192 + this.PositionX - p.PositionX;
-                var dy = (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
+                var dy = contDelta + (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
                 var dz = this.PositionZ - p.PositionZ;
-                return dx * dx + dy * dy + dz * dz;
+                return (float)(dx * dx + dy * dy + dz * dz);
             }
         }
 
@@ -432,8 +433,9 @@ namespace ACE.Entity
             else
             {
                 // verify this is working correctly if one of these is indoors
+                var contDelta = ((int)this.LandblockId.Continent - (int)p.LandblockId.Continent) * 68928.0;
                 var dx = (this.LandblockId.LandblockX - p.LandblockId.LandblockX) * 192 + this.PositionX - p.PositionX;
-                var dy = (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
+                var dy = contDelta + (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
                 return (float)Math.Sqrt(dx * dx + dy * dy);
             }
         }
@@ -456,9 +458,10 @@ namespace ACE.Entity
             else
             {
                 // verify this is working correctly if one of these is indoors
+                var contDelta = ((int)this.LandblockId.Continent - (int)p.LandblockId.Continent) * 68928.0;
                 var dx = (this.LandblockId.LandblockX - p.LandblockId.LandblockX) * 192 + this.PositionX - p.PositionX;
-                var dy = (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
-                return dx * dx + dy * dy;
+                var dy = contDelta + (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
+                return (float)(dx * dx + dy * dy);
             }
         }
 
@@ -481,8 +484,9 @@ namespace ACE.Entity
             else
             {
                 // verify this is working correctly if one of these is indoors
+                var contDelta = ((int)this.LandblockId.Continent - (int)p.LandblockId.Continent) * 68928.0;
                 var dx = (this.LandblockId.LandblockX - p.LandblockId.LandblockX) * 192 + this.PositionX - p.PositionX;
-                var dy = (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
+                var dy = contDelta + (this.LandblockId.LandblockY - p.LandblockId.LandblockY) * 192 + this.PositionY - p.PositionY;
                 var dz = this.PositionZ - p.PositionZ;
 
                 return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
@@ -496,11 +500,12 @@ namespace ACE.Entity
         {
             if (p == null) return new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
 
+            var contDelta = ((int)p.LandblockId.Continent - (int)LandblockId.Continent) * 68928.0;
             var dx = (p.LandblockId.LandblockX - LandblockId.LandblockX) * 192 + p.PositionX - PositionX;
-            var dy = (p.LandblockId.LandblockY - LandblockId.LandblockY) * 192 + p.PositionY - PositionY;
+            var dy = contDelta + (p.LandblockId.LandblockY - LandblockId.LandblockY) * 192 + p.PositionY - PositionY;
             var dz = p.PositionZ - PositionZ;
 
-            return new Vector3(dx, dy, dz);
+            return new Vector3((float)dx, (float)dy, dz);
         }
 
         public override string ToString()

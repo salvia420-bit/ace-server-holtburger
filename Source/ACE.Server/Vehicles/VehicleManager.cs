@@ -448,13 +448,16 @@ namespace ACE.Server.Vehicles
         /// </summary>
         static void EnsureLoaded(Position pos, Vehicle v)
         {
-            var id = new LandblockId(pos.Cell | 0xFFFF);
+            if (v.State.Y >= LandblockManager.OceanCorridorYMin && v.State.Y < LandblockManager.OceanCorridorYMax)
+                return;
+            var continent = (int)((pos.Cell >> 15) & 1);
+            var id = new LandblockId(pos.Cell);
             var lbx = id.LandblockX;
             var lby = id.LandblockY;
             var high = InHighBand(v);
             if (high)
             {
-                if (LandblockManager.GetLoadedLandblock(lbx, lby) != null)
+                if (LandblockManager.GetLoadedLandblock(continent, lbx, lby) != null)
                     return;
                 var tHigh = Stopwatch.GetTimestamp();
                 var lbHigh = LandblockManager.GetLandblock(id, false);
@@ -473,7 +476,7 @@ namespace ACE.Server.Vehicles
             var missing = 0;
             for (var i = 0; i < 9; i++)
             {
-                before[i] = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1) != null;
+                before[i] = LandblockManager.GetLoadedLandblock(continent, lbx + i / 3 - 1, lby + i % 3 - 1) != null;
                 if (!before[i]) missing++;
             }
             // with off-thread preload a corridor landblock may still be loading on its background task: let it finish
@@ -487,7 +490,7 @@ namespace ACE.Server.Vehicles
             for (var i = 0; i < 9; i++)
             {
                 if (before[i]) continue;
-                var lb = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1);
+                var lb = LandblockManager.GetLoadedLandblock(continent, lbx + i / 3 - 1, lby + i % 3 - 1);
                 if (lb == null) continue;
                 lb.VehicleOnly = true;
                 loaded++;
@@ -532,19 +535,19 @@ namespace ACE.Server.Vehicles
         static void Relocate(WorldObject wo, Vehicle v)
         {
             var wasLoaded = LandblockManager.IsLoaded(wo.Location.LandblockId);
-            // which of the 3×3 the relocation (loadAdjacents) is about to load: those become vehicle-only
+            var continent = (int)((wo.Location.Cell >> 15) & 1);
             var lbx = wo.Location.LandblockId.LandblockX;
             var lby = wo.Location.LandblockId.LandblockY;
             var loadAdj = !InHighBand(v);
             Span<bool> before = stackalloc bool[9];
             for (var i = 0; i < 9; i++)
-                before[i] = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1) != null;
+                before[i] = LandblockManager.GetLoadedLandblock(continent, lbx + i / 3 - 1, lby + i % 3 - 1) != null;
             var t0 = Stopwatch.GetTimestamp();
             LandblockManager.RelocateObjectForPhysics(wo, loadAdj);
             for (var i = 0; i < 9; i++)
             {
                 if (before[i]) continue;
-                var lb = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1);
+                var lb = LandblockManager.GetLoadedLandblock(continent, lbx + i / 3 - 1, lby + i % 3 - 1);
                 if (lb != null) lb.VehicleOnly = true;
             }
             v.Costs.LastRelocateMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
@@ -1048,8 +1051,9 @@ namespace ACE.Server.Vehicles
         public static void MoveBody(Player player, Position pos)
         {
             var prevLb = player.Location.Landblock;
-            if (pos.Landblock != prevLb && !LandblockManager.IsLoaded(new LandblockId(pos.Cell | 0xFFFF)))
-                LandblockManager.GetLandblock(new LandblockId(pos.Cell | 0xFFFF), true);
+            var id = new LandblockId(pos.Cell);
+            if (pos.Landblock != prevLb && !LandblockManager.IsLoaded(id))
+                LandblockManager.GetLandblock(id, true);
             player.Location = pos;
             player.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
             if (pos.Landblock != prevLb)

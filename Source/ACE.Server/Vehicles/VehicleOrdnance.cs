@@ -109,7 +109,7 @@ namespace ACE.Server.Vehicles
                     double px = b.X, py = b.Y, pz = b.Z;
                     Step(ref b.X, ref b.Y, ref b.Z, ref b.VX, ref b.VY, ref b.VZ, b.Terminal, Dt);
                     b.Steps++;
-                    if (b.X < FlightModel.WorldMin || b.Y < FlightModel.WorldMin || b.X > FlightModel.WorldMax || b.Y > FlightModel.WorldMax
+                    if (b.X < FlightModel.WorldXMin || b.Y < FlightModel.WorldYMin || b.X > FlightModel.WorldXMax || b.Y > FlightModel.WorldYMax
                         || b.Steps * Dt > MaxFallSeconds)
                     {
                         done = true; // off the map / lost: a dud
@@ -157,9 +157,10 @@ namespace ACE.Server.Vehicles
             Detonated++;
             var pilot = PlayerManager.GetOnlinePlayer(b.PilotGuid);
             var at = Vehicle.ToPosition(x, y, z + 0.1, Quaternion.Identity);
-            var lbx = (int)Math.Floor(x / 192.0);
-            var lby = (int)Math.Floor(y / 192.0);
-            var loaded = LandblockManager.GetLoadedLandblock(lbx, lby) != null;
+            var continent = (int)((at.Cell >> 15) & 1);
+            var lbx = at.LandblockId.LandblockX;
+            var lby = at.LandblockId.LandblockY;
+            var loaded = LandblockManager.GetLoadedLandblock(continent, lbx, lby) != null;
             var hits = 0;
             var kills = 0;
             if (loaded)
@@ -188,16 +189,18 @@ namespace ACE.Server.Vehicles
         static (int hits, int kills) Blast(Player pilot, double x, double y, double z, Bomb b)
         {
             var r = b.Radius;
+            var continent = y >= Vehicle.DericostYOffset ? 1 : 0;
+            var localY = continent == 1 ? y - Vehicle.DericostYOffset : y;
             var x0 = (int)Math.Floor((x - r) / 192.0);
             var x1 = (int)Math.Floor((x + r) / 192.0);
-            var y0 = (int)Math.Floor((y - r) / 192.0);
-            var y1 = (int)Math.Floor((y + r) / 192.0);
+            var y0 = (int)Math.Floor((localY - r) / 192.0);
+            var y1 = (int)Math.Floor((localY + r) / 192.0);
             var gunPlayers = VehicleManager.GunPlayersThisTick;
             victims.Clear();
             for (var lx = x0; lx <= x1; lx++)
                 for (var ly = y0; ly <= y1; ly++)
                 {
-                    var lb = LandblockManager.GetLoadedLandblock(lx, ly);
+                    var lb = LandblockManager.GetLoadedLandblock(continent, lx, ly);
                     if (lb == null) continue;
                     foreach (var wo in lb.GetAllWorldObjectsForDiagnostics())
                     {

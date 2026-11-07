@@ -3,7 +3,7 @@ using ACE.Entity.Enum;
 
 namespace ACE.Entity
 {
-    public struct LandblockId
+    public struct LandblockId : IEquatable<LandblockId>
     {
         public uint Raw { get; }
 
@@ -39,6 +39,8 @@ namespace ACE.Entity
 
         public byte LandblockY => (byte)((Raw >> 16) & 0xFF);
 
+        public byte Continent => (byte)((Raw >> 15) & 1);
+
         /// <summary>
         /// This is only used to calculate LandcellX and LandcellY - it has no other function.
         /// </summary>
@@ -68,16 +70,16 @@ namespace ACE.Entity
             }
         }*/
 
-        public bool Indoors => (Raw & 0xFFFF) >= 0x100;
+        public bool Indoors => (Raw & 0x7FFF) >= 0x100;
 
         public static bool operator ==(LandblockId c1, LandblockId c2)
         {
-            return c1.Landblock == c2.Landblock;
+            return c1.Landblock == c2.Landblock && c1.Continent == c2.Continent;
         }
 
         public static bool operator !=(LandblockId c1, LandblockId c2)
         {
-            return c1.Landblock != c2.Landblock;
+            return !(c1 == c2);
         }
 
         public bool IsAdjacentTo(LandblockId block)
@@ -103,6 +105,11 @@ namespace ACE.Entity
                 return new LandblockId((uint)LandblockX << 24 | (uint)newY << 16 | Raw & 0xFFFF);
         }
 
+        public bool Equals(LandblockId other)
+        {
+            return this == other;
+        }
+
         public override bool Equals(object obj)
         {
             if (obj is LandblockId id)
@@ -113,7 +120,7 @@ namespace ACE.Entity
 
         public override int GetHashCode()
         {
-            return base.GetHashCode();
+            return (int)(Raw & 0xFFFF8000);
         }
 
         public override string ToString()

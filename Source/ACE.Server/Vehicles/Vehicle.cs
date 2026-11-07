@@ -353,29 +353,42 @@ namespace ACE.Server.Vehicles
 
         public static Quaternion YawOnly(double heading) => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, (float)-heading);
 
+        public const double DericostYOffset = 68928.0;
+
         /// <summary>Global AC metres → a landblock-local outdoor Position (cell = the outdoor land cell).</summary>
         public static Position ToPosition(double gx, double gy, double gz, Quaternion rot)
         {
+            var continent = gy >= DericostYOffset ? 1u : 0u;
+            var localGy = continent == 1u ? gy - DericostYOffset : gy;
             var lbX = (int)Math.Floor(gx / 192.0);
-            var lbY = (int)Math.Floor(gy / 192.0);
+            var lbY = (int)Math.Floor(localGy / 192.0);
             // 0..254: ACE's landblock table is [255, 255] (landblock 0xFF does not exist) — a Position in 0xFF made
             // GetLandblock / IsLoaded throw IndexOutOfRange on the world thread (a seat tilted past the east edge, a muzzle)
             lbX = Math.Clamp(lbX, 0, 254);
             lbY = Math.Clamp(lbY, 0, 254);
             var lx = (float)(gx - lbX * 192.0);
-            var ly = (float)(gy - lbY * 192.0);
+            var ly = (float)(localGy - lbY * 192.0);
             lx = Math.Clamp(lx, 0.0f, 191.999f);
             ly = Math.Clamp(ly, 0.0f, 191.999f);
             var cellX = (uint)(lx / 24.0f);
             var cellY = (uint)(ly / 24.0f);
-            var cell = ((uint)lbX << 24) | ((uint)lbY << 16) | (cellX * 8 + cellY + 1);
+            var cell = (uint)(lbX << 24) | (uint)(lbY << 16) | (continent << 15) | (uint)(cellX * 8 + cellY + 1);
             return new Position(cell, lx, ly, (float)gz, rot.X, rot.Y, rot.Z, rot.W);
         }
 
         public static (double x, double y, double z) ToGlobal(Position p)
         {
-            var x = (p.Cell >> 24) * 192.0 + p.PositionX;
-            var y = ((p.Cell >> 16) & 0xFF) * 192.0 + p.PositionY;
+            var continent = (p.Cell >> 15) & 1u;
+            var x = ((p.Cell >> 24) & 0xFF) * 192.0 + p.PositionX;
+            var y = (continent == 1u ? DericostYOffset : 0.0) + ((p.Cell >> 16) & 0xFF) * 192.0 + p.PositionY;
+            return (x, y, p.PositionZ);
+        }
+
+        public static (double x, double y, double z) ToGlobal(Position p, uint continent)
+        {
+            var isDericost = continent == 1u;
+            var x = ((p.Cell >> 24) & 0xFFu) * 192.0 + p.PositionX;
+            var y = (isDericost ? DericostYOffset : 0.0) + ((p.Cell >> 16) & 0xFF) * 192.0 + p.PositionY;
             return (x, y, p.PositionZ);
         }
 

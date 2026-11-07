@@ -131,7 +131,7 @@ namespace ACE.Server.Physics.Common
             if (landblock == null)
                 return null;
 
-            var cellID = blockCellID & 0xFFFF;
+            var cellID = blockCellID & 0x7FFF;
             ObjCell cell = null;
 
             // outdoor cells

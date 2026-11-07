@@ -26,7 +26,7 @@ namespace ACE.Server.Physics.Common
 
         public EnvCell GetOtherCell(uint landblockID)
         {
-            var blockCellID = landblockID & 0xFFFF0000 | OtherCellId;
+            var blockCellID = (landblockID & 0xFFFF8000) | OtherCellId;
 
             return (EnvCell)LScape.get_landcell(blockCellID);
         }

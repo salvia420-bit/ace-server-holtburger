@@ -210,7 +210,7 @@ namespace ACE.Server.Vehicles
         /// <summary>v2: build corridor landblocks (constructor + physics PostInit) off the world thread, publish on it.</summary>
         public static bool OffThread => PropertyManager.GetBool("vehicle_preload_offthread", false).Item;
         const int MaxBuildsInFlight = 2;
-        static readonly ConcurrentDictionary<ushort, Task> builds = new ConcurrentDictionary<ushort, Task>();
+        static readonly ConcurrentDictionary<uint, Task> builds = new ConcurrentDictionary<uint, Task>();
         public static long OffThreadBuilds, Published, Discarded, BuildFailures;
         public static double PublishMsMax, PublishMsTotal, BuildMsMax, BuildMsTotal;
 
@@ -222,7 +222,7 @@ namespace ACE.Server.Vehicles
 
         static int loadsThisTick;
         static readonly Queue<DateTime> globalLoads = new Queue<DateTime>();
-        static readonly ConcurrentDictionary<ushort, Task> prefetch = new ConcurrentDictionary<ushort, Task>();
+        static readonly ConcurrentDictionary<uint, Task> prefetch = new ConcurrentDictionary<uint, Task>();
 
         // global counters
         public static long Preloads, PrefetchesStarted, PrefetchesWarm;
@@ -234,12 +234,12 @@ namespace ACE.Server.Vehicles
             LandblockManager.FastLookup = PreloadEnabled && OffThread;
         }
 
-        static ushort Key(int lbx, int lby) => (ushort)((lbx << 8) | lby);
+        static uint Key(int continent, int lbx, int lby) => ((uint)lbx << 24) | ((uint)lby << 16) | ((uint)(continent & 1) << 15);
 
-        static LandblockId IdOf(ushort key) => new LandblockId((uint)key << 16 | 0xFFFF);
+        static LandblockId IdOf(uint key) => new LandblockId(key);
 
         /// <summary>Off-thread DAT warm-up for a landblock the corridor will need.</summary>
-        static void Prefetch(ushort key)
+        static void Prefetch(uint key)
         {
             if (prefetch.ContainsKey(key))
                 return;
@@ -251,22 +251,26 @@ namespace ACE.Server.Vehicles
                 DatDatabase.BackgroundReaderThread = true;
                 try
                 {
-                    var id = (uint)key << 16;
-                    var cl = DatManager.CellDat.ReadFromDat<CellLandblock>(id | 0xFFFF);
-                    var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(id | 0xFFFE);
-                    // vehicle_defer_dungeons: a dungeon under the flight path is never brought up for the aircraft
-                    if (DeferDungeons && IsDungeonRecord(key, cl, info))
+                    var continent = (int)((key >> 15) & 1);
+                    var id = key & 0xFFFF0000;
+                    if (continent == 0)
                     {
-                        Interlocked.Increment(ref DungeonPrefetchesSkipped);
-                        return true;
+                        var cl = DatManager.CellDat.ReadFromDat<CellLandblock>(id | 0xFFFF);
+                        var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(id | 0xFFFE);
+                        // vehicle_defer_dungeons: a dungeon under the flight path is never brought up for the aircraft
+                        if (DeferDungeons && IsDungeonRecord((ushort)(id >> 16), cl, info))
+                        {
+                            Interlocked.Increment(ref DungeonPrefetchesSkipped);
+                            return true;
+                        }
+                        if (info != null)
+                            for (uint i = 0; i < info.NumCells; i++)
+                                DatManager.CellDat.ReadFromDat<EnvCell>(id | (0x100 + i));
                     }
-                    if (info != null)
-                        for (uint i = 0; i < info.NumCells; i++)
-                            DatManager.CellDat.ReadFromDat<EnvCell>(id | (0x100 + i));
                 }
                 catch (Exception e)
                 {
-                    log.Debug($"[VEHICLE] prefetch {key:X4} failed: {e.Message}");
+                    log.Debug($"[VEHICLE] prefetch {key:X8} failed: {e.Message}");
                 }
                 finally
                 {
@@ -281,11 +285,12 @@ namespace ACE.Server.Vehicles
                 {
                     if (t.Status == TaskStatus.RanToCompletion && t.Result)
                         return; // a deferred dungeon: no spawn warm-up (ACE's own cold path if a player ever arrives)
-                    await WarmSpawns(key).ConfigureAwait(false);
+                    var id = key & 0xFFFF0000;
+                    await WarmSpawns((ushort)(id >> 16)).ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
-                    log.Debug($"[VEHICLE] spawn warm-up {key:X4} failed: {e.Message}");
+                    log.Debug($"[VEHICLE] spawn warm-up {key:X8} failed: {e.Message}");
                 }
             }, TaskScheduler.Default).Unwrap();
             if (prefetch.Count > 4096)
@@ -295,7 +300,7 @@ namespace ACE.Server.Vehicles
             }
         }
 
-        static readonly ConcurrentDictionary<ushort, Task> spawnWarmups = new ConcurrentDictionary<ushort, Task>();
+        static readonly ConcurrentDictionary<uint, Task> spawnWarmups = new ConcurrentDictionary<uint, Task>();
 
         /// <summary>
         /// At construction of a landblock a vehicle background load is loading: its generators wait for its spawn-cache
@@ -305,7 +310,7 @@ namespace ACE.Server.Vehicles
         {
             if (!LandblockBudget)
                 return;
-            var key = (ushort)(lb.Id.Raw >> 16);
+            var key = lb.Id.Raw & 0xFFFF8000;
             if (!spawnWarmups.TryGetValue(key, out var warm))
             {
                 WarmSpawnsAsync(lb);
@@ -499,14 +504,18 @@ namespace ACE.Server.Vehicles
             {
                 var px = v.State.X + vel.X * t;
                 var py = v.State.Y + vel.Y * t;
+                if (py >= LandblockManager.OceanCorridorYMin && py < LandblockManager.OceanCorridorYMax)
+                    continue;
+                var continent = py >= Vehicle.DericostYOffset ? 1 : 0;
+                var localPy = continent == 1 ? py - Vehicle.DericostYOffset : py;
                 var lbx = (int)Math.Floor(px / 192.0);
-                var lby = (int)Math.Floor(py / 192.0);
+                var lby = (int)Math.Floor(localPy / 192.0);
                 for (var dx = -ring; dx <= ring; dx++)
                     for (var dy = -ring; dy <= ring; dy++)
                     {
                         int x = lbx + dx, y = lby + dy;
                         if (x < 0 || y < 0 || x > 254 || y > 254) continue;
-                        var k = Key(x, y);
+                        var k = Key(continent, x, y);
                         if (seen.Add(k))
                             targets.Add((k, t));
                     }
@@ -515,7 +524,7 @@ namespace ACE.Server.Vehicles
 
             // lead: time to the first corridor landblock that is not loaded yet
             var lead = double.PositiveInfinity;
-            ushort next = 0;
+            uint next = 0;
             var haveNext = false;
             foreach (var (k, t) in targets)
             {
@@ -568,7 +577,7 @@ namespace ACE.Server.Vehicles
                     v.Stream.ConstructMsTotal += LandblockManager.LastLoadConstructMs;
                     v.Stream.InitMsTotal += LandblockManager.LastLoadInitMs;
                     if (ms > 50)
-                        log.Warn($"[VEHICLE][PRELOAD] landblock {next:X4} took {ms:0.0} ms (warm={warm}; construct {LandblockManager.LastLoadConstructMs:0.0} ms, init {LandblockManager.LastLoadInitMs:0.0} ms)");
+                        log.Warn($"[VEHICLE][PRELOAD] landblock {next:X8} took {ms:0.0} ms (warm={warm}; construct {LandblockManager.LastLoadConstructMs:0.0} ms, init {LandblockManager.LastLoadInitMs:0.0} ms)");
                 }
                 else
                     v.Stream.TokenRefund();
@@ -598,7 +607,7 @@ namespace ACE.Server.Vehicles
         /// creation), run on a background task — the same path ACE's parallel landblock groups take when physics
         /// reaches an unloaded landblock. The world thread never pays for a corridor landblock.
         /// </summary>
-        static void Load(ushort key)
+        static void Load(uint key)
         {
             var sw = Stopwatch.StartNew();
             LandblockManager.IsVehicleLoaderThread = true;
@@ -617,7 +626,7 @@ namespace ACE.Server.Vehicles
             catch (Exception e)
             {
                 BuildFailures++;
-                log.Warn($"[VEHICLE][LOAD] landblock {key:X4} off-thread load failed: {e.Message}");
+                log.Warn($"[VEHICLE][LOAD] landblock {key:X8} off-thread load failed: {e.Message}");
             }
             finally
             {
@@ -640,7 +649,10 @@ namespace ACE.Server.Vehicles
                 if (!kv.Value.IsCompleted)
                     continue;
                 builds.TryRemove(kv.Key, out _);
-                var lb = LandblockManager.GetLoadedLandblock(kv.Key >> 8, kv.Key & 0xFF);
+                var cont = (int)((kv.Key >> 15) & 1);
+                var lbx = (int)(kv.Key >> 24);
+                var lby = (int)((kv.Key >> 16) & 0xFF);
+                var lb = LandblockManager.GetLoadedLandblock(cont, lbx, lby);
                 if (lb == null)
                     continue;
                 lb.VehicleOnly = true;
@@ -677,8 +689,8 @@ namespace ACE.Server.Vehicles
     /// <summary>Per-vehicle streaming state.</summary>
     public sealed class VehicleStreamState
     {
-        public readonly List<(ushort key, double t)> Targets = new List<(ushort, double)>();
-        public readonly HashSet<ushort> Seen = new HashSet<ushort>();
+        public readonly List<(uint key, double t)> Targets = new List<(uint, double)>();
+        public readonly HashSet<uint> Seen = new HashSet<uint>();
         public double LeadSeconds = double.NaN;
         public long Preloads, BackPressureEvents;
         public double PreloadMsTotal, PreloadMsMax, ConstructMsTotal, InitMsTotal;

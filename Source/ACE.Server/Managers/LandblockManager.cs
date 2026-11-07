@@ -30,11 +30,32 @@ namespace ACE.Server.Managers
         /// </summary>
         private static readonly ReaderWriterLockSlim landblockLock = new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
 
+        public const double OceanCorridorYMin = 48960.0;
+        public const double OceanCorridorYMax = 68928.0;
+
         /// <summary>
-        /// A table of all the landblocks in the world map
-        /// Landblocks which aren't currently loaded will be null here
+        /// A table of all the landblocks in the world map across both continents [continent, x, y].
+        /// Continent 0 = Dereth, Continent 1 = Dericost.
         /// </summary>
-        private static readonly Landblock[,] landblocks = new Landblock[255, 255];
+        private static readonly Landblock[,,] landblocks = new Landblock[2, 255, 255];
+
+        public static bool IsInOceanCorridor(WorldObject wo)
+        {
+            if (wo is Vehicles.Vehicle v)
+                return v.State.Y >= OceanCorridorYMin && v.State.Y < OceanCorridorYMax;
+            if (wo is Player p)
+            {
+                var pv = Vehicles.VehicleManager.VehicleOf(p);
+                if (pv != null)
+                    return pv.State.Y >= OceanCorridorYMin && pv.State.Y < OceanCorridorYMax;
+                if (p.Location != null)
+                {
+                    var (_, gy, _) = Vehicles.Vehicle.ToGlobal(p.Location);
+                    return gy >= OceanCorridorYMin && gy < OceanCorridorYMax;
+                }
+            }
+            return false;
+        }
 
         /// <summary>
         /// A lookup table of all the currently loaded landblocks
@@ -463,8 +484,21 @@ namespace ACE.Server.Managers
         /// </summary>
         public static void RelocateObjectForPhysics(WorldObject worldObject, bool adjacencyMove)
         {
+            if (IsInOceanCorridor(worldObject))
+            {
+                var old = worldObject.CurrentLandblock;
+                if (old != null)
+                {
+                    old.RemoveWorldObjectForPhysics(worldObject.Guid, adjacencyMove);
+                    worldObject.CurrentLandblock = null;
+                }
+                return;
+            }
+
             var oldBlock = worldObject.CurrentLandblock;
             var newBlock = GetLandblock(worldObject.Location.LandblockId, true);
+            if (newBlock == null)
+                return;
 
             // holtburger vehicles fork (DESIGN §4.5): a player or vehicle entering a dormant landblock wakes it (and its
             // neighbours). Without this, a fast mover that re-enters ground it left 1-5 min earlier stops being
@@ -486,22 +520,27 @@ namespace ACE.Server.Managers
             newBlock.AddWorldObjectForPhysics(worldObject);
         }
 
-        /// <summary>holtburger vehicles fork: the landblock at (x, y) if it is loaded — never loads one.</summary>
-        public static Landblock GetLoadedLandblock(int x, int y)
+        /// <summary>holtburger vehicles fork: the landblock at (continent, x, y) if it is loaded — never loads one.</summary>
+        public static Landblock GetLoadedLandblock(int continent, int x, int y)
         {
-            if (x < 0 || y < 0 || x > 254 || y > 254)
+            if (continent < 0 || continent > 1 || x < 0 || y < 0 || x > 254 || y > 254)
                 return null;
             var tw = Stopwatch.GetTimestamp();
             landblockLock.EnterReadLock();
-            NoteLockWait(tw, "GetLoadedLandblock", (uint)(x << 24 | y << 16));
+            NoteLockWait(tw, "GetLoadedLandblock", (uint)((x << 24) | (y << 16) | (continent << 15)));
             try
             {
-                return landblocks[x, y];
+                return landblocks[continent, x, y];
             }
             finally
             {
                 landblockLock.ExitReadLock();
             }
+        }
+
+        public static Landblock GetLoadedLandblock(int x, int y)
+        {
+            return GetLoadedLandblock(0, x, y);
         }
 
         public static bool IsLoaded(LandblockId landblockId)
@@ -511,7 +550,11 @@ namespace ACE.Server.Managers
             NoteLockWait(tw, "IsLoaded", landblockId.Raw);
             try
             {
-                return landblocks[landblockId.LandblockX, landblockId.LandblockY] != null;
+                var continent = (int)((landblockId.Raw >> 15) & 1);
+                var x = (int)((landblockId.Raw >> 24) & 0xFF);
+                var y = (int)landblockId.LandblockY;
+                if (x > 254 || y > 254) return false;
+                return landblocks[continent, x, y] != null;
             }
             finally
             {
@@ -664,6 +707,9 @@ namespace ACE.Server.Managers
         public static Landblock GetLandblock(LandblockId landblockId, bool loadAdjacents, bool permaload = false)
         {
             Landblock landblock;
+            var continent = (int)((landblockId.Raw >> 15) & 1);
+            var x = (int)((landblockId.Raw >> 24) & 0xFF);
+            var y = (int)landblockId.LandblockY;
 
             if (FastLookup && !permaload)
             {
@@ -672,7 +718,7 @@ namespace ACE.Server.Managers
                 NoteLockWait(twf, "GetLandblock(fast)", landblockId.Raw);
                 try
                 {
-                    landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY];
+                    landblock = landblocks[continent, x, y];
                     if (landblock != null && !landblock.Initializing)
                     {
                         if (!loadAdjacents)
@@ -681,9 +727,9 @@ namespace ACE.Server.Managers
                         for (var dx = -1; dx <= 1 && all; dx++)
                             for (var dy = -1; dy <= 1; dy++)
                             {
-                                int nx = landblockId.LandblockX + dx, ny = landblockId.LandblockY + dy;
+                                int nx = x + dx, ny = y + dy;
                                 if (nx < 0 || ny < 0 || nx > 254 || ny > 254) continue;
-                                var n = landblocks[nx, ny];
+                                var n = landblocks[continent, nx, ny];
                                 if (n == null || n.Initializing) { all = false; break; }
                             }
                         if (all && !landblock.IsDungeon)
@@ -709,7 +755,7 @@ namespace ACE.Server.Managers
             {
                 bool setAdjacents = false;
 
-                landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY];
+                landblock = landblocks[continent, x, y];
 
                 if (landblock == null)
                 {
@@ -718,7 +764,7 @@ namespace ACE.Server.Managers
                     try
                     {
                         // load up this landblock
-                        landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY] = new Landblock(landblockId);
+                        landblock = landblocks[continent, x, y] = new Landblock(landblockId);
                         landblock.Initializing = true;
                         loadedHere = landblock;
                         landblock.LoadOrigin = DescribeLoadOrigin();
@@ -818,7 +864,11 @@ namespace ACE.Server.Managers
 
             foreach (var adjacentID in adjacentIDs)
             {
-                var adjacent = landblocks[adjacentID.LandblockX, adjacentID.LandblockY];
+                var c = (int)((adjacentID.Raw >> 15) & 1);
+                var ax = (int)((adjacentID.Raw >> 24) & 0xFF);
+                var ay = (int)adjacentID.LandblockY;
+                if (ax > 254 || ay > 254) continue;
+                var adjacent = landblocks[c, ax, ay];
                 if (adjacent != null)
                     adjacents.Add(adjacent);
             }
@@ -870,7 +920,8 @@ namespace ACE.Server.Managers
         /// </summary>
         private static LandblockId? GetAdjacentID(LandblockId landblock, Adjacency adjacency)
         {
-            int lbx = landblock.LandblockX;
+            var continent = (int)((landblock.Raw >> 15) & 1);
+            int lbx = (int)((landblock.Raw >> 24) & 0xFF);
             int lby = landblock.LandblockY;
 
             switch (adjacency)
@@ -908,7 +959,7 @@ namespace ACE.Server.Managers
             if (lbx < 0 || lbx > 254 || lby < 0 || lby > 254)
                 return null;
 
-            return new LandblockId((byte)lbx, (byte)lby);
+            return new LandblockId(((uint)lbx << 24) | ((uint)lby << 16) | ((uint)continent << 15));
         }
 
         /// <summary>
@@ -967,7 +1018,11 @@ namespace ACE.Server.Managers
                         // remove from list of managed landblocks
                         if (loadedLandblocks.Remove(landblock))
                         {
-                            landblocks[landblock.Id.LandblockX, landblock.Id.LandblockY] = null;
+                            var c = (int)((landblock.Id.Raw >> 15) & 1);
+                            var ux = (int)((landblock.Id.Raw >> 24) & 0xFF);
+                            var uy = (int)landblock.Id.LandblockY;
+                            if (ux <= 254 && uy <= 254)
+                                landblocks[c, ux, uy] = null;
 
                             // remove from landblock group
                             for (int i = landblockGroups.Count - 1; i >= 0 ; i--)

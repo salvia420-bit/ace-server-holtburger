@@ -93,9 +93,11 @@ namespace ACE.Server.Vehicles
         /// <summary>Flight → Landing once the speed is within this of LandingSpeed (with Land held).</summary>
         public const double LandingSpeedSlack = 0.5;
         public const double WorldMin = 0.5;
-        // 255 landblocks a side (0x00-0xFE): landblock 0xFF does not exist, so the last metre inside the map is 255 × 192
-        // (the old 256 × 192 let a vehicle — and a bail-out fall — reach x / y in 0xFF at the north / east edge)
-        public const double WorldMax = 255.0 * 192.0 - 0.5;
+        public const double WorldXMin = 0.5;
+        public const double WorldXMax = 255.0 * 192.0 - 0.5; // 48,959.5 m (Dereth East edge)
+        public const double WorldYMin = 0.5;
+        public const double WorldYMax = (359.0 + 255.0) * 192.0 - 0.5; // 117,887.5 m (Dericost North edge)
+        public const double WorldMax = WorldXMax; // Backward compatibility
         const double TwoPi = 2.0 * Math.PI;
 
         public static double MoveToward(double cur, double target, double maxDelta)
@@ -164,8 +166,8 @@ namespace ACE.Server.Vehicles
                     var w = Clamp(s.Speed * Math.Sin(s.Pitch), -p.SinkMax, p.ClimbMax);
                     var h = s.Speed * Math.Cos(s.Pitch);
                     // 5. integrate, then the envelope
-                    var nx = Clamp(s.X + h * Math.Sin(s.Heading) * dt, WorldMin, WorldMax);
-                    var ny = Clamp(s.Y + h * Math.Cos(s.Heading) * dt, WorldMin, WorldMax);
+                    var nx = Clamp(s.X + h * Math.Sin(s.Heading) * dt, WorldXMin, WorldXMax);
+                    var ny = Clamp(s.Y + h * Math.Cos(s.Heading) * dt, WorldYMin, WorldYMax);
                     var nz = s.Z + w * dt;
                     var g = ground(nx, ny);
                     if (!double.IsNaN(g))
@@ -197,8 +199,8 @@ namespace ACE.Server.Vehicles
                     s.Pitch = MoveToward(s.Pitch, 0.0, p.PitchRate * dt);
                     s.Speed = MoveToward(s.Speed, 0.0, p.Decel * dt);
                     s.Heading = WrapHeading(s.Heading + Clamp(u.Yaw, -1.0, 1.0) * p.YawRate * dt);
-                    var nx = Clamp(s.X + s.Speed * Math.Sin(s.Heading) * dt, WorldMin, WorldMax);
-                    var ny = Clamp(s.Y + s.Speed * Math.Cos(s.Heading) * dt, WorldMin, WorldMax);
+                    var nx = Clamp(s.X + s.Speed * Math.Sin(s.Heading) * dt, WorldXMin, WorldXMax);
+                    var ny = Clamp(s.Y + s.Speed * Math.Cos(s.Heading) * dt, WorldYMin, WorldYMax);
                     var nz = s.Z - p.TakeoffClimb * dt;
                     var g = ground(nx, ny);
                     if (!double.IsNaN(g) && nz <= g)

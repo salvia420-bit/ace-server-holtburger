@@ -531,7 +531,7 @@ namespace ACE.Server.Physics.Common
                 if (SightRings > 1 && PhysicsObj.WeenieObj?.WorldObject is Player sightPlayer && Vehicles.VehicleManager.IsSeated(sightPlayer))
                 {
                     budget = WideSightNewPerCall;
-                    order = objs.OrderBy(o => PhysicsObj.Position.Distance2DSquared(o.Position));
+                    order = objs.OrderBy(o => Sight3D ? PhysicsObj.Position.DistanceSquared(o.Position) : PhysicsObj.Position.Distance2DSquared(o.Position));
                 }
                 foreach (var obj in order)
                 {
@@ -1075,9 +1075,9 @@ namespace ACE.Server.Physics.Common
                 return false;
             }
 
-            if (clamp && InitialClamp && obj.IsPlayer && !obj.ObjMaint.KnownObjects.ContainsKey(obj.ID))
+            if (clamp && InitialClamp && obj.IsPlayer && !obj.ObjMaint.KnownObjects.ContainsKey(PhysicsObj.ID))
             {
-                var distSq = PhysicsObj.Position.Distance2DSquared(obj.Position);
+                var distSq = obj.ObjMaint.Sight3D ? PhysicsObj.Position.DistanceSquared(obj.Position) : PhysicsObj.Position.Distance2DSquared(obj.Position);
 
                 if (distSq > InitialClamp_DistSq)
                     return false;

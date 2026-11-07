@@ -424,6 +424,16 @@ namespace ACE.Server.Vehicles
                 WarmPhysicsParts(DatManager.PortalDat.ReadFromDat<SetupModel>(setupId));
             if (dids.TryGetValue(ACE.Entity.Enum.Properties.PropertyDataId.MotionTable, out var motionTable))
                 DatManager.PortalDat.ReadFromDat<MotionTable>(motionTable);
+            if (dids.TryGetValue(ACE.Entity.Enum.Properties.PropertyDataId.ClothingBase, out var clothingBase))
+            {
+                var ct = DatManager.PortalDat.ReadFromDat<ClothingTable>(clothingBase);
+                if (ct?.ClothingSubPalEffects != null)
+                    foreach (var spe in ct.ClothingSubPalEffects.Values)
+                        if (spe?.CloSubPalettes != null)
+                            foreach (var csp in spe.CloSubPalettes)
+                                if (csp.PaletteSet != 0)
+                                    DatManager.PortalDat.ReadFromDat<PaletteSet>(csp.PaletteSet);
+            }
         }
 
         /// <summary>
@@ -482,6 +492,8 @@ namespace ACE.Server.Vehicles
             targets.Clear();
             var seen = v.Stream.Seen;
             seen.Clear();
+            var high = VehicleManager.InHighBand(v);
+            var ring = high ? 0 : 1;
             var horizon = Math.Max(1.0, v.Profile.PreloadSeconds);
             for (var t = 0.0; t <= horizon + 1e-9; t += CorridorStepSeconds)
             {
@@ -489,8 +501,8 @@ namespace ACE.Server.Vehicles
                 var py = v.State.Y + vel.Y * t;
                 var lbx = (int)Math.Floor(px / 192.0);
                 var lby = (int)Math.Floor(py / 192.0);
-                for (var dx = -1; dx <= 1; dx++)
-                    for (var dy = -1; dy <= 1; dy++)
+                for (var dx = -ring; dx <= ring; dx++)
+                    for (var dy = -ring; dy <= ring; dy++)
                     {
                         int x = lbx + dx, y = lby + dy;
                         if (x < 0 || y < 0 || x > 254 || y > 254) continue;

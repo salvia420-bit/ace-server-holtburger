@@ -21,7 +21,7 @@ namespace ACE.DatLoader
 
         private FileStream stream { get; }
 
-        private static readonly object streamMutex = new object();
+        private readonly object streamMutex = new object();
 
         /// <summary>holtburger vehicles fork: set on background prefetch / loader threads (diagnosis of lock waits).</summary>
         [ThreadStatic] public static bool BackgroundReaderThread;

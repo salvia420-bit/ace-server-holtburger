@@ -234,6 +234,15 @@ namespace ACE.Server.Vehicles
 
         static byte FullMask(int n) => (byte)((1 << Math.Min(8, n)) - 1);
 
+        /// <summary>vehicle_infinite_ammo: refill magazines/rails/stations without touching the fire rate or cooldown.</summary>
+        public void TopUp()
+        {
+            if (GunIdx.Length > 0)
+                GunRounds = (int)Profile.Weapons[GunIdx[0]].Magazine;
+            MissileMask = FullMask(RailIdx.Length);
+            BombMask = FullMask(BombIdx.Length);
+        }
+
         /// <summary>Guns, rails and bomb stations full (the landing rearm, @vehicle rearm).</summary>
         public void Rearm()
         {

@@ -58,6 +58,8 @@ namespace ACE.Server.Entity
         /// </summary>
         public bool GeneratedTreasureItem { get; private set; }
 
+        private int failedFirstSpawns;
+
         /// <summary>
         /// The total # of active spawned objects + awaiting spawning
         /// </summary>
@@ -67,7 +69,7 @@ namespace ACE.Server.Entity
             {
                 if (!GeneratedTreasureItem)
                 {
-                    return Spawned.Count + SpawnQueue.Count;
+                    return Spawned.Count + SpawnQueue.Count + failedFirstSpawns;
                 }
                 else
                 {
@@ -208,7 +210,7 @@ namespace ACE.Server.Entity
                     continue;
                 }
 
-                if (MaxCreate == -1 || Spawned.Count < MaxCreate)
+                if (MaxCreate == -1 || Spawned.Count + failedFirstSpawns < MaxCreate)
                 {
                     var objects = Spawn();
 
@@ -257,6 +259,18 @@ namespace ACE.Server.Entity
             }
             else
             {
+                if (RegenLocationType.HasFlag(RegenLocationType.Specific))
+                {
+                    var prePos = GetSpecificPosition();
+                    if (!VerifyLandblock(prePos) || !VerifyWalkableSlope(prePos))
+                    {
+                        if (FirstSpawn)
+                            failedFirstSpawns++;
+                        Vehicles.WorldTickMonitor.NoteSpawn(Generator, objects, vsT0, vsT0, System.Diagnostics.Stopwatch.GetTimestamp());
+                        return objects;
+                    }
+                }
+
                 var wo = WorldObjectFactory.CreateNewWorldObject(Biota.WeenieClassId);
                 if (wo == null)
                 {
@@ -326,34 +340,34 @@ namespace ACE.Server.Entity
             return spawned;
         }
 
+        public ACE.Entity.Position GetSpecificPosition()
+        {
+            if ((Biota.ObjCellId ?? 0) > 0)
+                return new ACE.Entity.Position(Biota.ObjCellId ?? 0, Biota.OriginX ?? 0, Biota.OriginY ?? 0, Biota.OriginZ ?? 0, Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0);
+
+            if (PropertyManager.GetBool("use_generator_rotation_offset").Item)
+            {
+                var offset = Vector3.Transform(new Vector3(Biota.OriginX ?? 0, Biota.OriginY ?? 0, Biota.OriginZ ?? 0), Generator.Location.Rotation);
+
+                if (Generator.GeneratorType == GeneratorType.Relative)
+                {
+                    var rotate = new Quaternion(Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0) * Generator.Location.Rotation;
+
+                    return new ACE.Entity.Position(Generator.Location.Cell, Generator.Location.PositionX + offset.X, Generator.Location.PositionY + offset.Y, Generator.Location.PositionZ + offset.Z, rotate.X, rotate.Y, rotate.Z, rotate.W);
+                }
+                else
+                    return new ACE.Entity.Position(Generator.Location.Cell, Generator.Location.PositionX + offset.X, Generator.Location.PositionY + offset.Y, Generator.Location.PositionZ + offset.Z, Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0);
+            }
+            else
+                return new ACE.Entity.Position(Generator.Location.Cell, Generator.Location.PositionX + Biota.OriginX ?? 0, Generator.Location.PositionY + Biota.OriginY ?? 0, Generator.Location.PositionZ + Biota.OriginZ ?? 0, Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0);
+        }
+
         /// <summary>
         /// Spawns an object at a specific position
         /// </summary>
         public bool Spawn_Specific(WorldObject obj)
         {
-            // specific position
-            if ((Biota.ObjCellId ?? 0) > 0)
-                obj.Location = new ACE.Entity.Position(Biota.ObjCellId ?? 0, Biota.OriginX ?? 0, Biota.OriginY ?? 0, Biota.OriginZ ?? 0, Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0);
-
-            // offset from generator location
-            else
-            {
-                if (PropertyManager.GetBool("use_generator_rotation_offset").Item)
-                {
-                    var offset = Vector3.Transform(new Vector3(Biota.OriginX ?? 0, Biota.OriginY ?? 0, Biota.OriginZ ?? 0), Generator.Location.Rotation);
-
-                    if (Generator.GeneratorType == GeneratorType.Relative)
-                    {
-                        var rotate = new Quaternion(Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0) * Generator.Location.Rotation;
-
-                        obj.Location = new ACE.Entity.Position(Generator.Location.Cell, Generator.Location.PositionX + offset.X, Generator.Location.PositionY + offset.Y, Generator.Location.PositionZ + offset.Z, rotate.X, rotate.Y, rotate.Z, rotate.W);
-                    }
-                    else
-                        obj.Location = new ACE.Entity.Position(Generator.Location.Cell, Generator.Location.PositionX + offset.X, Generator.Location.PositionY + offset.Y, Generator.Location.PositionZ + offset.Z, Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0);
-                }
-                else
-                    obj.Location = new ACE.Entity.Position(Generator.Location.Cell, Generator.Location.PositionX + Biota.OriginX ?? 0, Generator.Location.PositionY + Biota.OriginY ?? 0, Generator.Location.PositionZ + Biota.OriginZ ?? 0, Biota.AnglesX ?? 0, Biota.AnglesY ?? 0, Biota.AnglesZ ?? 0, Biota.AnglesW ?? 0);
-            }
+            obj.Location = GetSpecificPosition();
 
             if (!VerifyLandblock(obj) || !VerifyWalkableSlope(obj))
                 return false;
@@ -437,25 +451,23 @@ namespace ACE.Server.Entity
             return obj.EnterWorld();
         }
 
-        public bool VerifyLandblock(WorldObject obj)
+        public bool VerifyLandblock(ACE.Entity.Position loc)
         {
-            if (obj.Location == null || obj.Location.Landblock != Generator.Location.Landblock)
-            {
-                //log.DebugFormat("{0}.VerifyLandblock({1}) - spawn location is invalid landblock", _generator.Name, obj.Name);
+            if (loc == null || Generator?.Location == null || loc.Landblock != Generator.Location.Landblock)
                 return false;
-            }
             return true;
         }
 
-        public bool VerifyWalkableSlope(WorldObject obj)
+        public bool VerifyLandblock(WorldObject obj) => VerifyLandblock(obj?.Location);
+
+        public bool VerifyWalkableSlope(ACE.Entity.Position loc)
         {
-            if (!obj.Location.Indoors && !obj.Location.IsWalkable() && !VerifyWalkableSlopeExcludedLandblocks.Contains(obj.Location.LandblockId.Landblock))
-            {
-                //log.DebugFormat("{0}.VerifyWalkableSlope({1}) - spawn location is unwalkable slope", _generator.Name, obj.Name);
+            if (loc != null && !loc.Indoors && !loc.IsWalkable() && !VerifyWalkableSlopeExcludedLandblocks.Contains(loc.LandblockId.Landblock))
                 return false;
-            }
             return true;
         }
+
+        public bool VerifyWalkableSlope(WorldObject obj) => VerifyWalkableSlope(obj?.Location);
 
         /// <summary>
         /// A list of landblocks the excluded from VerifyWalkableSlope check

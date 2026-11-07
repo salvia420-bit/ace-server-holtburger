@@ -21,7 +21,8 @@ namespace ACE.Server.Vehicles
             "list              - list vehicles\n" +
             "terrain           - the vehicle terrain sampler's height under you (parity check vs the client)\n" +
             "board             - (debug) seat yourself in the nearest vehicle regardless of capability\n" +
-            "rearm [all]       - fill the guns, lightning rails and bomb stations of the nearest vehicle (or all) now")]
+            "rearm [all]       - fill the guns, lightning rails and bomb stations of the nearest vehicle (or all) now\n" +
+            "infammo [on|off]  - infinite vehicle ammo cheat (server-wide; no argument = show the current state)")]
         public static void HandleVehicle(Session session, params string[] parameters)
         {
             var player = session.Player;
@@ -97,8 +98,22 @@ namespace ACE.Server.Vehicles
                     CommandHandlerHelper.WriteOutputInfo(session, targets.Count == 0 ? "no vehicles" : $"rearmed {targets.Count} vehicle(s)");
                     return;
                 }
+                case "infammo":
+                case "infiniteammo":
+                {
+                    if (parameters.Length > 1)
+                    {
+                        var on = parameters[1].ToLowerInvariant() is "on" or "1" or "true" or "yes";
+                        PropertyManager.ModifyBool("vehicle_infinite_ammo", on);
+                        if (on)
+                            foreach (var v in VehicleManager.All.ToList())
+                                VehicleManager.RearmNow(v);
+                    }
+                    CommandHandlerHelper.WriteOutputInfo(session, $"vehicle infinite ammo is {(VehicleWeapons.InfiniteAmmo ? "ON" : "OFF")}");
+                    return;
+                }
                 default:
-                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @vehicle spawn [profile] | despawn [all] | list | terrain | board | rearm [all]");
+                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @vehicle spawn [profile] | despawn [all] | list | terrain | board | rearm [all] | infammo [on|off]");
                     return;
             }
         }

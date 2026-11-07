@@ -648,13 +648,10 @@ namespace ACE.Server.Physics.Common
         /// <param name="landblocks"></param>
         public void SetAdjacents(List<Server.Entity.Landblock> landblocks)
         {
-            if (adjacents == null)
-                adjacents = new List<Landblock>(landblocks.Count);
-            else
-                adjacents.Clear();
-
+            var next = new List<Landblock>(landblocks.Count);
             foreach (var landblock in landblocks)
-                adjacents.Add(landblock.PhysicsLandblock);
+                next.Add(landblock.PhysicsLandblock);
+            adjacents = next;
         }
 
         public List<PhysicsObj> GetServerObjects(bool includeAdjacents)
@@ -663,8 +660,12 @@ namespace ACE.Server.Physics.Common
 
             if (includeAdjacents)
             {
-                foreach (var adjacent in adjacents)
-                    results.AddRange(adjacent.ServerObjects);
+                var adj = adjacents;
+                if (adj != null)
+                {
+                    foreach (var adjacent in adj)
+                        results.AddRange(adjacent.ServerObjects);
+                }
             }
 
             return results;

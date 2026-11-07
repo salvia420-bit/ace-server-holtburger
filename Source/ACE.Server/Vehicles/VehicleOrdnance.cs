@@ -192,7 +192,7 @@ namespace ACE.Server.Vehicles
             var x1 = (int)Math.Floor((x + r) / 192.0);
             var y0 = (int)Math.Floor((y - r) / 192.0);
             var y1 = (int)Math.Floor((y + r) / 192.0);
-            var gunPlayers = VehicleWeapons.GunHitsPlayers;
+            var gunPlayers = VehicleManager.GunPlayersThisTick;
             victims.Clear();
             for (var lx = x0; lx <= x1; lx++)
                 for (var ly = y0; ly <= y1; ly++)
@@ -253,8 +253,8 @@ namespace ACE.Server.Vehicles
         /// </summary>
         static void SpawnFireball(Position at, Bomb b, Player pilot)
         {
-            var spell = new Spell(BurstSpellId);
-            if (spell.NotFound || spell.Wcid == 0)
+            var spell = VehicleWeapons.GetSpell(BurstSpellId);
+            if (spell == null || spell.NotFound || spell.Wcid == 0)
                 return;
             var ring = b.MassLb >= 1500 ? 4 : 2;
             var ringR = b.Radius * 0.35;

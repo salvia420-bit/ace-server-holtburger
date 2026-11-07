@@ -109,7 +109,13 @@ namespace ACE.Server.Vehicles
                 FireMissile(v, pilot);
             if (armed && (buttons & VehicleInputFrame.ButtonBomb) != 0 && (prev & VehicleInputFrame.ButtonBomb) == 0)
                 ReleaseBomb(v, pilot);
+            if (InfiniteAmmo)
+                v.TopUp();
         }
+
+        /// <summary>vehicle_infinite_ammo (default off; cheat): guns, rails and bomb stations refill after every step
+        /// (rates and the rail cooldown still apply). Toggle: @vehicle infammo on|off, or @modifybool.</summary>
+        public static bool InfiniteAmmo => PropertyManager.GetBool("vehicle_infinite_ammo", false).Item;
 
         // ------------------------------------------------------------------------------------------------ guns
 
@@ -375,6 +381,10 @@ namespace ACE.Server.Vehicles
         const float MissileAssistCos = 0.9962f; // 5°
         const float MissileAssistRange = 400f;
 
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, Spell> spellCache = new System.Collections.Concurrent.ConcurrentDictionary<uint, Spell>();
+
+        public static Spell GetSpell(uint id) => spellCache.GetOrAdd(id, k => new Spell(k));
+
         static void FireMissile(Vehicle v, Player pilot)
         {
             var ordinal = -1;
@@ -389,8 +399,8 @@ namespace ACE.Server.Vehicles
             v.MissileMask &= (byte)~(1 << ordinal);
             v.Costs.MissilesFired++;
 
-            var spell = new Spell(ext.SpellId);
-            if (spell.NotFound || spell.Wcid == 0)
+            var spell = GetSpell(ext.SpellId);
+            if (spell == null || spell.NotFound || spell.Wcid == 0)
             {
                 log.Warn($"[VEHICLE] {v.Name}: rail spell {ext.SpellId} not found");
                 return;

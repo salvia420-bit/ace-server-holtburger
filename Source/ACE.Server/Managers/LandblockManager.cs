@@ -721,8 +721,7 @@ namespace ACE.Server.Managers
                         landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY] = new Landblock(landblockId);
                         landblock.Initializing = true;
                         loadedHere = landblock;
-                        if (Vehicles.WorldTickMonitor.Active)
-                            landblock.LoadOrigin = DescribeLoadOrigin();
+                        landblock.LoadOrigin = DescribeLoadOrigin();
                         // before its first tick (object budget, loot deferral): loaded by a vehicle background load, or by
                         // the world thread during the vehicle tick (the pilot's / vehicle's own relocation)
                         if (IsVehicleLoaderThread || Landblock.TickingVehicleOnly || (Vehicles.VehicleManager.InVehicleTick && Environment.CurrentManagedThreadId == WorldThreadId))
@@ -926,7 +925,7 @@ namespace ACE.Server.Managers
             if (traverse)
             {
                 foreach (var adjacent in landblock.Adjacents)
-                    SetAdjacents(adjacent, false);
+                    SetAdjacents(adjacent, false, pSync);
             }
         }
 

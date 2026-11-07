@@ -82,7 +82,7 @@ namespace ACE.Server.Vehicles
         public static float SightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_sight_radius", 112.5).Item);
 
         /// <summary>Body placement bounds: landblocks 1..253 (the edge rows cannot load their adjacents).</summary>
-        const double BodyEdgeMin = 192.0 + 1.0, BodyEdgeMax = 254.0 * 192.0 - 1.0;
+        public const double BodyEdgeMin = 192.0 + 1.0, BodyEdgeMax = 254.0 * 192.0 - 1.0;
 
         /// <summary>vehicle_observer_sight_radius (default 0 = off): the first-sight radius of a capable client on foot.</summary>
         public static float ObserverSightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_observer_sight_radius", 0.0).Item);
@@ -451,6 +451,24 @@ namespace ACE.Server.Vehicles
             var id = new LandblockId(pos.Cell | 0xFFFF);
             var lbx = id.LandblockX;
             var lby = id.LandblockY;
+            var high = InHighBand(v);
+            if (high)
+            {
+                if (LandblockManager.GetLoadedLandblock(lbx, lby) != null)
+                    return;
+                var tHigh = Stopwatch.GetTimestamp();
+                var lbHigh = LandblockManager.GetLandblock(id, false);
+                var msHigh = (Stopwatch.GetTimestamp() - tHigh) * 1000.0 / Stopwatch.Frequency;
+                if (lbHigh != null) lbHigh.VehicleOnly = true;
+                v.Costs.LandblockLoads++;
+                TotalLandblockLoads++;
+                v.Costs.RecentLoads.Enqueue(DateTime.UtcNow);
+                v.Costs.LoadsLast60s(DateTime.UtcNow);
+                v.Costs.LoadMsTotal += msHigh;
+                v.Costs.LastLoadMs = msHigh;
+                if (msHigh > v.Costs.LoadMsMax) v.Costs.LoadMsMax = msHigh;
+                return;
+            }
             Span<bool> before = stackalloc bool[9];
             var missing = 0;
             for (var i = 0; i < 9; i++)
@@ -493,16 +511,19 @@ namespace ACE.Server.Vehicles
             var prevLb = pilot.Location.Landblock;
             if (seatPos.Landblock != prevLb)
                 EnsureLoaded(seatPos, v);
+            // vehicle_high_band_agl: high above the ground (or climbing past 200 m AGL) the pilot sees by 3D distance
+            // (no ground objects from hundreds of metres up) and wakes no monsters; set BEFORE set_current_pos so
+            // enter_cell_server → handle_visible_cells uses 3D distance on the cell transition itself
+            var high = InHighBand(v);
+            var agl = Agl(v);
+            var sight3d = high || (!double.IsNaN(agl) && agl > 200.0);
+            if (pilot.PhysicsObj.ObjMaint.Sight3D != sight3d)
+                pilot.PhysicsObj.ObjMaint.Sight3D = sight3d;
             pilot.Location = seatPos;
             pilot.PhysicsObj.set_current_pos(new Physics.Common.Position(seatPos));
             var tc = Stopwatch.GetTimestamp();
             if (seatPos.Landblock != prevLb)
                 Relocate(pilot, v);
-            // vehicle_high_band_agl: high above the ground the pilot sees by 3D distance (no ground objects from
-            // hundreds of metres up) and wakes no monsters
-            var high = InHighBand(v);
-            if (pilot.PhysicsObj.ObjMaint.Sight3D != high)
-                pilot.PhysicsObj.ObjMaint.Sight3D = high;
             if (v.SimStep % 6 == 0 && !high)
                 pilot.CheckMonsters();
             v.Costs.PhasePilotRelocMonstersMs = (Stopwatch.GetTimestamp() - tc) * 1000.0 / Stopwatch.Frequency;
@@ -514,11 +535,12 @@ namespace ACE.Server.Vehicles
             // which of the 3×3 the relocation (loadAdjacents) is about to load: those become vehicle-only
             var lbx = wo.Location.LandblockId.LandblockX;
             var lby = wo.Location.LandblockId.LandblockY;
+            var loadAdj = !InHighBand(v);
             Span<bool> before = stackalloc bool[9];
             for (var i = 0; i < 9; i++)
                 before[i] = LandblockManager.GetLoadedLandblock(lbx + i / 3 - 1, lby + i % 3 - 1) != null;
             var t0 = Stopwatch.GetTimestamp();
-            LandblockManager.RelocateObjectForPhysics(wo, true);
+            LandblockManager.RelocateObjectForPhysics(wo, loadAdj);
             for (var i = 0; i < 9; i++)
             {
                 if (before[i]) continue;
@@ -586,7 +608,7 @@ namespace ACE.Server.Vehicles
             var observers = observerBuffer;
             observers.Clear();
             if (v.ObserverStateAcc >= 1.0 || retailChatThisTick)
-                v.PhysicsObj.ObjMaint.CopyKnownPlayersTo(observers);
+                v.PhysicsObj?.ObjMaint?.CopyKnownPlayersTo(observers);
             RetailIndication(v, observers);
 
             if (pilot != null && v.PilotStateAcc >= 1.0)
@@ -747,8 +769,8 @@ namespace ACE.Server.Vehicles
                 if (x.SpellId != 0) spells.Add(x.SpellId);
             foreach (var id in spells)
             {
-                var sp = new Spell(id);
-                if (sp.NotFound || sp.Wcid == 0)
+                var sp = VehicleWeapons.GetSpell(id);
+                if (sp == null || sp.NotFound || sp.Wcid == 0)
                     continue;
                 // the projectile's weenie and the physics of its model (the fireball builds 7 of them at once)
                 var w = DatabaseManager.World.GetCachedWeenie(sp.Wcid);

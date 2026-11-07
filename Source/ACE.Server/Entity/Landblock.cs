@@ -332,7 +332,10 @@ namespace ACE.Server.Entity
                     }
 
                     AddWorldObject(fo);
-                    fo.ActivateLinks(objects, shardObjects, parent);
+                    if (budgeted && fo.WeenieType == WeenieType.House)
+                        (deferredHouseLinks ??= new List<(WorldObject, List<ACE.Database.Models.World.LandblockInstance>, List<ACE.Database.Models.Shard.Biota>, WorldObject)>()).Add((fo, objects, shardObjects, parent));
+                    else
+                        fo.ActivateLinks(objects, shardObjects, parent);
 
                     if (fo.PhysicsObj != null)
                         fo.PhysicsObj.Order = 0;
@@ -758,9 +761,10 @@ namespace ACE.Server.Entity
             Monitor1h.Pause();
         }
 
-        // holtburger vehicles fork (vehicle_landblock_budget): loot generators / loot profiles waiting for a player on foot
+        // holtburger vehicles fork (vehicle_landblock_budget): loot generators / loot profiles / house links waiting for a player on foot
         private HashSet<WorldObject> deferredGeneratorUpdates, deferredGeneratorRegenerations;
         private HashSet<GeneratorProfile> deferredLootProfiles;
+        private List<(WorldObject house, List<ACE.Database.Models.World.LandblockInstance> objects, List<ACE.Database.Models.Shard.Biota> shardObjects, WorldObject parent)> deferredHouseLinks;
 
         /// <summary>Returns true the first time this profile is held.</summary>
         public bool DeferLootProfile(GeneratorProfile profile) => (deferredLootProfiles ??= new HashSet<GeneratorProfile>()).Add(profile);
@@ -775,6 +779,15 @@ namespace ACE.Server.Entity
 
         private void RestoreDeferredGenerators()
         {
+            if (deferredHouseLinks != null && deferredHouseLinks.Count > 0)
+            {
+                var houses = deferredHouseLinks.ToList();
+                deferredHouseLinks.Clear();
+                foreach (var h in houses)
+                    if (h.house != null && !h.house.IsDestroyed && worldObjects.ContainsKey(h.house.Guid))
+                        h.house.ActivateLinks(h.objects, h.shardObjects, h.parent);
+                PhysicsLandblock.SortObjects();
+            }
             if (deferredGeneratorUpdates != null && deferredGeneratorUpdates.Count > 0)
             {
                 foreach (var g in deferredGeneratorUpdates)

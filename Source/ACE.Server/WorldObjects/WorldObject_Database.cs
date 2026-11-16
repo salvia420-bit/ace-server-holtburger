@@ -143,7 +143,7 @@ namespace ACE.Server.WorldObjects
                 return false;
 
             // holtburger vehicles fork: demo vehicles are spawned by command and never persisted
-            if (this is Vehicles.Vehicle)
+            if (this is Vehicles.Vehicle || this is Vehicles.AirDefense.RadarStation)
                 return false;
 
             if (BiotaOriginatedFromOrHasBeenSavedToDatabase())

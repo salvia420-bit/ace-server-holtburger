@@ -11,11 +11,12 @@ namespace ACE.Server.Vehicles
         public const int Landing = 3;
         public const int Crashed = 4;
         public const int Derelict = 5;
+        public const int Driving = 6;
 
         public static string Name(int m) => m switch
         {
             Parked => "Parked", Takeoff => "Takeoff", Flight => "Flight", Landing => "Landing",
-            Crashed => "Crashed", Derelict => "Derelict", _ => $"?{m}",
+            Crashed => "Crashed", Derelict => "Derelict", Driving => "Driving", _ => $"?{m}",
         };
     }
 

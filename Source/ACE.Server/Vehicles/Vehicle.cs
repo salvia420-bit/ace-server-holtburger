@@ -196,13 +196,17 @@ namespace ACE.Server.Vehicles
 
         public VehicleProfile Profile { get; private set; }
         public FlightParams Params { get; private set; }
+        public GroundParams GroundParams { get; private set; }
         public FlightState State;
+        public GroundState GroundState;
         public uint SimStep;
         public double StepAccumulator;
         /// <summary>Steps owed to real time: stalls while the pilot's input had not arrived, repaid when it does.</summary>
         public int StepDebt;
         public long Stalls, CatchUps;
         public uint[] SeatOccupants;
+        public bool CargoLoaded { get; set; } = true;
+        public AirDefense.RadarStation DeployedRadar { get; set; }
         public readonly PilotInputQueue Input = new PilotInputQueue();
         public bool LastStepSubstituted;
         // armament (VehicleWeapons / VehicleOrdnance): the profile's weapons by kind, in profile order
@@ -218,6 +222,15 @@ namespace ACE.Server.Vehicles
         public double FireAccumulator;
         public uint FireSeed = 0x9E3779B9;
         public readonly List<VehicleWeapons.PendingHit> PendingHits = new List<VehicleWeapons.PendingHit>();
+
+        public struct RamCooldown
+        {
+            public DateTime HitUtc;
+            public uint DueStep;
+        }
+
+        /// <summary>Per-creature hit-immunity cooldown (0.75s / 23 steps).</summary>
+        public readonly Dictionary<uint, RamCooldown> RamCooldowns = new Dictionary<uint, RamCooldown>();
         /// <summary>Parked since (the rearm timer); MinValue while not parked.</summary>
         public DateTime ParkedSinceUtc = DateTime.MinValue;
         /// <summary>The pilot seat has been empty since (the idle-parked despawn).</summary>
@@ -275,6 +288,7 @@ namespace ACE.Server.Vehicles
         {
             Profile = profile;
             Params = FlightParams.FromProfile(profile);
+            GroundParams = GroundParams.FromProfile(profile);
             SeatOccupants = new uint[Math.Max(1, profile.Seats.Count)];
             GunIdx = profile.WeaponsOfKind(VehicleProfile.KindCrossbow).ToArray();
             RailIdx = profile.WeaponsOfKind(VehicleProfile.KindMissile).Take(8).ToArray();
@@ -285,7 +299,9 @@ namespace ACE.Server.Vehicles
             BombOrder = Enumerable.Range(0, BombIdx.Length)
                 .OrderByDescending(i => profile.ExtOf(BombIdx[i]).MassKg).ThenBy(i => profile.Weapons[BombIdx[i]].Muzzle.X).ToArray();
             Rearm();
+            CargoLoaded = profile.CargoWcid != 0 || profile.Locomotion == 2;
             State.Mode = VehicleMode.Parked;
+            GroundState.Mode = VehicleMode.Parked;
         }
 
         /// <summary>Builds the in-memory weenie for a vehicle of this profile (Generic, stuck, ethereal, no gravity).</summary>
@@ -410,8 +426,31 @@ namespace ACE.Server.Vehicles
 
         public Position VehiclePosition() => ToPosition(State.X, State.Y, State.Z, CurrentOrientation);
 
+        public Position TailgatePosition()
+        {
+            var off = new Vector3(0.0f, -1.55f, 0.75f);
+            if (Profile != null)
+            {
+                for (var i = 0; i < Profile.PartRoles.Count && i < Profile.Parts.Count; i++)
+                {
+                    if (Profile.PartRoles[i] == VehiclePartRole.Tailgate)
+                    {
+                        off = Profile.Parts[i].Offset;
+                        break;
+                    }
+                }
+            }
+            var (x, y, z) = LocalToWorld(off);
+            return ToPosition(x, y, z, YawOnly(State.Heading));
+        }
+
         public Vector3 WorldVelocity()
         {
+            if (Profile.Locomotion == 2)
+            {
+                var (gvx, gvy, gvz) = GroundModel.Velocity(GroundState);
+                return new Vector3((float)gvx, (float)gvy, (float)gvz);
+            }
             var (vx, vy, vz) = FlightModel.Velocity(State, Params);
             return new Vector3((float)vx, (float)vy, (float)vz);
         }
@@ -423,7 +462,7 @@ namespace ACE.Server.Vehicles
             if (pilotCopy) flags |= VehicleStateMsg.FlagPilotCopy;
             if (pilotCopy && LastStepSubstituted) flags |= VehicleStateMsg.FlagInputSubstituted;
             if (BackPressure) flags |= VehicleStateMsg.FlagBackPressure;
-            return new VehicleStateMsg
+            var msg = new VehicleStateMsg
             {
                 Vehicle = Guid.Full,
                 Step = SimStep,
@@ -441,6 +480,14 @@ namespace ACE.Server.Vehicles
                 MissileMask = MissileMask,
                 BombMask = BombMask,
             };
+            if (Profile.Locomotion == 2)
+            {
+                msg.SteerAngle = (float)GroundState.SteerAngle;
+                msg.GroundFlags = GroundState.GroundFlags;
+                msg.SurfaceFamily = GroundState.SurfaceFamily;
+                msg.WheelSpinQ16 = GroundState.WheelSpinQ16;
+            }
+            return msg;
         }
 
         public override void ActOnUse(WorldObject activator)
@@ -448,6 +495,17 @@ namespace ACE.Server.Vehicles
             // Retail clients (and holtburger-web without ?vehicles) Use the stand-in: explain, never board.
             if (activator is Player player)
                 VehicleManager.HandleRetailUse(player, this);
+        }
+
+        public new void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
+        {
+            if (DeployedRadar != null && !DeployedRadar.IsDestroyed)
+            {
+                AirDefense.AirDefenseManager.UnregisterStation(DeployedRadar.Guid.Full);
+                DeployedRadar.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
+                DeployedRadar = null;
+            }
+            base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
         }
     }
 }

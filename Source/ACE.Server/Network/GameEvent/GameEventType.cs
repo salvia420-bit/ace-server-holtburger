@@ -115,5 +115,6 @@ namespace ACE.Server.Network.GameEvent
         VehicleState                           = 0x0906,
         VehicleFire                            = 0x0907,
         VehicleEvent                           = 0x0908,
+        VehicleRadarContacts                   = 0x090A,
     }
 }

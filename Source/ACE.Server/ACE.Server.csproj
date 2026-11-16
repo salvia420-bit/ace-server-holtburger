@@ -147,7 +147,9 @@
     <EmbeddedResource Include="Entity\Mutations\Casters\caster.txt" />
     <EmbeddedResource Include="Entity\Mutations\Casters\caster_elemental.txt" />
     <EmbeddedResource Include="Entity\Mutations\Casters\caster_non_elemental.txt" />
-    <EmbeddedResource Include="Entity\Mutations\Casters\weapon_defense.txt" />
+    <EmbeddedResource Include="Entity\Mutations\Casters\weapon_defense.txt">
+      <LogicalName>ACE.Server.Entity.Mutations.Casters.weapon_defense.txt</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Entity\Mutations\MeleeWeapons\Damage_WieldDifficulty_DamageVariance\heavy_axe.txt" />
     <EmbeddedResource Include="Entity\Mutations\MeleeWeapons\Damage_WieldDifficulty_DamageVariance\heavy_dagger.txt" />
     <EmbeddedResource Include="Entity\Mutations\MeleeWeapons\Damage_WieldDifficulty_DamageVariance\heavy_dagger_ms.txt" />
@@ -187,7 +189,9 @@
     <EmbeddedResource Include="Entity\Mutations\MissileWeapons\bow_non_elemental.txt" />
     <EmbeddedResource Include="Entity\Mutations\MissileWeapons\crossbow_elemental.txt" />
     <EmbeddedResource Include="Entity\Mutations\MissileWeapons\crossbow_non_elemental.txt" />
-    <EmbeddedResource Include="Entity\Mutations\MissileWeapons\weapon_defense.txt" />
+    <EmbeddedResource Include="Entity\Mutations\MissileWeapons\weapon_defense.txt">
+      <LogicalName>ACE.Server.Entity.Mutations.MissileWeapons.weapon_defense.txt</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Entity\Mutations\Recipes\3800000F - Stamp.txt" />
     <EmbeddedResource Include="Entity\Mutations\Recipes\38000011 - Steel.txt" />
     <EmbeddedResource Include="Entity\Mutations\Recipes\38000012 - Armoredillo Hide.txt" />
@@ -239,6 +243,8 @@
     <PackageReference Include="log4net" Version="2.0.17" />
     <PackageReference Include="Log4Net.Async.Standard" Version="3.1.0" />
     <PackageReference Include="McMaster.NETCore.Plugins" Version="2.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="9.0.15" />
     <PackageReference Include="MySqlConnector" Version="2.5.0" />
   </ItemGroup>
 

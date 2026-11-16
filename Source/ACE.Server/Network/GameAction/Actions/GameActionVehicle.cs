@@ -37,5 +37,13 @@ namespace ACE.Server.Network.GameAction.Actions
             if (VehicleWire.ReadC2S(VehicleWire.OpInput, message.Payload) is VehicleInput msg)
                 VehicleManager.HandleInput(session, msg);
         }
+
+        [GameAction(GameActionType.VehicleCargo)]
+        public static void HandleCargo(ClientMessage message, Session session)
+        {
+            if (!VehicleManager.Enabled) return;
+            if (VehicleWire.ReadC2S(VehicleWire.OpCargo, message.Payload) is VehicleCargo msg)
+                VehicleManager.HandleCargo(session, msg);
+        }
     }
 }

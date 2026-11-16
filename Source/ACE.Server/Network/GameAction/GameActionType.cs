@@ -172,5 +172,6 @@ namespace ACE.Server.Network.GameAction
         VehicleBoard                         = 0x0902,
         VehicleExit                          = 0x0903,
         VehicleInput                         = 0x0905,
+        VehicleCargo                         = 0x0909,
     }
 }

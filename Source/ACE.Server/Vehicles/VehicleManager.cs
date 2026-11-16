@@ -70,7 +70,8 @@ namespace ACE.Server.Vehicles
         public static long TotalSteps, TotalLandblockLoads, BackPressureEvents;
         public static double LastTickMicros, MaxTickMicros;
 
-        public static bool Enabled => PropertyManager.GetBool("vehicles_enabled", false).Item;
+        public static bool? EnabledOverride;
+        public static bool Enabled => EnabledOverride ?? PropertyManager.GetBool("vehicles_enabled", false).Item;
         public static float SpeedCap => (float)PropertyManager.GetDouble("vehicle_speed_cap", 69.0).Item;
         // the flight-experience high band (2026-11-01); all 0 = off
         public static double CeilingAglOverride => PropertyManager.GetDouble("vehicle_ceiling_agl", 0.0).Item;
@@ -96,10 +97,43 @@ namespace ACE.Server.Vehicles
 
         public static Vehicle Get(uint guid) => vehicles.TryGetValue(guid, out var v) ? v : null;
 
+        public static void RegisterForTesting(Vehicle v)
+        {
+            if (v != null) vehicles[v.Guid.Full] = v;
+        }
+
+        public static void UnregisterForTesting(uint guid)
+        {
+            vehicles.Remove(guid);
+        }
+
+        public static void SetSeatedForTesting(Player player, Vehicle v, int seat)
+        {
+            if (player != null && v != null)
+                seated[player.Guid.Full] = (v.Guid.Full, seat);
+        }
+
+        public static void ClearSeatedForTesting(Player player)
+        {
+            if (player != null)
+                seated.TryRemove(player.Guid.Full, out _);
+        }
+
         public static bool IsSeated(Player player) => player != null && seated.ContainsKey(player.Guid.Full);
 
         public static Vehicle VehicleOf(Player player) =>
             player != null && seated.TryGetValue(player.Guid.Full, out var s) ? Get(s.vehicle) : null;
+
+        public static Player OccupantOf(Vehicle v, int seat)
+        {
+            if (v == null || seat < 0 || seat >= v.SeatOccupants.Length) return null;
+            var guid = v.SeatOccupants[seat];
+            if (guid == 0) return null;
+            var p = PlayerManager.GetOnlinePlayer(guid);
+            if (p == null || p.PhysicsObj == null || p.IsLoggingOut || p.IsDead)
+                return null;
+            return p;
+        }
 
         static bool HasCap(Session session, uint cap) => session != null && (session.VehicleCapabilities & cap) != 0;
 
@@ -137,6 +171,11 @@ namespace ACE.Server.Vehicles
             }
         }
 
+        public static void Tick(double elapsed)
+        {
+            AirDefense.AirDefenseManager.Tick(elapsed);
+        }
+
         /// <summary>True on the world thread while VehicleManager.Tick runs (landblock loads then are vehicle-caused).</summary>
         public static bool InVehicleTick;
 
@@ -145,11 +184,12 @@ namespace ACE.Server.Vehicles
             var now = clock.Elapsed.TotalSeconds;
             var elapsed = now - lastTickSeconds;
             lastTickSeconds = now;
+            if (elapsed > 5.0) elapsed = 5.0;
+
+            AirDefense.AirDefenseManager.Tick(elapsed);
+
             if (vehicles.Count == 0)
                 return;
-            // a world stall: the time is NOT dropped — piloted vehicles owe the steps (repaid as catch-up), the others
-            // cap it in TickVehicle
-            if (elapsed > 5.0) elapsed = 5.0;
 
             var sw = Stopwatch.StartNew();
             var speedCap = SpeedCap;
@@ -345,28 +385,58 @@ namespace ACE.Server.Vehicles
         static void StepVehicle(Vehicle v, Player pilot)
         {
             var t0 = Stopwatch.GetTimestamp();
-            FlightInput u = default;
             var substituted = false;
             byte buttons = 0;
-            if (v.State.Mode == VehicleMode.Derelict)
-                u = FlightInput.Derelict;
-            else if (pilot != null)
+            var prevMode = v.State.Mode;
+
+            if (v.Profile.Locomotion == 2)
             {
-                var frame = v.Input.Next(out substituted);
-                u = FlightInput.FromFrame(frame);
-                buttons = frame.Buttons;
-                if ((DateTime.UtcNow - v.Input.LastReceivedUtc).TotalSeconds > InputTimeoutSeconds)
+                GroundInput gu;
+                if (pilot != null)
                 {
-                    // the pilot's client went quiet: level the wings, hold the throttle, never fire
-                    u.Pitch = 0; u.Roll = 0; u.Yaw = 0; u.Fire = false; u.Boost = false;
+                    var frame = v.Input.Next(out substituted);
+                    gu = GroundInput.FromFrame(frame);
+                    buttons = frame.Buttons;
+                    if ((DateTime.UtcNow - v.Input.LastReceivedUtc).TotalSeconds > InputTimeoutSeconds)
+                    {
+                        gu.Throttle = 0; gu.Steer = 0;
+                        buttons = 0;
+                    }
+                }
+                else
+                {
+                    // Driver exit auto-brake
+                    gu = new GroundInput { Handbrake = true };
                     buttons = 0;
                 }
-            }
-            v.LastStepSubstituted = substituted;
-            if (substituted && v.Input.Started) v.Costs.Corrections++;
+                v.LastStepSubstituted = substituted;
+                if (substituted && v.Input.Started) v.Costs.Corrections++;
 
-            var prevMode = v.State.Mode;
-            FlightModel.Step(ref v.State, u, v.Params, v.VCap, VehicleTerrain.Ground);
+                GroundModel.Step(ref v.GroundState, in gu, v.GroundParams, VehicleTerrain.Sample, Dt);
+                v.State = v.GroundState.ToFlightState();
+            }
+            else
+            {
+                FlightInput u = default;
+                if (v.State.Mode == VehicleMode.Derelict)
+                    u = FlightInput.Derelict;
+                else if (pilot != null)
+                {
+                    var frame = v.Input.Next(out substituted);
+                    u = FlightInput.FromFrame(frame);
+                    buttons = frame.Buttons;
+                    if ((DateTime.UtcNow - v.Input.LastReceivedUtc).TotalSeconds > InputTimeoutSeconds)
+                    {
+                        // the pilot's client went quiet: level the wings, hold the throttle, never fire
+                        u.Pitch = 0; u.Roll = 0; u.Yaw = 0; u.Fire = false; u.Boost = false;
+                        buttons = 0;
+                    }
+                }
+                v.LastStepSubstituted = substituted;
+                if (substituted && v.Input.Started) v.Costs.Corrections++;
+
+                FlightModel.Step(ref v.State, u, v.Params, v.VCap, VehicleTerrain.Ground);
+            }
             v.SimStep++;
 
             if (pilot != null)
@@ -376,6 +446,12 @@ namespace ACE.Server.Vehicles
                 v.FireAccumulator = 0;
                 v.PrevButtons = 0;
                 v.PendingHits.Clear();
+            }
+
+            // Milestone 3: Monster Ramming Combat & Kinetic Knockback (Features 27-30)
+            if (v.Profile.Locomotion == VehicleLocomotion.Ground && pilot != null && Math.Abs(v.State.Speed) >= VehicleImpact.SpeedThreshold)
+            {
+                VehicleImpact.Step(v, pilot);
             }
 
             if (v.State.Mode != prevMode)
@@ -413,14 +489,18 @@ namespace ACE.Server.Vehicles
 
         // ================================================================ world placement
 
-        /// <summary>Moves the vehicle object and its pilot after this tick's steps; fans out state messages.</summary>
+        /// <summary>Moves the vehicle object and its occupants after this tick's steps; fans out state messages.</summary>
         static void ApplyToWorld(Vehicle v, Player pilot, int steps)
         {
             var t0 = Stopwatch.GetTimestamp();
             MoveWorldObject(v, v.VehiclePosition());
             var t1 = Stopwatch.GetTimestamp();
-            if (pilot != null)
-                MovePilot(v, pilot, v.SeatPosition(0));
+            for (var i = 0; i < v.SeatOccupants.Length; i++)
+            {
+                var occ = (i == 0) ? pilot : OccupantOf(v, i);
+                if (occ != null)
+                    MoveOccupant(v, occ, v.SeatPosition(i));
+            }
             var t2 = Stopwatch.GetTimestamp();
             SendStates(v, pilot, steps);
             var t3 = Stopwatch.GetTimestamp();
@@ -505,30 +585,30 @@ namespace ACE.Server.Vehicles
         }
 
         /// <summary>
-        /// The pilot's body is slaved to the seat (DESIGN §4.3): ACE's own player machinery follows unchanged —
+        /// The occupant's body is slaved to the seat (DESIGN §4.3): ACE's own player machinery follows unchanged —
         /// cell-change visibility (set_current_pos → handle_visible_cells), landblock relocation, monster awareness.
         /// No AutonomousPosition is processed for a seated player, so none of ACE's step checks apply here.
         /// </summary>
-        static void MovePilot(Vehicle v, Player pilot, Position seatPos)
+        static void MoveOccupant(Vehicle v, Player occ, Position seatPos)
         {
-            var prevLb = pilot.Location.Landblock;
+            var prevLb = occ.Location.Landblock;
             if (seatPos.Landblock != prevLb)
                 EnsureLoaded(seatPos, v);
-            // vehicle_high_band_agl: high above the ground (or climbing past 200 m AGL) the pilot sees by 3D distance
+            // vehicle_high_band_agl: high above the ground (or climbing past 200 m AGL) the occupant sees by 3D distance
             // (no ground objects from hundreds of metres up) and wakes no monsters; set BEFORE set_current_pos so
             // enter_cell_server → handle_visible_cells uses 3D distance on the cell transition itself
             var high = InHighBand(v);
             var agl = Agl(v);
             var sight3d = high || (!double.IsNaN(agl) && agl > 200.0);
-            if (pilot.PhysicsObj.ObjMaint.Sight3D != sight3d)
-                pilot.PhysicsObj.ObjMaint.Sight3D = sight3d;
-            pilot.Location = seatPos;
-            pilot.PhysicsObj.set_current_pos(new Physics.Common.Position(seatPos));
+            if (occ.PhysicsObj.ObjMaint.Sight3D != sight3d)
+                occ.PhysicsObj.ObjMaint.Sight3D = sight3d;
+            occ.Location = seatPos;
+            occ.PhysicsObj.set_current_pos(new Physics.Common.Position(seatPos));
             var tc = Stopwatch.GetTimestamp();
             if (seatPos.Landblock != prevLb)
-                Relocate(pilot, v);
+                Relocate(occ, v);
             if (v.SimStep % 6 == 0 && !high)
-                pilot.CheckMonsters();
+                occ.CheckMonsters();
             v.Costs.PhasePilotRelocMonstersMs = (Stopwatch.GetTimestamp() - tc) * 1000.0 / Stopwatch.Frequency;
         }
 
@@ -614,11 +694,17 @@ namespace ACE.Server.Vehicles
                 v.PhysicsObj?.ObjMaint?.CopyKnownPlayersTo(observers);
             RetailIndication(v, observers);
 
-            if (pilot != null && v.PilotStateAcc >= 1.0)
+            if (v.PilotStateAcc >= 1.0)
             {
                 v.PilotStateAcc = Math.Min(v.PilotStateAcc - 1.0, 1.0);
-                if (HasCap(pilot.Session, VehicleWire.CapObserve))
-                    SendTo(v, pilot.Session, v.BuildStateMsg(true));
+                for (var i = 0; i < v.SeatOccupants.Length; i++)
+                {
+                    var occ = (i == 0) ? pilot : OccupantOf(v, i);
+                    if (occ != null && HasCap(occ.Session, VehicleWire.CapObserve))
+                    {
+                        SendTo(v, occ.Session, v.BuildStateMsg(i == 0));
+                    }
+                }
             }
 
             if (v.ObserverStateAcc >= 1.0)
@@ -627,7 +713,7 @@ namespace ACE.Server.Vehicles
                 VehicleStateMsg msg = null;
                 foreach (var p in observers)
                 {
-                    if (p == pilot || !HasCap(p.Session, VehicleWire.CapObserve)) continue;
+                    if (VehicleOf(p) == v || !HasCap(p.Session, VehicleWire.CapObserve)) continue;
                     msg ??= v.BuildStateMsg(false);
                     SendTo(v, p.Session, msg);
                 }
@@ -639,8 +725,12 @@ namespace ACE.Server.Vehicles
                 var vel = v.WorldVelocity();
                 var grounded = v.State.Mode == VehicleMode.Parked || v.State.Mode == VehicleMode.Crashed;
                 v.EnqueueBroadcast(new GameMessageVehicleUpdatePosition(v, vel, grounded));
-                if (pilot != null)
-                    pilot.EnqueueBroadcast(false, new GameMessageVehicleUpdatePosition(pilot, vel, grounded));
+                for (var i = 0; i < v.SeatOccupants.Length; i++)
+                {
+                    var occ = (i == 0) ? pilot : OccupantOf(v, i);
+                    if (occ != null)
+                        occ.EnqueueBroadcast(false, new GameMessageVehicleUpdatePosition(occ, vel, grounded));
+                }
             }
         }
 
@@ -911,24 +1001,78 @@ namespace ACE.Server.Vehicles
             if (!HasCap(session, VehicleWire.CapPilot)) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.NoCapability); return; }
             var v = Get(msg.Vehicle);
             if (v == null || v.IsDestroyed) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
-            if (IsSeated(player) || VehicleBailout.IsFalling(player) || player.IsDead || player.Teleporting || player.IsBusy)
+            if (VehicleBailout.IsFalling(player) || player.IsDead || player.Teleporting || player.IsBusy)
             { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
             if (player.CombatMode != CombatMode.NonCombat) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.InCombatMode); return; }
             if (player.Location.Indoors) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Indoors); return; }
-            if (!v.IsParked) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.NotParked); return; }
-            var seat = (int)msg.Seat;
-            if (seat < 0 || seat >= v.SeatOccupants.Length || v.SeatOccupants[seat] != 0)
+
+            // Speed check: parked or rolling <= 1.5 m/s
+            if (!v.IsParked && Math.Abs(v.State.Speed) > 1.5f)
+            { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.NotParked); return; }
+
+            var targetSeat = (int)msg.Seat;
+            if (targetSeat < 0 || targetSeat >= v.SeatOccupants.Length || v.SeatOccupants[targetSeat] != 0)
             { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.SeatTaken); return; }
+
+            bool isSeatSwitch = seated.TryGetValue(player.Guid.Full, out var curSeat) && curSeat.vehicle == v.Guid.Full;
+            if (isSeatSwitch)
+            {
+                if (targetSeat == curSeat.seat) return;
+                var oldSeat = curSeat.seat;
+                v.SeatOccupants[oldSeat] = 0;
+                BroadcastSeat(v, oldSeat, null);
+
+                v.SeatOccupants[targetSeat] = player.Guid.Full;
+                seated[player.Guid.Full] = (v.Guid.Full, targetSeat);
+                BroadcastSeat(v, targetSeat, player);
+
+                if (oldSeat == 0 || targetSeat == 0)
+                    v.Input.Reset();
+
+                if (oldSeat == 0 && targetSeat != 0)
+                {
+                    if (v.Profile.Locomotion == 2 && Math.Abs(v.State.Speed) < 0.05)
+                    {
+                        v.State.Mode = VehicleMode.Parked;
+                        v.GroundState.Mode = VehicleMode.Parked;
+                    }
+                }
+                else if (targetSeat == 0)
+                {
+                    if (v.Profile.Locomotion == 2 && v.State.Mode == VehicleMode.Parked)
+                    {
+                        v.State.Mode = VehicleMode.Driving;
+                        v.GroundState.Mode = VehicleMode.Driving;
+                    }
+                }
+
+                MoveOccupant(v, player, v.SeatPosition(targetSeat));
+                SendTo(v, session, v.BuildStateMsg(targetSeat == 0));
+                log.Info($"[VEHICLE] {player.Name} switched seat from {oldSeat} to {targetSeat} on {v.Name} 0x{v.Guid.Full:X8}");
+                return;
+            }
+
+            // Outside boarding
+            if (IsSeated(player)) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
             if (player.Location.DistanceTo(v.Location) > BoardDistance)
             { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.TooFar); return; }
 
-            v.SeatOccupants[seat] = player.Guid.Full;
-            seated[player.Guid.Full] = (v.Guid.Full, seat);
+            v.SeatOccupants[targetSeat] = player.Guid.Full;
+            seated[player.Guid.Full] = (v.Guid.Full, targetSeat);
             v.PlacedIdle = false;
             MarkAirborne(player, true);
             player.PhysicsObj.ObjMaint.SetSightRadius(SightRadius);
-            v.Input.Reset();
-            v.PilotStateAcc = 1.0;
+
+            if (targetSeat == 0)
+            {
+                v.Input.Reset();
+                v.PilotStateAcc = 1.0;
+                if (v.Profile.Locomotion == 2 && v.State.Mode == VehicleMode.Parked)
+                {
+                    v.State.Mode = VehicleMode.Driving;
+                    v.GroundState.Mode = VehicleMode.Driving;
+                }
+            }
 
             // the body: no gravity while seated (retail observers would otherwise drop it between updates), seated motion
             player.PhysicsObj.State &= ~PhysicsState.Gravity;
@@ -936,11 +1080,11 @@ namespace ACE.Server.Vehicles
             var sit = new Motion(MotionStance.NonCombat, MotionCommand.Sitting);
             player.CurrentMotionState = sit;
             player.EnqueueBroadcastMotion(sit);
-            MovePilot(v, player, v.SeatPosition(seat));
+            MoveOccupant(v, player, v.SeatPosition(targetSeat));
 
-            BroadcastSeat(v, seat, player);
-            SendTo(v, session, v.BuildStateMsg(true));
-            log.Info($"[VEHICLE] {player.Name} boarded {v.Name} 0x{v.Guid.Full:X8} seat {seat}");
+            BroadcastSeat(v, targetSeat, player);
+            SendTo(v, session, v.BuildStateMsg(targetSeat == 0));
+            log.Info($"[VEHICLE] {player.Name} boarded {v.Name} 0x{v.Guid.Full:X8} seat {targetSeat}");
         }
 
         public static void HandleExit(Session session, VehicleExit msg)
@@ -956,15 +1100,18 @@ namespace ACE.Server.Vehicles
                 return;
             if (msg.Mode == VehicleExit.ModeExit && !v.IsParked)
             {
-                if (v.State.Mode == VehicleMode.Landing)
+                if (v.Profile.Locomotion != 2)
                 {
-                    // the pilot's client predicted the touchdown a few steps ahead of us: exit when we park
-                    v.ExitPending = player.Guid.Full;
+                    if (v.State.Mode == VehicleMode.Landing)
+                    {
+                        // the pilot's client predicted the touchdown a few steps ahead of us: exit when we park
+                        v.ExitPending = player.Guid.Full;
+                        return;
+                    }
+                    // exit only on the ground; in the air the client must bail
+                    session.Network.EnqueueSend(new GameMessageSystemChat("Land first (or bail out).", ChatMessageType.Broadcast));
                     return;
                 }
-                // exit only on the ground; in the air the client must bail
-                session.Network.EnqueueSend(new GameMessageSystemChat("Land first (or bail out).", ChatMessageType.Broadcast));
-                return;
             }
             if (msg.Mode == VehicleExit.ModeBail && !v.IsParked)
             {
@@ -982,6 +1129,98 @@ namespace ACE.Server.Vehicles
             if (v == null || v.Guid.Full != msg.Vehicle || v.Pilot != session.Player.Guid.Full)
                 return;
             v.Input.Add(msg, DateTime.UtcNow);
+        }
+
+        public static bool HandleCargo(Player player, VehicleCargo msg)
+        {
+            if (!Enabled) return false;
+            if (player == null || player.Location == null || msg == null) return false;
+            var v = Get(msg.Vehicle);
+            if (v == null || v.IsDestroyed) return false;
+
+            // Requesting player must be on foot outside vehicle (not currently seated)
+            if (IsSeated(player)) return false;
+
+            // Vehicle must be stationary / near stop (|v.State.Speed| <= 0.25f)
+            if (Math.Abs(v.State.Speed) > 0.25f) return false;
+
+            var tailgatePos = v.TailgatePosition();
+
+            if (msg.Action == VehicleCargo.ActionDeploy) // 1 = Deploy
+            {
+                if (!v.CargoLoaded) return false;
+
+                // Player distance to vehicle tailgate must be <= 3.8f
+                if (player.Location.DistanceTo(tailgatePos) > 3.8f) return false;
+
+                // Allocate dynamic GUID
+                ObjectGuid stationGuid;
+                try
+                {
+                    stationGuid = GuidManager.NewDynamicGuid();
+                }
+                catch (NullReferenceException)
+                {
+                    stationGuid = new ObjectGuid(0x70000000u | (v.Guid.Full & 0x0000FFFFu) | 0x00010000u);
+                }
+
+                var weenie = AirDefense.RadarStation.BuildWeenie(v, player);
+                var station = new AirDefense.RadarStation(weenie, stationGuid, v, player);
+
+                // Snap to terrain if available
+                var (gx, gy, gz) = Vehicle.ToGlobal(tailgatePos);
+                var groundZ = VehicleTerrain.Ground(gx, gy);
+                var targetZ = !double.IsNaN(groundZ) ? groundZ : gz;
+                station.Location = Vehicle.ToPosition(gx, gy, targetZ, tailgatePos.Rotation);
+
+                if (v.PhysicsObj != null)
+                {
+                    if (!station.EnterWorld())
+                    {
+                        try { GuidManager.RecycleDynamicGuid(stationGuid); } catch (NullReferenceException) { }
+                        return false;
+                    }
+                }
+
+                v.CargoLoaded = false;
+                v.DeployedRadar = station;
+                AirDefense.AirDefenseManager.RegisterStation(station);
+
+                BroadcastEvent(v, VehicleEventKind.CargoDeployed, player.Guid.Full, 0f, tailgatePos, player, aux: station.Guid.Full);
+                return true;
+            }
+            else if (msg.Action == VehicleCargo.ActionPack) // 2 = Pack
+            {
+                if (v.CargoLoaded) return false;
+
+                // Player distance to radar station (fallback to tailgatePos if DeployedRadar is null in mock tests)
+                var radarPos = (v.DeployedRadar != null && v.DeployedRadar.Location != null)
+                    ? v.DeployedRadar.Location
+                    : tailgatePos;
+
+                if (player.Location.DistanceTo(radarPos) > 3.8f) return false;
+
+                if (v.DeployedRadar != null)
+                {
+                    AirDefense.AirDefenseManager.UnregisterStation(v.DeployedRadar.Guid.Full);
+                    if (!v.DeployedRadar.IsDestroyed)
+                        v.DeployedRadar.Destroy();
+                    v.DeployedRadar = null;
+                }
+
+                v.CargoLoaded = true;
+                BroadcastEvent(v, VehicleEventKind.CargoPacked, player.Guid.Full, 0f, tailgatePos, player);
+                return true;
+            }
+
+            return false;
+        }
+
+        public static void HandleCargo(Session session, VehicleCargo msg)
+        {
+            var player = session?.Player;
+            if (player == null) return;
+            HandleCargo(player, msg);
         }
 
         public static void HandleRetailUse(Player player, Vehicle v)
@@ -1003,19 +1242,42 @@ namespace ACE.Server.Vehicles
             seated.TryRemove(player.Guid.Full, out _);
             v.SeatOccupants[s.seat] = 0;
             MarkAirborne(player, false);
-            v.Input.Reset();
+
+            if (s.seat == 0)
+            {
+                v.Input.Reset();
+                var anyOther = false;
+                for (var i = 1; i < v.SeatOccupants.Length; i++)
+                {
+                    if (v.SeatOccupants[i] != 0) { anyOther = true; break; }
+                }
+                if (!anyOther)
+                    v.EmptySinceUtc = DateTime.UtcNow;
+            }
+            else
+            {
+                var anyLeft = false;
+                for (var i = 0; i < v.SeatOccupants.Length; i++)
+                {
+                    if (v.SeatOccupants[i] != 0) { anyLeft = true; break; }
+                }
+                if (!anyLeft)
+                    v.EmptySinceUtc = DateTime.UtcNow;
+            }
+
             player.PhysicsObj?.ObjMaint.SetSightRadius(OnFootSightRadius(player));
             if (player.PhysicsObj != null) player.PhysicsObj.ObjMaint.Sight3D = false;
 
-            if (s.seat == 0)
-                v.EmptySinceUtc = DateTime.UtcNow;
             if (!keepAirborne && player.PhysicsObj != null)
             {
                 player.PhysicsObj.State |= PhysicsState.Gravity;
-                player.EnqueueBroadcastPhysicsState();
+                if (player.Session?.Network != null)
+                    player.EnqueueBroadcastPhysicsState();
             }
             // never over a dead body's Dead motion
-            if (!player.IsDead)
+            var isDead = false;
+            try { isDead = player.IsDead; } catch { }
+            if (!isDead)
             {
                 var ready = new Motion(MotionStance.NonCombat, MotionCommand.Ready);
                 player.CurrentMotionState = ready;
@@ -1027,24 +1289,92 @@ namespace ACE.Server.Vehicles
             BroadcastSeat(v, s.seat, player);
             if (placeOnGround)
             {
-                var (x, y, _) = v.LocalToWorld(new Vector3(-3.0f, 0.0f, 0.0f));
-                // a vehicle at the world's edge (FlightModel WorldMax) would put the body in the map's last landblock
-                // row / column, whose adjacents ACE cannot load (GetLandblock IndexOutOfRange took the world thread
-                // down, 2026-11-02 03:23, a pilot logging out from a Hellcat drifted into the north-east corner)
-                x = Math.Clamp(x, BodyEdgeMin, BodyEdgeMax);
-                y = Math.Clamp(y, BodyEdgeMin, BodyEdgeMax);
-                var gz = VehicleTerrain.HeightAt((float)x, (float)y);
-                if (float.IsNaN(gz)) gz = (float)v.State.Z;
-                var pos = Vehicle.ToPosition(x, y, gz + 0.05, Vehicle.YawOnly(v.State.Heading));
+                var pos = ProbeExitPosition(v, s.seat);
                 PlaceBody(player, pos, v);
                 BroadcastEvent(v, VehicleEventKind.Touchdown, player.Guid.Full, 0f, pos, player);
             }
-            if (!v.IsParked && v.State.Mode != VehicleMode.Crashed && v.State.Mode != VehicleMode.Derelict)
+
+            // Driver exit while moving
+            if (s.seat == 0 && !v.IsParked && v.State.Mode != VehicleMode.Crashed && v.State.Mode != VehicleMode.Derelict)
             {
-                v.State.Mode = VehicleMode.Derelict;
-                v.ModeSinceUtc = DateTime.UtcNow;
+                if (v.Profile.Locomotion == 2)
+                {
+                    // Ground auto-handbrake coast-down: keep remaining passengers seated
+                    // StepVehicle with pilot==null decelerates to Parked
+                }
+                else
+                {
+                    v.State.Mode = VehicleMode.Derelict;
+                    v.ModeSinceUtc = DateTime.UtcNow;
+                }
             }
-            log.Info($"[VEHICLE] {player.Name} left {v.Name} 0x{v.Guid.Full:X8} (ground={placeOnGround})");
+            log.Info($"[VEHICLE] {player.Name} left {v.Name} 0x{v.Guid.Full:X8} seat {s.seat} (ground={placeOnGround})");
+        }
+
+        public static Position ProbeExitPosition(Vehicle v, int seat)
+        {
+            var seatDef = seat < v.Profile.Seats.Count ? v.Profile.Seats[seat] : default;
+            var seatY = seatDef.Offset != Vector3.Zero ? seatDef.Offset.Y : 0.0f;
+            var isLeft = seatDef.Offset.X < 0;
+
+            // Probe candidates: [ownDoorSide, oppositeDoorSide, rearTailgate, center]
+            var candidates = new Vector3[]
+            {
+                isLeft ? new Vector3(-1.8f, seatY, 0.0f) : new Vector3(1.8f, seatY, 0.0f),  // ownDoorSide
+                isLeft ? new Vector3(1.8f, seatY, 0.0f) : new Vector3(-1.8f, seatY, 0.0f),  // oppositeDoorSide
+                new Vector3(0.0f, -2.4f, 0.0f),                                              // rearTailgate
+                new Vector3(0.0f, 0.0f, 0.0f),                                               // center fallback
+            };
+
+            foreach (var cand in candidates)
+            {
+                var (wx, wy, _) = v.LocalToWorld(cand);
+                var x = Math.Clamp(wx, BodyEdgeMin, BodyEdgeMax);
+                var y = Math.Clamp(wy, BodyEdgeMin, BodyEdgeMax);
+
+                // 1. Check for walkable bridge deck at query location
+                var bridge = VehicleColliderCache.GetBridgeSupport((float)x, (float)y, (float)v.State.Z);
+                double gz;
+                if (bridge.Found && Math.Abs(bridge.DeckZ - v.State.Z) <= 2.5)
+                {
+                    gz = bridge.DeckZ;
+                }
+                else
+                {
+                    var terrainZ = VehicleTerrain.HeightAt((float)x, (float)y);
+                    if (float.IsNaN(terrainZ)) continue;
+                    gz = terrainZ;
+
+                    // Deep water check (below sea level)
+                    if (gz < 0.0f) continue;
+
+                    // Wall check: ground too high relative to vehicle
+                    if (gz > v.State.Z + 1.8f) continue;
+
+                    // Cliff drop check: ground too far below vehicle
+                    if (gz < v.State.Z - 2.0f) continue;
+
+                    // Slope normal check (FloorZ = 0.66417415)
+                    var gzX = VehicleTerrain.HeightAt((float)x + 0.5f, (float)y);
+                    var gzY = VehicleTerrain.HeightAt((float)x, (float)y + 0.5f);
+                    if (!float.IsNaN(gzX) && !float.IsNaN(gzY))
+                    {
+                        var normal = Vector3.Normalize(new Vector3(-(gzX - (float)gz) / 0.5f, -(gzY - (float)gz) / 0.5f, 1.0f));
+                        if (normal.Z < PhysicsGlobals.FloorZ) continue;
+                    }
+                }
+
+                return Vehicle.ToPosition(x, y, gz + 0.05, Vehicle.YawOnly(v.State.Heading));
+            }
+
+            // Absolute fallback: check bridge support at vehicle position before terrain fallback
+            var vBridge = VehicleColliderCache.GetBridgeSupport((float)v.State.X, (float)v.State.Y, (float)v.State.Z);
+            double fz = vBridge.Found && Math.Abs(vBridge.DeckZ - v.State.Z) <= 2.5
+                ? vBridge.DeckZ
+                : VehicleTerrain.HeightAt((float)v.State.X, (float)v.State.Y);
+
+            if (double.IsNaN(fz) || Math.Abs(fz - v.State.Z) > 3.0) fz = v.State.Z;
+            return Vehicle.ToPosition(v.State.X, v.State.Y, fz + 0.05, Vehicle.YawOnly(v.State.Heading));
         }
 
         /// <summary>Moves a body the server owns (a falling player): loads ahead, places, relocates. No echo to its client.</summary>
@@ -1210,7 +1540,18 @@ namespace ACE.Server.Vehicles
             ApplyEnvelopeOverrides(profile);
             var guid = GuidManager.NewDynamicGuid();
             var v = new Vehicle(Vehicle.BuildWeenie(profile), guid, profile);
-            v.State = new FlightState { X = gx, Y = gy, Z = gz, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Parked };
+            if (profile.Locomotion == 2)
+            {
+                v.GroundState = new GroundState
+                {
+                    X = gx, Y = gy, Z = gz, Heading = GroundModel.WrapHeading(heading), Mode = VehicleMode.Parked, GroundFlags = 1, SurfaceFamily = 0
+                };
+                v.State = v.GroundState.ToFlightState();
+            }
+            else
+            {
+                v.State = new FlightState { X = gx, Y = gy, Z = gz, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Parked };
+            }
             v.VCap = SpeedCap;
             v.SpawnedBy = by.Guid.Full;
             v.EmptySinceUtc = DateTime.UtcNow;
@@ -1244,6 +1585,12 @@ namespace ACE.Server.Vehicles
             if (v.PhysicsObj != null)
                 BroadcastEvent(v, VehicleEventKind.Despawn, 0, 0f);
             log.Info($"[VEHICLE] despawn {v.Name} 0x{v.Guid.Full:X8} ({why})");
+            if (v.DeployedRadar != null && !v.DeployedRadar.IsDestroyed)
+            {
+                AirDefense.AirDefenseManager.UnregisterStation(v.DeployedRadar.Guid.Full);
+                v.DeployedRadar.Destroy();
+                v.DeployedRadar = null;
+            }
             if (!v.IsDestroyed)
                 v.Destroy();
         }

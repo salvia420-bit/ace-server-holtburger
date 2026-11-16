@@ -23,6 +23,16 @@ namespace ACE.Server.Vehicles
         public float MaxBank, RollRate, MaxPitch, PitchRate, YawRate;
         public float ClimbMax, SinkMax, FloorAgl, CeilingAgl, TakeoffClimb, LandingSpeed;
 
+        // ground dynamics (SI units, radians)
+        public float Wheelbase;
+        public float TrackWidth;
+        public float WheelRadius;
+        public float MaxSteerRad;
+        public float ReverseMax;
+        public float ClimbLimitCos;
+        public float FordDepthMax;
+        public uint CargoWcid;
+
         // client streaming while seated
         public float LeadSeconds = 6f;
         public uint ObjectRadius = 4;
@@ -394,6 +404,60 @@ namespace ACE.Server.Vehicles
             return p;
         }
 
+        public static VehicleProfile JeepMb()
+        {
+            var p = new VehicleProfile
+            {
+                Key = "jeep-mb",
+                DisplayName = "Willys MB",
+                Locomotion = 2, // Ground
+                StandInSetup = 0x0200043C,
+                StandInScale = 1.0f,
+                VMin = 0f,
+                VCruise = 20.0f,
+                VMax = 29.0f,
+                Accel = 11.2f,
+                Decel = 14.0f,
+                YawRate = 5.2f,
+                Wheelbase = 2.04f,
+                TrackWidth = 1.48f,
+                WheelRadius = 0.38f,
+                MaxSteerRad = Deg(40.0), // ~0.69813 rad
+                ReverseMax = -10.0f,
+                ClimbLimitCos = 0.71934f, // 44 deg
+                FordDepthMax = 0.8f,
+                CargoWcid = 4_000_002,
+                LeadSeconds = 6f,
+                ObjectRadius = 4,
+                SightRadius = 112.5f,
+                PreloadSeconds = 6f,
+                MaxLandblockLoadsPerSec = 4f,
+            };
+
+            // 4 Seats
+            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(-0.38f, -0.20f, 0.85f) }); // Seat 0 Driver (Front Left)
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(0.38f, -0.20f, 0.85f) });  // Seat 1 Shotgun (Front Right)
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(-0.38f, -0.85f, 0.95f) }); // Seat 2 Rear Bench Left
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(0.38f, -0.85f, 0.95f) });  // Seat 3 Rear Bench Right
+
+            // Composite retail parts & roles
+            // Wheels: WheelFL=5, WheelFR=6, WheelRL=7, WheelRR=8
+            Part(p, 0x02000162, -0.74f, 1.02f, 0.38f, 0.707107f, 0f, 0.707107f, 0f, 1.15f, VehiclePartRole.WheelFL);
+            Part(p, 0x02000162, 0.74f, 1.02f, 0.38f, 0.707107f, 0f, -0.707107f, 0f, 1.15f, VehiclePartRole.WheelFR);
+            Part(p, 0x02000162, -0.74f, -1.02f, 0.38f, 0.707107f, 0f, 0.707107f, 0f, 1.15f, VehiclePartRole.WheelRL);
+            Part(p, 0x02000162, 0.74f, -1.02f, 0.38f, 0.707107f, 0f, -0.707107f, 0f, 1.15f, VehiclePartRole.WheelRR);
+            // Controls & Accessories: SteeringWheel=9, Tailgate=10, Cargo=11, Windscreen=12
+            Part(p, 0x020018C8, -0.38f, 0.15f, 0.95f, 0.92388f, 0.38268f, 0f, 0f, 0.65f, VehiclePartRole.SteeringWheel);
+            Part(p, 0x02001523, 0.0f, -1.55f, 0.75f, 0.707107f, 0f, 0f, 0.707107f, 1.45f, VehiclePartRole.Tailgate);
+            Part(p, 0x0200188D, 0.0f, -1.05f, 0.90f, 1f, 0f, 0f, 0f, 0.95f, VehiclePartRole.Cargo);
+            Part(p, 0x0200013D, 0.0f, 0.40f, 1.10f, 0.9659f, 0.2588f, 0f, 0f, 1.40f, VehiclePartRole.Windscreen);
+            // Body Tub, Chassis & Front Grille (Static=0)
+            Part(p, 0x0200043C, 0.0f, -0.20f, 0.65f, 1f, 0f, 0f, 0f, 1.35f, VehiclePartRole.Static);
+            Part(p, 0x02001975, 0.0f, 0.85f, 0.70f, 0.707107f, 0f, 0f, 0.707107f, 1.25f, VehiclePartRole.Static);
+
+            return p;
+        }
+
         public static VehicleProfile ByKey(string key)
         {
             switch ((key ?? "").ToLowerInvariant())
@@ -402,6 +466,11 @@ namespace ACE.Server.Vehicles
                 case "hellcat":
                 case "hellcat-demo":
                     return HellcatDemo();
+                case "jeep":
+                case "jeep-mb":
+                case "willys":
+                case "willys-mb":
+                    return JeepMb();
                 default:
                     return null;
             }
@@ -428,6 +497,14 @@ namespace ACE.Server.Vehicles
                 Parts = new List<VehiclePartDef>(Parts),
                 PartRoles = new List<uint>(PartRoles),
                 WeaponExt = new List<VehicleWeaponExt>(WeaponExt),
+                Wheelbase = Wheelbase,
+                TrackWidth = TrackWidth,
+                WheelRadius = WheelRadius,
+                MaxSteerRad = MaxSteerRad,
+                ReverseMax = ReverseMax,
+                ClimbLimitCos = ClimbLimitCos,
+                FordDepthMax = FordDepthMax,
+                CargoWcid = CargoWcid,
             };
         }
     }

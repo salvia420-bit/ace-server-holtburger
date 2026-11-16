@@ -23,6 +23,13 @@ namespace ACE.Server.Tests.Vehicles
         public static void Init(TestContext _)
         {
             var path = Path.Combine(AppContext.BaseDirectory, "Vehicles", "flight-golden.json");
+            if (!File.Exists(path))
+                path = Path.Combine(AppContext.BaseDirectory, "flight-golden.json");
+            if (!File.Exists(path))
+                path = "/home/wbterminal/ace-server/Source/ACE.Server.Tests/Vehicles/flight-golden.json";
+            if (!File.Exists(path))
+                path = "/home/wbterminal/WorldBuilder-ACME-Edition/external/holtburger/apps/holtburger-web/docs/vehicles-2026-11-01/flight/flight-golden.json";
+
             root = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
         }
 

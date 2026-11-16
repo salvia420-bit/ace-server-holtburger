@@ -34,12 +34,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\ACE.Common\ACE.Common.csproj" />
+    <ProjectReference Include="..\ACE.Database\ACE.Database.csproj" />
+    <ProjectReference Include="..\ACE.Entity\ACE.Entity.csproj" />
     <ProjectReference Include="..\ACE.Server\ACE.Server.csproj" />
   </ItemGroup>
 
     <ItemGroup>
       <!-- holtburger vehicles: shared HBV1 byte fixtures + flight-model golden trajectories (copies; see Vehicles/README.md) -->
-      <None Update="Vehicles\*.json" CopyToOutputDirectory="PreserveNewest" />
+      <None Update="Vehicles/*.json" CopyToOutputDirectory="Always" />
     </ItemGroup>
 
     <ItemGroup>

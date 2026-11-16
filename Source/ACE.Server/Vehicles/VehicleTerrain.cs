@@ -1,28 +1,71 @@
 using System;
 using System.Collections.Concurrent;
+using System.Numerics;
 
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 
 namespace ACE.Server.Vehicles
 {
+    public sealed class LandblockGrid
+    {
+        public float[] Heights;
+        public ushort[] Terrain;
+    }
+
     /// <summary>
-    /// Retail terrain height straight from the cell DAT — the vehicle flight model's `ground(x, y)`.
-    ///
-    /// Mirrors holtburger's `WorldState::terrain_height_at` / `SessionHandle.terrainHeightAt` operation for operation
-    /// (f32 throughout, the retail per-cell split diagonal `cell_swto_ne_cut`, the per-cell triangle interpolation),
-    /// so the server and the pilot's predictor clamp against the same surface. It never loads a landblock (no world
-    /// objects, no DB): only the CellLandblock heightmap record (DatManager caches it) and the region's height table.
+    /// Retail terrain height straight from the cell DAT — the vehicle flight model's `ground(x, y)`
+    /// and ground model's `Sample(x, y, z)`.
     /// </summary>
     public static class VehicleTerrain
     {
         const float LbM = 192.0f;
         const float VertM = 24.0f;
+        public const float EdgeHalfWidthM = 4.3f;
+        public const float DiagHalfWidthM = 4.9f;
+        public const float CornerRadiusM = 3.6f;
+        const float Sqrt1_2 = 0.7071067811865475244f;
 
-        static readonly ConcurrentDictionary<uint, float[]> grids = new ConcurrentDictionary<uint, float[]>();
+        static readonly ConcurrentDictionary<uint, LandblockGrid> grids = new ConcurrentDictionary<uint, LandblockGrid>();
         static float[] landHeightTable;
 
         public static int CachedLandblocks => grids.Count;
+
+        public static readonly byte[] TerrainTypeToSurfaceFamily = new byte[32]
+        {
+            8,  // 0 BarrenRock -> Rock
+            2,  // 1 Grassland -> Grass
+            4,  // 2 Ice -> SnowIce
+            2,  // 3 LushGrass -> Grass
+            6,  // 4 MarshSparseSwamp -> Swamp
+            1,  // 5 MudRichDirt -> Dirt
+            9,  // 6 ObsidianPlain -> Obsidian
+            1,  // 7 PackedDirt -> Dirt
+            1,  // 8 PatchyDirt -> Dirt
+            2,  // 9 PatchyGrassland -> Grass
+            5,  // 10 sand-yellow -> Sand
+            5,  // 11 sand-grey -> Sand
+            5,  // 12 sand-rockStrewn -> Sand
+            8,  // 13 SedimentaryRock -> Rock
+            8,  // 14 SemiBarrenRock -> Rock
+            4,  // 15 Snow -> SnowIce
+            7,  // 16 WaterRunning -> ShallowFord
+            7,  // 17 WaterStandingFresh -> ShallowFord
+            7,  // 18 WaterShallowSea -> ShallowFord
+            7,  // 19 WaterShallowStillSea -> ShallowFord
+            7,  // 20 WaterDeepSea -> ShallowFord
+            3,  // 21 forestfloor -> Forest
+            7,  // 22 FauxWaterRunning -> ShallowFord
+            6,  // 23 SeaSlime -> Swamp
+            1,  // 24 Argila -> Dirt
+            10, // 25 Volcano1 -> AshVolcano
+            10, // 26 Volcano2 -> AshVolcano
+            4,  // 27 BlueIce -> SnowIce
+            2,  // 28 Moss -> Grass
+            2,  // 29 DarkMoss -> Grass
+            8,  // 30 olthoi -> Rock
+            1,  // 31 DesolateLands -> Dirt
+        };
 
         static float[] HeightTable()
         {
@@ -31,22 +74,30 @@ namespace ACE.Server.Vehicles
             return landHeightTable;
         }
 
-        /// <summary>9×9 vertex heights, index vx * 9 + vy (CellLandblock layout). Null if the landblock has no record.</summary>
-        public static float[] Grid(int lbX, int lbY)
+        public static LandblockGrid GetGrid(int lbX, int lbY)
         {
             var key = ((uint)lbX << 24) | ((uint)lbY << 16);
             if (grids.TryGetValue(key, out var g))
                 return g;
-            float[] grid = null;
+            LandblockGrid grid = null;
             try
             {
                 var cl = DatManager.CellDat.ReadFromDat<CellLandblock>(key | 0xFFFF);
                 if (cl?.Height != null && cl.Height.Count >= 81)
                 {
                     var table = HeightTable();
-                    grid = new float[81];
+                    var heights = new float[81];
                     for (var i = 0; i < 81; i++)
-                        grid[i] = table[cl.Height[i]];
+                        heights[i] = table[cl.Height[i]];
+
+                    ushort[] terrain = null;
+                    if (cl.Terrain != null && cl.Terrain.Count >= 81)
+                    {
+                        terrain = new ushort[81];
+                        for (var i = 0; i < 81; i++)
+                            terrain[i] = cl.Terrain[i];
+                    }
+                    grid = new LandblockGrid { Heights = heights, Terrain = terrain };
                 }
             }
             catch (Exception)
@@ -57,6 +108,9 @@ namespace ACE.Server.Vehicles
             return grid;
         }
 
+        /// <summary>9×9 vertex heights, index vx * 9 + vy (CellLandblock layout). Null if the landblock has no record.</summary>
+        public static float[] Grid(int lbX, int lbY) => GetGrid(lbX, lbY)?.Heights;
+
         /// <summary>Terrain height at world (x, y) in AC metres, or NaN outside the map / without terrain data.</summary>
         public static float HeightAt(float worldX, float worldY)
         {
@@ -66,8 +120,8 @@ namespace ACE.Server.Vehicles
             var lbY = (int)MathF.Floor(worldY / LbM);
             if (lbX < 0 || lbX >= 256 || lbY < 0 || lbY >= 256)
                 return float.NaN;
-            var grid = Grid(lbX, lbY);
-            if (grid == null)
+            var lbg = GetGrid(lbX, lbY);
+            if (lbg?.Heights == null)
                 return float.NaN;
 
             var localX = worldX - (float)lbX * LbM;
@@ -80,10 +134,10 @@ namespace ACE.Server.Vehicles
             var cy1 = Math.Min(cy0 + 1, 8);
             var fx = cellX - (float)cx0;
             var fy = cellY - (float)cy0;
-            var z00 = grid[cx0 * 9 + cy0];
-            var z10 = grid[cx1 * 9 + cy0];
-            var z01 = grid[cx0 * 9 + cy1];
-            var z11 = grid[cx1 * 9 + cy1];
+            var z00 = lbg.Heights[cx0 * 9 + cy0];
+            var z10 = lbg.Heights[cx1 * 9 + cy0];
+            var z01 = lbg.Heights[cx0 * 9 + cy1];
+            var z11 = lbg.Heights[cx1 * 9 + cy1];
             var gx = (uint)lbX * 8u + (uint)cx0;
             var gy = (uint)lbY * 8u + (uint)cy0;
             return TriangleHeightInCell(z00, z10, z01, z11, fx, fy, CellSwToNeCut(gx, gy));
@@ -114,7 +168,276 @@ namespace ACE.Server.Vehicles
             return z11 + (z01 - z11) * (1.0f - fx) + (z10 - z11) * (1.0f - fy);
         }
 
+        public static (float nx, float ny, float nz) TriangleNormalInCell(float z00, float z10, float z01, float z11, float fx, float fy, bool swNeCut)
+        {
+            float gx, gy;
+            if (swNeCut)
+            {
+                if (fx >= fy) { gx = z10 - z00; gy = z11 - z10; }
+                else { gx = z11 - z01; gy = z01 - z00; }
+            }
+            else if (fx + fy <= 1.0f)
+            {
+                gx = z10 - z00; gy = z01 - z00;
+            }
+            else
+            {
+                gx = z11 - z01; gy = z11 - z10;
+            }
+
+            var dzdx = gx / VertM;
+            var dzdy = gy / VertM;
+            var nx = -dzdx;
+            var ny = -dzdy;
+            var nz = 1.0f;
+            var len = MathF.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (!float.IsFinite(len) || len <= 1e-20f)
+                return (0f, 0f, 1f);
+            return (nx / len, ny / len, nz / len);
+        }
+
+        public static float RoadEdgeDistanceInCell(int r00, int r10, int r01, int r11, float fx, float fy)
+        {
+            var sw = r00 != 0 ? 1 : 0;
+            var se = r10 != 0 ? 1 : 0;
+            var nw = r01 != 0 ? 1 : 0;
+            var ne = r11 != 0 ? 1 : 0;
+            var n = sw + se + nw + ne;
+            if (n == 0) return float.PositiveInfinity;
+            if (n == 4) return -VertM;
+
+            var px = fx * VertM;
+            var py = fy * VertM;
+            var qx = VertM - px;
+            var qy = VertM - py;
+            var edge = EdgeHalfWidthM;
+
+            if (n == 3)
+            {
+                if (sw == 0) return MathF.Min(qx, qy) - edge;
+                if (se == 0) return MathF.Min(px, qy) - edge;
+                if (nw == 0) return MathF.Min(qx, py) - edge;
+                return MathF.Min(px, py) - edge;
+            }
+            if (n == 2)
+            {
+                if (sw != 0 && se != 0) return py - edge;
+                if (nw != 0 && ne != 0) return qy - edge;
+                if (sw != 0 && nw != 0) return px - edge;
+                if (se != 0 && ne != 0) return qx - edge;
+
+                var d = (sw != 0 && ne != 0)
+                    ? MathF.Abs(px - py) * Sqrt1_2
+                    : MathF.Abs(px + py - VertM) * Sqrt1_2;
+                return d - DiagHalfWidthM;
+            }
+
+            float cd;
+            if (sw != 0) cd = MathF.Sqrt(px * px + py * py);
+            else if (se != 0) cd = MathF.Sqrt(qx * qx + py * py);
+            else if (nw != 0) cd = MathF.Sqrt(px * px + qy * qy);
+            else cd = MathF.Sqrt(qx * qx + qy * qy);
+            return cd - CornerRadiusM;
+        }
+
+        public static TerrainSample Sample(double worldX, double worldY, double worldZ, double heading, double speed)
+        {
+            var wx = (float)worldX;
+            var wy = (float)worldY;
+            if (!float.IsFinite(wx) || !float.IsFinite(wy))
+                return default;
+
+            var lbX = (int)MathF.Floor(wx / LbM);
+            var lbY = (int)MathF.Floor(wy / LbM);
+            if (lbX < 0 || lbX >= 256 || lbY < 0 || lbY >= 256)
+                return default;
+
+            var lbg = GetGrid(lbX, lbY);
+            if (lbg?.Heights == null)
+                return default;
+
+            var localX = wx - (float)lbX * LbM;
+            var localY = wy - (float)lbY * LbM;
+            var cellX = Math.Clamp(localX / VertM, 0.0f, 8.0f);
+            var cellY = Math.Clamp(localY / VertM, 0.0f, 8.0f);
+            var cx0 = (int)MathF.Floor(cellX);
+            var cy0 = (int)MathF.Floor(cellY);
+            var cx1 = Math.Min(cx0 + 1, 8);
+            var cy1 = Math.Min(cy0 + 1, 8);
+            var fx = cellX - (float)cx0;
+            var fy = cellY - (float)cy0;
+            var z00 = lbg.Heights[cx0 * 9 + cy0];
+            var z10 = lbg.Heights[cx1 * 9 + cy0];
+            var z01 = lbg.Heights[cx0 * 9 + cy1];
+            var z11 = lbg.Heights[cx1 * 9 + cy1];
+            var gx = (uint)lbX * 8u + (uint)cx0;
+            var gy = (uint)lbY * 8u + (uint)cy0;
+            var swNeCut = CellSwToNeCut(gx, gy);
+
+            var h = TriangleHeightInCell(z00, z10, z01, z11, fx, fy, swNeCut);
+            var (nx, ny, nz) = TriangleNormalInCell(z00, z10, z01, z11, fx, fy, swNeCut);
+
+            int r00 = 0, r10 = 0, r01 = 0, r11 = 0;
+            int nearTerrainCode = 1;
+            if (lbg.Terrain != null && lbg.Terrain.Length >= 81)
+            {
+                var t00 = lbg.Terrain[cx0 * 9 + cy0];
+                var t10 = lbg.Terrain[cx1 * 9 + cy0];
+                var t01 = lbg.Terrain[cx0 * 9 + cy1];
+                var t11 = lbg.Terrain[cx1 * 9 + cy1];
+                r00 = t00 & 0x03;
+                r10 = t10 & 0x03;
+                r01 = t01 & 0x03;
+                r11 = t11 & 0x03;
+
+                var nearCx = fx < 0.5f ? cx0 : cx1;
+                var nearCy = fy < 0.5f ? cy0 : cy1;
+                var nearT = lbg.Terrain[nearCx * 9 + nearCy];
+                nearTerrainCode = (nearT >> 2) & 0x1F;
+            }
+
+            var roadEdgeM = RoadEdgeDistanceInCell(r00, r10, r01, r11, fx, fy);
+            var onRoad = roadEdgeM <= 0.0f;
+
+            SurfaceFamily surf;
+            if (onRoad)
+            {
+                surf = GroundModel.Surfaces[0]; // Road
+            }
+            else
+            {
+                var sfId = TerrainTypeToSurfaceFamily[Math.Clamp(nearTerrainCode, 0, 31)];
+                surf = GroundModel.Surfaces[sfId];
+            }
+
+            var isWaterCode = nearTerrainCode >= 16 && nearTerrainCode <= 20 || nearTerrainCode == 22;
+            double waterDepth = 0.0;
+            if (h < 0.0f)
+            {
+                waterDepth = -h;
+            }
+            else if (isWaterCode)
+            {
+                waterDepth = 0.5;
+            }
+
+            if (waterDepth > 0.0 && !onRoad)
+            {
+                surf = GroundModel.Surfaces[7]; // ShallowFord
+            }
+
+            var bridge = VehicleColliderCache.GetBridgeSupport(wx, wy, (float)worldZ);
+            bool isBridge = false;
+            double finalZ = h;
+            double finalNx = nx, finalNy = ny, finalNz = nz;
+
+            if (bridge.Found)
+            {
+                isBridge = true;
+                finalZ = bridge.DeckZ;
+                finalNx = bridge.Nx;
+                finalNy = bridge.Ny;
+                finalNz = bridge.Nz;
+                waterDepth = 0.0;
+            }
+
+            var obs = VehicleColliderCache.GetTreeObstacle(worldX, worldY, speed, heading);
+
+            return new TerrainSample
+            {
+                Z = finalZ,
+                Nx = finalNx,
+                Ny = finalNy,
+                Nz = finalNz,
+                Surface = surf,
+                WaterDepth = waterDepth,
+                IsBridge = isBridge,
+                HasObstacle = obs.Collided,
+                ObstacleNx = obs.Nx,
+                ObstacleNy = obs.Ny,
+                ObstacleNudgeSign = 0.0,
+            };
+        }
+
+        public static TerrainSample Sample(double worldX, double worldY, double worldZ = 0.0) =>
+            Sample(worldX, worldY, worldZ, 0.0, 0.0);
+
         /// <summary>The flight model's ground function: double in, double out (NaN = unknown).</summary>
         public static double Ground(double x, double y) => HeightAt((float)x, (float)y);
+
+        public const float EarthRadiusM = 6371000.0f;
+        public const float DefaultRadarMastHeightM = 3.1f;
+        public const float DefaultTargetBeaconHeightM = 1.2f;
+        public const float DefaultRaymarchStepM = 250.0f;
+
+        /// <summary>
+        /// Earth curvature sagitta drop along a chord of length D at distance s:
+        /// z = s * (D - s) / (2 * R) where R = 6,371,000 meters.
+        /// </summary>
+        public static float ComputeEarthSagittaDrop(float s, float d, float earthRadius = EarthRadiusM)
+        {
+            if (d <= 0.0f || s <= 0.0f || s >= d)
+                return 0.0f;
+            return (s * (d - s)) / (2.0f * earthRadius);
+        }
+
+        /// <summary>
+        /// 3D terrain heightmap raymarching along chord from radar to aircraft accounting for
+        /// planetary curvature sagitta drop. If terrain elevation > chord elevation - z_drop
+        /// at any sample step along the line, line-of-sight is occluded.
+        /// </summary>
+        public static bool RadarLosClear(
+            double rx, double ry, double rz,
+            double tx, double ty, double tz,
+            float mastHeight = DefaultRadarMastHeightM,
+            float targetBeaconHeight = DefaultTargetBeaconHeightM,
+            float stepM = DefaultRaymarchStepM,
+            Func<float, float, float> terrainLookup = null)
+        {
+            var dx = tx - rx;
+            var dy = ty - ry;
+            var d = Math.Sqrt(dx * dx + dy * dy);
+            if (d < 1e-4) return true; // Zero-distance target directly overhead
+
+            var z0 = rz + mastHeight;
+            var z1 = tz + targetBeaconHeight;
+
+            var steps = (int)Math.Ceiling(d / stepM);
+            if (steps <= 1) return true;
+
+            for (var i = 1; i < steps; i++)
+            {
+                var frac = (double)i / steps;
+                var s = frac * d;
+                var sx = rx + dx * frac;
+                var sy = ry + dy * frac;
+
+                var sagitta = ComputeEarthSagittaDrop((float)s, (float)d);
+                var chordZ = z0 + frac * (z1 - z0);
+                var rayZ = chordZ - sagitta;
+
+                var terrainZ = terrainLookup != null
+                    ? terrainLookup((float)sx, (float)sy)
+                    : HeightAt((float)sx, (float)sy);
+
+                if (!float.IsNaN(terrainZ) && terrainZ > rayZ)
+                    return false; // Occluded by terrain
+            }
+            return true;
+        }
+
+        public static bool RadarLosClear(
+            Vector3 radarPos,
+            Vector3 targetPos,
+            float mastHeight = DefaultRadarMastHeightM,
+            float targetBeaconHeight = DefaultTargetBeaconHeightM,
+            float stepM = DefaultRaymarchStepM,
+            Func<float, float, float> terrainLookup = null)
+        {
+            return RadarLosClear(
+                radarPos.X, radarPos.Y, radarPos.Z,
+                targetPos.X, targetPos.Y, targetPos.Z,
+                mastHeight, targetBeaconHeight, stepM, terrainLookup);
+        }
     }
 }

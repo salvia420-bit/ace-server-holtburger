@@ -174,6 +174,7 @@ namespace ACE.Server.Vehicles
         public static void Tick(double elapsed)
         {
             AirDefense.AirDefenseManager.Tick(elapsed);
+            Deployables.DeployableManager.Tick(elapsed);
         }
 
         /// <summary>True on the world thread while VehicleManager.Tick runs (landblock loads then are vehicle-caused).</summary>
@@ -187,6 +188,7 @@ namespace ACE.Server.Vehicles
             if (elapsed > 5.0) elapsed = 5.0;
 
             AirDefense.AirDefenseManager.Tick(elapsed);
+            Deployables.DeployableManager.Tick(elapsed);
 
             if (vehicles.Count == 0)
                 return;

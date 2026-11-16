@@ -33,11 +33,13 @@ namespace ACE.Server.Vehicles
     {
         public const uint Tag = 0x31564248;
         /// <summary>The version every writer here emits, and the newest one read in full.</summary>
-        public const ushort Version = 3;
+        public const ushort Version = 4;
         /// <summary>The first version carrying the v2 fields.</summary>
         public const ushort V2 = 2;
         /// <summary>The first version carrying the v3 fields.</summary>
         public const ushort V3 = 3;
+        /// <summary>The first version carrying the v4 fields.</summary>
+        public const ushort V4 = 4;
 
         // capability bits (ClientCapabilities.Flags / CapabilitiesAck.Granted)
         public const uint CapObserve = 0x1;
@@ -59,6 +61,9 @@ namespace ACE.Server.Vehicles
         public const uint OpFire = 0x0907;
         public const uint OpEvent = 0x0908;
         public const uint OpRadarContacts = 0x090A;
+        public const uint OpDeployableState = 0x090B;
+        public const uint OpDeployableFire = 0x090C;
+        public const uint OpGroundContacts = 0x090D;
 
         public static class VehicleLocomotion
         {
@@ -162,6 +167,9 @@ namespace ACE.Server.Vehicles
                     OpFire => VehicleFireMsg.ReadBody(r, version),
                     OpEvent => VehicleEventMsg.ReadBody(r, version),
                     OpRadarContacts => VehicleRadarContactsMsg.ReadBody(r, version),
+                    OpDeployableState => VehicleDeployableStateMsg.ReadBody(r, version),
+                    OpDeployableFire => VehicleDeployableFireMsg.ReadBody(r, version),
+                    OpGroundContacts => VehicleGroundContactsMsg.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -299,6 +307,10 @@ namespace ACE.Server.Vehicles
         public uint Vehicle;
         public byte Action;
         public uint Target;
+        public byte Slot;
+        public byte Reserved0;
+        public ushort Reserved1;
+        public uint CargoWcid;
 
         public override uint Opcode => VehicleWire.OpCargo;
 
@@ -307,14 +319,29 @@ namespace ACE.Server.Vehicles
             w.Write(Vehicle);
             w.Write(Action);
             w.Write(Target);
+            w.Write(Slot);
+            w.Write(Reserved0);
+            w.Write(Reserved1);
+            w.Write(CargoWcid);
         }
 
-        internal static VehicleCargo ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleCargo
+        internal static VehicleCargo ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
         {
-            Vehicle = r.ReadUInt32(),
-            Action = r.ReadByte(),
-            Target = r.ReadUInt32(),
-        };
+            var c = new VehicleCargo
+            {
+                Vehicle = r.ReadUInt32(),
+                Action = r.ReadByte(),
+                Target = r.ReadUInt32(),
+            };
+            if (version >= VehicleWire.V4)
+            {
+                c.Slot = r.ReadByte();
+                c.Reserved0 = r.ReadByte();
+                c.Reserved1 = r.ReadUInt16();
+                c.CargoWcid = r.ReadUInt32();
+            }
+            return c;
+        }
     }
 
     // ------------------------------------------------------------------ S2C
@@ -619,6 +646,13 @@ namespace ACE.Server.Vehicles
         public byte GroundFlags;
         public byte SurfaceFamily;
         public short WheelSpinQ16;
+        // v4: multi-pallet cargo telemetry
+        public byte CargoMask;
+        public byte PalletSize0;
+        public byte PalletSize1;
+        public byte Reserved3;
+        public uint CargoSlot0Wcid;
+        public uint CargoSlot1Wcid;
 
         public override uint Opcode => VehicleWire.OpState;
 
@@ -635,6 +669,13 @@ namespace ACE.Server.Vehicles
             w.Write(GroundFlags);
             w.Write(SurfaceFamily);
             w.Write(WheelSpinQ16);
+            // v4
+            w.Write(CargoMask);
+            w.Write(PalletSize0);
+            w.Write(PalletSize1);
+            w.Write(Reserved3);
+            w.Write(CargoSlot0Wcid);
+            w.Write(CargoSlot1Wcid);
         }
 
         internal static VehicleStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
@@ -657,6 +698,15 @@ namespace ACE.Server.Vehicles
                 s.GroundFlags = r.ReadByte();
                 s.SurfaceFamily = r.ReadByte();
                 s.WheelSpinQ16 = r.ReadInt16();
+            }
+            if (version >= VehicleWire.V4)
+            {
+                s.CargoMask = r.ReadByte();
+                s.PalletSize0 = r.ReadByte();
+                s.PalletSize1 = r.ReadByte();
+                s.Reserved3 = r.ReadByte();
+                s.CargoSlot0Wcid = r.ReadUInt32();
+                s.CargoSlot1Wcid = r.ReadUInt32();
             }
             return s;
         }
@@ -841,6 +891,254 @@ namespace ACE.Server.Vehicles
             var n = VehicleWire.ReadCount(r, RadarContactWire.WireSize);
             for (var i = 0; i < n; i++)
                 m.Contacts.Add(RadarContactWire.Read(r));
+            return m;
+        }
+    }
+
+    public enum DeployableKind : uint
+    {
+        None = 0,
+        RadarStation = 1,
+        FluxPod = 2,
+        SolarPanels = 3,
+        PowerGenerator = 4,
+        BatteryUnit = 5,
+        MissileTurret = 6,
+        GroundRadar = 7,
+        MortarTurret = 8,
+        HeavyLaserTurret = 9,
+    }
+
+    public enum PalletSize : byte
+    {
+        None = 0,
+        Half = 1,
+        Full = 2,
+    }
+
+    public enum DeployableWeaponKind : uint
+    {
+        None = 0,
+        SAM = 1,
+        Mortar = 2,
+        Laser = 3,
+    }
+
+    public enum GroundContactKind : byte
+    {
+        Unknown = 0,
+        Player = 1,
+        Vehicle = 2,
+        Monster = 3,
+    }
+
+    public struct GroundContactWire
+    {
+        public const int WireSize = 24;
+
+        public uint TargetGuid;
+        public float DxM;
+        public float DyM;
+        public float DzM;
+        public byte Kind;
+        public byte Standing;
+        public byte HeadingU8;
+        public byte SpeedMpsU8;
+        public byte Flags;
+        public byte Reserved0;
+        public byte Reserved1;
+        public byte Reserved2;
+
+        public static GroundContactWire Read(BinaryReader r) => new GroundContactWire
+        {
+            TargetGuid = r.ReadUInt32(),
+            DxM = r.ReadSingle(),
+            DyM = r.ReadSingle(),
+            DzM = r.ReadSingle(),
+            Kind = r.ReadByte(),
+            Standing = r.ReadByte(),
+            HeadingU8 = r.ReadByte(),
+            SpeedMpsU8 = r.ReadByte(),
+            Flags = r.ReadByte(),
+            Reserved0 = r.ReadByte(),
+            Reserved1 = r.ReadByte(),
+            Reserved2 = r.ReadByte(),
+        };
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(TargetGuid);
+            w.Write(DxM);
+            w.Write(DyM);
+            w.Write(DzM);
+            w.Write(Kind);
+            w.Write(Standing);
+            w.Write(HeadingU8);
+            w.Write(SpeedMpsU8);
+            w.Write(Flags);
+            w.Write(Reserved0);
+            w.Write(Reserved1);
+            w.Write(Reserved2);
+        }
+    }
+
+    public sealed class VehicleDeployableStateMsg : VehicleS2C
+    {
+        public uint DeployableGuid;
+        public uint DeployableKind;
+        public byte PalletSize;
+        public byte OnlineFlags;
+        public ushort AmmoRemaining;
+        public uint OwnerGuid;
+        public uint ParentVehicle;
+        public uint Cell;
+        public Vector3 Position;
+        public float Heading;
+        public float PowerWatts;
+        public float EnergyStoredJoules;
+        public float EnergyCapacityJoules;
+        public float FuelRemaining;
+        public float PitchRad;
+        public float YawRad;
+        public float RollRad;
+        public float ElevationM;
+
+        public override uint Opcode => VehicleWire.OpDeployableState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(DeployableGuid);
+            w.Write(DeployableKind);
+            w.Write(PalletSize);
+            w.Write(OnlineFlags);
+            w.Write(AmmoRemaining);
+            w.Write(OwnerGuid);
+            w.Write(ParentVehicle);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+            w.Write(Heading);
+            w.Write(PowerWatts);
+            w.Write(EnergyStoredJoules);
+            w.Write(EnergyCapacityJoules);
+            w.Write(FuelRemaining);
+            w.Write(PitchRad);
+            w.Write(YawRad);
+            w.Write(RollRad);
+            w.Write(ElevationM);
+        }
+
+        internal static VehicleDeployableStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleDeployableStateMsg
+        {
+            DeployableGuid = r.ReadUInt32(),
+            DeployableKind = r.ReadUInt32(),
+            PalletSize = r.ReadByte(),
+            OnlineFlags = r.ReadByte(),
+            AmmoRemaining = r.ReadUInt16(),
+            OwnerGuid = r.ReadUInt32(),
+            ParentVehicle = r.ReadUInt32(),
+            Cell = r.ReadUInt32(),
+            Position = VehicleWire.ReadVec3(r),
+            Heading = r.ReadSingle(),
+            PowerWatts = r.ReadSingle(),
+            EnergyStoredJoules = r.ReadSingle(),
+            EnergyCapacityJoules = r.ReadSingle(),
+            FuelRemaining = r.ReadSingle(),
+            PitchRad = r.ReadSingle(),
+            YawRad = r.ReadSingle(),
+            RollRad = r.ReadSingle(),
+            ElevationM = r.ReadSingle(),
+        };
+    }
+
+    public sealed class VehicleDeployableFireMsg : VehicleS2C
+    {
+        public uint DeployableGuid;
+        public uint WeaponKind;
+        public uint Step;
+        public uint TargetGuid;
+        public uint Cell;
+        public Vector3 Muzzle;
+        public Vector3 TargetPos;
+        public Vector3 Velocity;
+        public float EnergyJoules;
+        public ushort BurstCount;
+        public ushort Reserved;
+
+        public override uint Opcode => VehicleWire.OpDeployableFire;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(DeployableGuid);
+            w.Write(WeaponKind);
+            w.Write(Step);
+            w.Write(TargetGuid);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Muzzle);
+            VehicleWire.WriteVec3(w, TargetPos);
+            VehicleWire.WriteVec3(w, Velocity);
+            w.Write(EnergyJoules);
+            w.Write(BurstCount);
+            w.Write(Reserved);
+        }
+
+        internal static VehicleDeployableFireMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleDeployableFireMsg
+        {
+            DeployableGuid = r.ReadUInt32(),
+            WeaponKind = r.ReadUInt32(),
+            Step = r.ReadUInt32(),
+            TargetGuid = r.ReadUInt32(),
+            Cell = r.ReadUInt32(),
+            Muzzle = VehicleWire.ReadVec3(r),
+            TargetPos = VehicleWire.ReadVec3(r),
+            Velocity = VehicleWire.ReadVec3(r),
+            EnergyJoules = r.ReadSingle(),
+            BurstCount = r.ReadUInt16(),
+            Reserved = r.ReadUInt16(),
+        };
+    }
+
+    public sealed class VehicleGroundContactsMsg : VehicleS2C
+    {
+        public uint RadarGuid;
+        public uint ParentVehicle;
+        public float RadarX;
+        public float RadarY;
+        public float RadarZ;
+        public float RangeM = 600.0f;
+        public float SweepAngleRad;
+        public List<GroundContactWire> Contacts = new List<GroundContactWire>();
+
+        public override uint Opcode => VehicleWire.OpGroundContacts;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(RadarGuid);
+            w.Write(ParentVehicle);
+            w.Write(RadarX);
+            w.Write(RadarY);
+            w.Write(RadarZ);
+            w.Write(RangeM);
+            w.Write(SweepAngleRad);
+            w.Write((uint)Contacts.Count);
+            foreach (var c in Contacts)
+                c.Write(w);
+        }
+
+        internal static VehicleGroundContactsMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
+        {
+            var m = new VehicleGroundContactsMsg
+            {
+                RadarGuid = r.ReadUInt32(),
+                ParentVehicle = r.ReadUInt32(),
+                RadarX = r.ReadSingle(),
+                RadarY = r.ReadSingle(),
+                RadarZ = r.ReadSingle(),
+                RangeM = r.ReadSingle(),
+                SweepAngleRad = r.ReadSingle(),
+            };
+            var n = VehicleWire.ReadCount(r, GroundContactWire.WireSize);
+            for (var i = 0; i < n; i++)
+                m.Contacts.Add(GroundContactWire.Read(r));
             return m;
         }
     }

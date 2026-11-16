@@ -1,0 +1,64 @@
+using System;
+using ACE.Entity;
+using ACE.Entity.Models;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Vehicles.Deployables
+{
+    /// <summary>
+    /// Battery Capacitor Unit (WCID 4000013, Half Pallet).
+    /// 600 kJ capacitor bank buffer with 5-bar state-of-charge display.
+    /// Stores excess microgrid power and buffers night/cloud deficits and weapon firing spikes.
+    /// </summary>
+    public class BatteryDeployable : DeployableBase
+    {
+        public const uint BatteryWeenieClassId = 4_000_013;
+        public const float MaxCapacityJoules = 600000.0f; // 600 kJ
+
+        public float CapacitorJoules { get; set; }
+        public override float EnergyStoredJoules => CapacitorJoules;
+        public override float EnergyCapacityJoules => MaxCapacityJoules;
+
+        public int StateOfChargeBars
+        {
+            get
+            {
+                if (CapacitorJoules <= 0.0f) return 0;
+                if (CapacitorJoules >= MaxCapacityJoules) return 5;
+                return (int)Math.Floor(CapacitorJoules / (MaxCapacityJoules / 5.0f));
+            }
+        }
+
+        public BatteryDeployable(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle = null, Player deployer = null)
+            : base(weenie, guid, parentVehicle, deployer)
+        {
+            Kind = DeployableKind.BatteryUnit;
+            Pallet = PalletSize.Half;
+        }
+
+        public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
+        {
+            return BuildDeployableWeenie(
+                BatteryWeenieClassId,
+                "hbdeployable_battery",
+                "Battery Capacitor Bank",
+                "600 kJ capacitor bank with 5-bar state of charge. Buffers solar/generator microgrid power."
+            );
+        }
+
+        public void Charge(float joules)
+        {
+            CapacitorJoules = Math.Clamp(CapacitorJoules + joules, 0.0f, MaxCapacityJoules);
+        }
+
+        public bool TryDischarge(float joules)
+        {
+            if (CapacitorJoules >= joules)
+            {
+                CapacitorJoules -= joules;
+                return true;
+            }
+            return false;
+        }
+    }
+}

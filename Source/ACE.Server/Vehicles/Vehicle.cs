@@ -205,7 +205,134 @@ namespace ACE.Server.Vehicles
         public int StepDebt;
         public long Stalls, CatchUps;
         public uint[] SeatOccupants;
-        public bool CargoLoaded { get; set; } = true;
+        public byte CargoMask { get; set; } = 0;
+        public PalletSize PalletSize0 { get; set; } = PalletSize.None;
+        public PalletSize PalletSize1 { get; set; } = PalletSize.None;
+        public uint CargoSlot0Wcid { get; set; } = 0;
+        public uint CargoSlot1Wcid { get; set; } = 0;
+
+        public static readonly Vector3 FullPalletOffset = new Vector3(0.00f, -1.15f, 0.72f);
+        private readonly object _cargoLock = new object();
+        public static readonly Vector3 Slot0HalfOffset = new Vector3(-0.60f, -1.15f, 0.72f);
+        public static readonly Vector3 Slot1HalfOffset = new Vector3(+0.60f, -1.15f, 0.72f);
+
+        public bool LoadFullPallet(uint wcid)
+        {
+            if (wcid == 0) return false;
+            lock (_cargoLock)
+            {
+                if (CargoMask != 0) return false;
+                CargoMask = 0x07;
+                PalletSize0 = PalletSize.Full;
+                PalletSize1 = PalletSize.Full;
+                CargoSlot0Wcid = wcid;
+                CargoSlot1Wcid = wcid;
+                _legacyCargoLoaded = true;
+                return true;
+            }
+        }
+
+        public bool LoadHalfPallet(int slot, uint wcid)
+        {
+            if (wcid == 0) return false;
+            lock (_cargoLock)
+            {
+                if (slot == 0)
+                {
+                    if ((CargoMask & 0x01) != 0 || (CargoMask & 0x04) != 0) return false;
+                    CargoMask |= 0x01;
+                    PalletSize0 = PalletSize.Half;
+                    CargoSlot0Wcid = wcid;
+                    _legacyCargoLoaded = true;
+                    return true;
+                }
+                else if (slot == 1)
+                {
+                    if ((CargoMask & 0x02) != 0 || (CargoMask & 0x04) != 0) return false;
+                    CargoMask |= 0x02;
+                    PalletSize1 = PalletSize.Half;
+                    CargoSlot1Wcid = wcid;
+                    _legacyCargoLoaded = true;
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        public bool UnloadSlot(int slot, out uint wcid)
+        {
+            wcid = 0;
+            if (slot < 0 || slot > 1) return false;
+
+            lock (_cargoLock)
+            {
+                if ((CargoMask & 0x04) != 0)
+                {
+                    wcid = CargoSlot0Wcid;
+                    CargoMask = 0;
+                    PalletSize0 = PalletSize.None;
+                    PalletSize1 = PalletSize.None;
+                    CargoSlot0Wcid = 0;
+                    CargoSlot1Wcid = 0;
+                    _legacyCargoLoaded = false;
+                    return true;
+                }
+                if (slot == 0 && (CargoMask & 0x01) != 0)
+                {
+                    wcid = CargoSlot0Wcid;
+                    CargoMask &= 0xFE;
+                    PalletSize0 = PalletSize.None;
+                    CargoSlot0Wcid = 0;
+                    if (CargoMask == 0) _legacyCargoLoaded = false;
+                    return true;
+                }
+                if (slot == 1 && (CargoMask & 0x02) != 0)
+                {
+                    wcid = CargoSlot1Wcid;
+                    CargoMask &= 0xFD;
+                    PalletSize1 = PalletSize.None;
+                    CargoSlot1Wcid = 0;
+                    if (CargoMask == 0) _legacyCargoLoaded = false;
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        private bool _legacyCargoLoaded = false;
+        public bool CargoLoaded
+        {
+            get
+            {
+                lock (_cargoLock)
+                {
+                    return (CargoMask != 0) || (CargoSlot0Wcid != 0) || _legacyCargoLoaded;
+                }
+            }
+            set
+            {
+                lock (_cargoLock)
+                {
+                    _legacyCargoLoaded = value;
+                    if (!value)
+                    {
+                        CargoMask = 0;
+                        PalletSize0 = PalletSize.None;
+                        PalletSize1 = PalletSize.None;
+                        CargoSlot0Wcid = 0;
+                        CargoSlot1Wcid = 0;
+                    }
+                    else if (CargoMask == 0)
+                    {
+                        CargoMask = 0x07;
+                        PalletSize0 = PalletSize.Full;
+                        PalletSize1 = PalletSize.Full;
+                        CargoSlot0Wcid = Profile?.CargoWcid != 0 ? Profile.CargoWcid : 4000002;
+                        CargoSlot1Wcid = Profile?.CargoWcid != 0 ? Profile.CargoWcid : 4000002;
+                    }
+                }
+            }
+        }
         public AirDefense.RadarStation DeployedRadar { get; set; }
         public readonly PilotInputQueue Input = new PilotInputQueue();
         public bool LastStepSubstituted;
@@ -487,6 +614,11 @@ namespace ACE.Server.Vehicles
                 msg.SurfaceFamily = GroundState.SurfaceFamily;
                 msg.WheelSpinQ16 = GroundState.WheelSpinQ16;
             }
+            msg.CargoMask = CargoMask;
+            msg.PalletSize0 = (byte)PalletSize0;
+            msg.PalletSize1 = (byte)PalletSize1;
+            msg.CargoSlot0Wcid = CargoSlot0Wcid;
+            msg.CargoSlot1Wcid = CargoSlot1Wcid;
             return msg;
         }
 

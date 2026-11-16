@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using ACE.Entity;
+using ACE.Entity.Models;
+using ACE.Server.Managers;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Vehicles.Deployables
+{
+    /// <summary>
+    /// Ground Radar (WCID 4000015, Half Pallet).
+    /// 600m spinning surface radar (30 RPM = 180 deg/s) tracking outdoor players and ground vehicles via IFF,
+    /// with optional monster targeting. Broadcasts Vehicle_GroundContacts (0x090D).
+    /// </summary>
+    public class GroundRadarDeployable : DeployableBase
+    {
+        public const uint GroundRadarWeenieClassId = 4_000_015;
+        public const float RPM = 30.0f;
+        public const float DegreesPerSecond = RPM * 360.0f / 60.0f; // 180 deg/s
+        public const float MaxRangeM = 600.0f;
+
+        public float SweepAngleDeg { get; set; } = 0.0f;
+        public bool TargetMonsters { get; set; } = false;
+        public override float PowerWatts => 500.0f;
+
+        private double _scanTimer = 0.0;
+        private readonly List<GroundContactWire> _latestContacts = new List<GroundContactWire>();
+        private readonly object _contactsLock = new object();
+
+        public GroundRadarDeployable(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle = null, Player deployer = null)
+            : base(weenie, guid, parentVehicle, deployer)
+        {
+            Kind = DeployableKind.GroundRadar;
+            Pallet = PalletSize.Half;
+        }
+
+        public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
+        {
+            return BuildDeployableWeenie(
+                GroundRadarWeenieClassId,
+                "hbdeployable_groundradar",
+                "Mobile Ground-Surveillance Radar",
+                "600m surface radar (30 RPM). Sweeps outdoor players, ground vehicles, and hostile contacts."
+            );
+        }
+
+        public override void Tick(double elapsedSeconds)
+        {
+            base.Tick(elapsedSeconds);
+            if (IsPacked || !IsActive) return;
+
+            SweepAngleDeg = (SweepAngleDeg + DegreesPerSecond * (float)elapsedSeconds) % 360.0f;
+            YawRad = (float)(SweepAngleDeg * Math.PI / 180.0);
+
+            _scanTimer += elapsedSeconds;
+            if (_scanTimer >= 0.5) // 2 Hz radar scan
+            {
+                _scanTimer = 0.0;
+                ScanContacts();
+            }
+        }
+
+        private void ScanContacts()
+        {
+            if (Location == null) return;
+            var contacts = new List<GroundContactWire>();
+            var center = Position;
+
+            // 1. Scan online outdoor players
+            foreach (var p in PlayerManager.GetAllOnline())
+            {
+                if (p == null || p.Location == null || p.Guid.Full == DeployerPlayerGuid) continue;
+                var pPos = new Vector3((float)p.Location.Pos.X, (float)p.Location.Pos.Y, (float)p.Location.Pos.Z);
+                float dist = Vector3.Distance(center, pPos);
+                if (dist <= MaxRangeM)
+                {
+                    float heading = (float)VehicleManager.HeadingOf(p.Location.Rotation);
+                    byte headingU8 = (byte)Math.Clamp(Math.Round((heading / (2.0 * Math.PI)) * 255.0), 0, 255);
+                    contacts.Add(new GroundContactWire
+                    {
+                        TargetGuid = p.Guid.Full,
+                        DxM = pPos.X - center.X,
+                        DyM = pPos.Y - center.Y,
+                        DzM = pPos.Z - center.Z,
+                        Kind = (byte)GroundContactKind.Player,
+                        Standing = 2, // Hostile / default external contact
+                        HeadingU8 = headingU8,
+                        SpeedMpsU8 = 0,
+                        Flags = 0,
+                    });
+                }
+            }
+
+            // 2. Scan active ground vehicles
+            foreach (var v in VehicleManager.All)
+            {
+                if (v == null || v.Location == null || v.Guid.Full == ParentVehicleGuid) continue;
+                var vLoc = v.VehiclePosition();
+                var (vx, vy, vz) = Vehicle.ToGlobal(vLoc);
+                var vPos = new Vector3((float)vx, (float)vy, (float)vz);
+                float dist = Vector3.Distance(center, vPos);
+                if (dist <= MaxRangeM)
+                {
+                    float speed = (float)Math.Abs(v.State.Speed);
+                    byte speedU8 = (byte)Math.Clamp(Math.Round(speed), 0, 255);
+                    float heading = (float)v.State.Heading;
+                    byte headingU8 = (byte)Math.Clamp(Math.Round((heading / (2.0 * Math.PI)) * 255.0), 0, 255);
+                    contacts.Add(new GroundContactWire
+                    {
+                        TargetGuid = v.Guid.Full,
+                        DxM = vPos.X - center.X,
+                        DyM = vPos.Y - center.Y,
+                        DzM = vPos.Z - center.Z,
+                        Kind = (byte)GroundContactKind.Vehicle,
+                        Standing = 2,
+                        HeadingU8 = headingU8,
+                        SpeedMpsU8 = speedU8,
+                        Flags = 0,
+                    });
+                }
+            }
+
+            // 3. Scan monsters if enabled
+            if (TargetMonsters && CurrentLandblock != null)
+            {
+                foreach (var wo in CurrentLandblock.GetWorldObjectsForPhysicsHandling())
+                {
+                    if (wo is Creature c && c.IsAlive && c.Location != null)
+                    {
+                        var (cx, cy, cz) = Vehicle.ToGlobal(c.Location);
+                        var cPos = new Vector3((float)cx, (float)cy, (float)cz);
+                        float dist = Vector3.Distance(center, cPos);
+                        if (dist <= MaxRangeM)
+                        {
+                            contacts.Add(new GroundContactWire
+                            {
+                                TargetGuid = c.Guid.Full,
+                                DxM = cPos.X - center.X,
+                                DyM = cPos.Y - center.Y,
+                                DzM = cPos.Z - center.Z,
+                                Kind = (byte)GroundContactKind.Monster,
+                                Standing = 2,
+                                HeadingU8 = 0,
+                                SpeedMpsU8 = 0,
+                                Flags = 0,
+                            });
+                        }
+                    }
+                }
+            }
+
+            lock (_contactsLock)
+            {
+                _latestContacts.Clear();
+                _latestContacts.AddRange(contacts);
+            }
+
+            // Broadcast Vehicle_GroundContacts (0x090D)
+            var msg = new VehicleGroundContactsMsg
+            {
+                RadarGuid = Guid.Full,
+                ParentVehicle = ParentVehicleGuid,
+                RadarX = center.X,
+                RadarY = center.Y,
+                RadarZ = center.Z,
+                RangeM = MaxRangeM,
+                SweepAngleRad = (float)(SweepAngleDeg * Math.PI / 180.0),
+                Contacts = contacts,
+            };
+
+            if (Location == null) return;
+            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+            VehicleManager.BroadcastNear(Location, MaxRangeM, deployer, () => msg);
+        }
+
+        public bool FindNearestGroundContact(out uint targetGuid, out Vector3 targetPos, out Vector3 targetVel, float maxRange = MaxRangeM)
+        {
+            targetGuid = 0;
+            targetPos = Vector3.Zero;
+            targetVel = Vector3.Zero;
+
+            lock (_contactsLock)
+            {
+                float bestDistSq = maxRange * maxRange;
+                bool found = false;
+
+                foreach (var c in _latestContacts)
+                {
+                    float distSq = c.DxM * c.DxM + c.DyM * c.DyM + c.DzM * c.DzM;
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        targetGuid = c.TargetGuid;
+                        targetPos = Position + new Vector3(c.DxM, c.DyM, c.DzM);
+                        float speed = c.SpeedMpsU8;
+                        float headingRad = (float)(c.HeadingU8 / 255.0 * 2.0 * Math.PI);
+                        targetVel = new Vector3((float)Math.Sin(headingRad) * speed, (float)Math.Cos(headingRad) * speed, 0f);
+                        found = true;
+                    }
+                }
+                return found;
+            }
+        }
+    }
+}

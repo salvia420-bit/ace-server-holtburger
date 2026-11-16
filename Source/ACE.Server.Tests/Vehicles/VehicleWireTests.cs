@@ -132,14 +132,26 @@ namespace ACE.Server.Tests.Vehicles
                         GroundFlags = f.TryGetProperty("GroundFlags", out var gf) ? (byte)gf.GetUInt32() : (byte)0,
                         SurfaceFamily = f.TryGetProperty("SurfaceFamily", out var sf) ? (byte)sf.GetUInt32() : (byte)0,
                         WheelSpinQ16 = f.TryGetProperty("WheelSpinQ16", out var ws) ? (short)ws.GetInt32() : (short)0,
+                        CargoMask = f.TryGetProperty("CargoMask", out var cm) ? (byte)cm.GetUInt32() : (byte)0,
+                        PalletSize0 = f.TryGetProperty("PalletSize0", out var ps0) ? (byte)ps0.GetUInt32() : (byte)0,
+                        PalletSize1 = f.TryGetProperty("PalletSize1", out var ps1) ? (byte)ps1.GetUInt32() : (byte)0,
+                        Reserved3 = f.TryGetProperty("Reserved3", out var r3) ? (byte)r3.GetUInt32() : (byte)0,
+                        CargoSlot0Wcid = f.TryGetProperty("CargoSlot0Wcid", out var cs0) ? cs0.GetUInt32() : 0u,
+                        CargoSlot1Wcid = f.TryGetProperty("CargoSlot1Wcid", out var cs1) ? cs1.GetUInt32() : 0u,
                     };
                 case "Vehicle_Cargo":
+                {
                     return new VehicleCargo
                     {
                         Vehicle = U(f, "Vehicle"),
                         Action = (byte)U(f, "Action"),
                         Target = U(f, "Target"),
+                        Slot = f.TryGetProperty("Slot", out var sl) ? (byte)sl.GetUInt32() : (byte)0,
+                        Reserved0 = f.TryGetProperty("Reserved0", out var r0) ? (byte)r0.GetUInt32() : (byte)0,
+                        Reserved1 = f.TryGetProperty("Reserved1", out var r1) ? (ushort)r1.GetUInt32() : (ushort)0,
+                        CargoWcid = f.TryGetProperty("CargoWcid", out var ccw) ? ccw.GetUInt32() : 0u,
                     };
+                }
                 case "Vehicle_RadarContacts":
                 {
                     var rc = new VehicleRadarContactsMsg
@@ -182,6 +194,75 @@ namespace ACE.Server.Tests.Vehicles
                         Vehicle = U(f, "Vehicle"), Kind = U(f, "Kind"), Step = U(f, "Step"), Subject = U(f, "Subject"), Cell = U(f, "Cell"),
                         Position = V3(f, "Position"), Value = F(f, "Value"), Aux = U(f, "Aux"), Velocity = V3(f, "Velocity"),
                     };
+                case "Vehicle_DeployableState":
+                    return new VehicleDeployableStateMsg
+                    {
+                        DeployableGuid = U(f, "DeployableGuid"),
+                        DeployableKind = U(f, "DeployableKind"),
+                        PalletSize = (byte)U(f, "PalletSize"),
+                        OnlineFlags = (byte)U(f, "OnlineFlags"),
+                        AmmoRemaining = (ushort)U(f, "AmmoRemaining"),
+                        OwnerGuid = U(f, "OwnerGuid"),
+                        ParentVehicle = U(f, "ParentVehicle"),
+                        Cell = U(f, "Cell"),
+                        Position = V3(f, "Position"),
+                        Heading = F(f, "Heading"),
+                        PowerWatts = F(f, "PowerWatts"),
+                        EnergyStoredJoules = F(f, "EnergyStoredJoules"),
+                        EnergyCapacityJoules = F(f, "EnergyCapacityJoules"),
+                        FuelRemaining = F(f, "FuelRemaining"),
+                        PitchRad = F(f, "PitchRad"),
+                        YawRad = F(f, "YawRad"),
+                        RollRad = F(f, "RollRad"),
+                        ElevationM = F(f, "ElevationM"),
+                    };
+                case "Vehicle_DeployableFire":
+                    return new VehicleDeployableFireMsg
+                    {
+                        DeployableGuid = U(f, "DeployableGuid"),
+                        WeaponKind = U(f, "WeaponKind"),
+                        Step = U(f, "Step"),
+                        TargetGuid = U(f, "TargetGuid"),
+                        Cell = U(f, "Cell"),
+                        Muzzle = V3(f, "Muzzle"),
+                        TargetPos = V3(f, "TargetPos"),
+                        Velocity = V3(f, "Velocity"),
+                        EnergyJoules = F(f, "EnergyJoules"),
+                        BurstCount = (ushort)U(f, "BurstCount"),
+                        Reserved = (ushort)U(f, "Reserved"),
+                    };
+                case "Vehicle_GroundContacts":
+                {
+                    var gc = new VehicleGroundContactsMsg
+                    {
+                        RadarGuid = U(f, "RadarGuid"),
+                        ParentVehicle = U(f, "ParentVehicle"),
+                        RadarX = F(f, "RadarX"),
+                        RadarY = F(f, "RadarY"),
+                        RadarZ = F(f, "RadarZ"),
+                        RangeM = F(f, "RangeM"),
+                        SweepAngleRad = F(f, "SweepAngleRad"),
+                    };
+                    foreach (var c in f.GetProperty("Contacts").EnumerateArray())
+                    {
+                        gc.Contacts.Add(new GroundContactWire
+                        {
+                            TargetGuid = U(c, "TargetGuid"),
+                            DxM = F(c, "DxM"),
+                            DyM = F(c, "DyM"),
+                            DzM = F(c, "DzM"),
+                            Kind = (byte)U(c, "Kind"),
+                            Standing = (byte)U(c, "Standing"),
+                            HeadingU8 = (byte)U(c, "HeadingU8"),
+                            SpeedMpsU8 = (byte)U(c, "SpeedMpsU8"),
+                            Flags = (byte)U(c, "Flags"),
+                            Reserved0 = (byte)U(c, "Reserved0"),
+                            Reserved1 = (byte)U(c, "Reserved1"),
+                            Reserved2 = (byte)U(c, "Reserved2"),
+                        });
+                    }
+                    return gc;
+                }
                 default:
                     throw new InvalidOperationException(message);
             }
@@ -238,6 +319,15 @@ namespace ACE.Server.Tests.Vehicles
                         Assert.AreEqual((byte)U(f, "SurfaceFamily"), s.SurfaceFamily, $"{name}: SurfaceFamily");
                         Assert.AreEqual((short)f.GetProperty("WheelSpinQ16").GetInt32(), s.WheelSpinQ16, $"{name}: WheelSpinQ16");
                     }
+                    if (f.TryGetProperty("CargoMask", out var cm))
+                    {
+                        Assert.AreEqual((byte)cm.GetUInt32(), s.CargoMask, $"{name}: CargoMask");
+                        Assert.AreEqual((byte)U(f, "PalletSize0"), s.PalletSize0, $"{name}: PalletSize0");
+                        Assert.AreEqual((byte)U(f, "PalletSize1"), s.PalletSize1, $"{name}: PalletSize1");
+                        Assert.AreEqual((byte)U(f, "Reserved3"), s.Reserved3, $"{name}: Reserved3");
+                        Assert.AreEqual(U(f, "CargoSlot0Wcid"), s.CargoSlot0Wcid, $"{name}: CargoSlot0Wcid");
+                        Assert.AreEqual(U(f, "CargoSlot1Wcid"), s.CargoSlot1Wcid, $"{name}: CargoSlot1Wcid");
+                    }
                     break;
                 case VehicleFireMsg fi:
                     Assert.AreEqual((ushort)U(f, "MountCount"), fi.MountCount, $"{name}: MountCount");
@@ -252,6 +342,13 @@ namespace ACE.Server.Tests.Vehicles
                     Assert.AreEqual(U(f, "Vehicle"), c.Vehicle, $"{name}: Vehicle");
                     Assert.AreEqual((byte)U(f, "Action"), c.Action, $"{name}: Action");
                     Assert.AreEqual(U(f, "Target"), c.Target, $"{name}: Target");
+                    if (f.TryGetProperty("Slot", out var sl))
+                    {
+                        Assert.AreEqual((byte)sl.GetUInt32(), c.Slot, $"{name}: Slot");
+                        Assert.AreEqual((byte)U(f, "Reserved0"), c.Reserved0, $"{name}: Reserved0");
+                        Assert.AreEqual((ushort)U(f, "Reserved1"), c.Reserved1, $"{name}: Reserved1");
+                        Assert.AreEqual(U(f, "CargoWcid"), c.CargoWcid, $"{name}: CargoWcid");
+                    }
                     break;
                 case VehicleRadarContactsMsg rc:
                     Assert.AreEqual(U(f, "RadarGuid"), rc.RadarGuid, $"{name}: RadarGuid");
@@ -273,6 +370,65 @@ namespace ACE.Server.Tests.Vehicles
                         Assert.AreEqual((byte)U(contacts[i], "Standing"), rc.Contacts[i].Standing, $"{name}: Contacts[{i}].Standing");
                         Assert.AreEqual((byte)U(contacts[i], "SpeedMpsU8"), rc.Contacts[i].SpeedMpsU8, $"{name}: Contacts[{i}].SpeedMpsU8");
                         Assert.AreEqual((byte)U(contacts[i], "Flags"), rc.Contacts[i].Flags, $"{name}: Contacts[{i}].Flags");
+                    }
+                    break;
+                case VehicleDeployableStateMsg ds:
+                    Assert.AreEqual(U(f, "DeployableGuid"), ds.DeployableGuid, $"{name}: DeployableGuid");
+                    Assert.AreEqual(U(f, "DeployableKind"), ds.DeployableKind, $"{name}: DeployableKind");
+                    Assert.AreEqual((byte)U(f, "PalletSize"), ds.PalletSize, $"{name}: PalletSize");
+                    Assert.AreEqual((byte)U(f, "OnlineFlags"), ds.OnlineFlags, $"{name}: OnlineFlags");
+                    Assert.AreEqual((ushort)U(f, "AmmoRemaining"), ds.AmmoRemaining, $"{name}: AmmoRemaining");
+                    Assert.AreEqual(U(f, "OwnerGuid"), ds.OwnerGuid, $"{name}: OwnerGuid");
+                    Assert.AreEqual(U(f, "ParentVehicle"), ds.ParentVehicle, $"{name}: ParentVehicle");
+                    Assert.AreEqual(U(f, "Cell"), ds.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Position"), ds.Position, $"{name}: Position");
+                    Assert.AreEqual(F(f, "Heading"), ds.Heading, 0.001f, $"{name}: Heading");
+                    Assert.AreEqual(F(f, "PowerWatts"), ds.PowerWatts, 0.001f, $"{name}: PowerWatts");
+                    Assert.AreEqual(F(f, "EnergyStoredJoules"), ds.EnergyStoredJoules, 0.001f, $"{name}: EnergyStoredJoules");
+                    Assert.AreEqual(F(f, "EnergyCapacityJoules"), ds.EnergyCapacityJoules, 0.001f, $"{name}: EnergyCapacityJoules");
+                    Assert.AreEqual(F(f, "FuelRemaining"), ds.FuelRemaining, 0.001f, $"{name}: FuelRemaining");
+                    Assert.AreEqual(F(f, "PitchRad"), ds.PitchRad, 0.001f, $"{name}: PitchRad");
+                    Assert.AreEqual(F(f, "YawRad"), ds.YawRad, 0.001f, $"{name}: YawRad");
+                    Assert.AreEqual(F(f, "RollRad"), ds.RollRad, 0.001f, $"{name}: RollRad");
+                    Assert.AreEqual(F(f, "ElevationM"), ds.ElevationM, 0.001f, $"{name}: ElevationM");
+                    break;
+                case VehicleDeployableFireMsg df:
+                    Assert.AreEqual(U(f, "DeployableGuid"), df.DeployableGuid, $"{name}: DeployableGuid");
+                    Assert.AreEqual(U(f, "WeaponKind"), df.WeaponKind, $"{name}: WeaponKind");
+                    Assert.AreEqual(U(f, "Step"), df.Step, $"{name}: Step");
+                    Assert.AreEqual(U(f, "TargetGuid"), df.TargetGuid, $"{name}: TargetGuid");
+                    Assert.AreEqual(U(f, "Cell"), df.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Muzzle"), df.Muzzle, $"{name}: Muzzle");
+                    Assert.AreEqual(V3(f, "TargetPos"), df.TargetPos, $"{name}: TargetPos");
+                    Assert.AreEqual(V3(f, "Velocity"), df.Velocity, $"{name}: Velocity");
+                    Assert.AreEqual(F(f, "EnergyJoules"), df.EnergyJoules, 0.001f, $"{name}: EnergyJoules");
+                    Assert.AreEqual((ushort)U(f, "BurstCount"), df.BurstCount, $"{name}: BurstCount");
+                    Assert.AreEqual((ushort)U(f, "Reserved"), df.Reserved, $"{name}: Reserved");
+                    break;
+                case VehicleGroundContactsMsg gcm:
+                    Assert.AreEqual(U(f, "RadarGuid"), gcm.RadarGuid, $"{name}: RadarGuid");
+                    Assert.AreEqual(U(f, "ParentVehicle"), gcm.ParentVehicle, $"{name}: ParentVehicle");
+                    Assert.AreEqual(F(f, "RadarX"), gcm.RadarX, 0.001f, $"{name}: RadarX");
+                    Assert.AreEqual(F(f, "RadarY"), gcm.RadarY, 0.001f, $"{name}: RadarY");
+                    Assert.AreEqual(F(f, "RadarZ"), gcm.RadarZ, 0.001f, $"{name}: RadarZ");
+                    Assert.AreEqual(F(f, "RangeM"), gcm.RangeM, 0.001f, $"{name}: RangeM");
+                    Assert.AreEqual(F(f, "SweepAngleRad"), gcm.SweepAngleRad, 0.001f, $"{name}: SweepAngleRad");
+                    var gcontacts = f.GetProperty("Contacts").EnumerateArray().ToList();
+                    Assert.AreEqual(gcontacts.Count, gcm.Contacts.Count, $"{name}: Contacts.Count");
+                    for (var i = 0; i < gcontacts.Count; i++)
+                    {
+                        Assert.AreEqual(U(gcontacts[i], "TargetGuid"), gcm.Contacts[i].TargetGuid, $"{name}: Contacts[{i}].TargetGuid");
+                        Assert.AreEqual(F(gcontacts[i], "DxM"), gcm.Contacts[i].DxM, 0.001f, $"{name}: Contacts[{i}].DxM");
+                        Assert.AreEqual(F(gcontacts[i], "DyM"), gcm.Contacts[i].DyM, 0.001f, $"{name}: Contacts[{i}].DyM");
+                        Assert.AreEqual(F(gcontacts[i], "DzM"), gcm.Contacts[i].DzM, 0.001f, $"{name}: Contacts[{i}].DzM");
+                        Assert.AreEqual((byte)U(gcontacts[i], "Kind"), gcm.Contacts[i].Kind, $"{name}: Contacts[{i}].Kind");
+                        Assert.AreEqual((byte)U(gcontacts[i], "Standing"), gcm.Contacts[i].Standing, $"{name}: Contacts[{i}].Standing");
+                        Assert.AreEqual((byte)U(gcontacts[i], "HeadingU8"), gcm.Contacts[i].HeadingU8, $"{name}: Contacts[{i}].HeadingU8");
+                        Assert.AreEqual((byte)U(gcontacts[i], "SpeedMpsU8"), gcm.Contacts[i].SpeedMpsU8, $"{name}: Contacts[{i}].SpeedMpsU8");
+                        Assert.AreEqual((byte)U(gcontacts[i], "Flags"), gcm.Contacts[i].Flags, $"{name}: Contacts[{i}].Flags");
+                        Assert.AreEqual((byte)U(gcontacts[i], "Reserved0"), gcm.Contacts[i].Reserved0, $"{name}: Contacts[{i}].Reserved0");
+                        Assert.AreEqual((byte)U(gcontacts[i], "Reserved1"), gcm.Contacts[i].Reserved1, $"{name}: Contacts[{i}].Reserved1");
+                        Assert.AreEqual((byte)U(gcontacts[i], "Reserved2"), gcm.Contacts[i].Reserved2, $"{name}: Contacts[{i}].Reserved2");
                     }
                     break;
             }
@@ -323,8 +479,8 @@ namespace ACE.Server.Tests.Vehicles
                 }
                 checkedCount++;
             }
-            Assert.IsTrue(checkedCount >= 24, $"only {checkedCount} fixtures checked");
-            Assert.IsTrue(legacy >= 7, $"v1 Profile / State / Fire / Event / a C2S action still parse ({legacy})");
+            Assert.IsTrue(checkedCount >= 30, $"only {checkedCount} fixtures checked");
+            Assert.IsTrue(legacy >= 7, $"v1-v3 Profile / State / Fire / Event / a C2S action still parse ({legacy})");
             Assert.IsTrue(future >= 1, "a future-version payload");
         }
 
@@ -479,6 +635,154 @@ namespace ACE.Server.Tests.Vehicles
             var evil = (byte[])radar.Clone();
             BitConverter.GetBytes(uint.MaxValue).CopyTo(evil, contactCountAt);
             Assert.IsNull(Read("S2C", VehicleWire.OpRadarContacts, evil), "hostile contact count");
+        }
+
+        [TestMethod]
+        public void Hbv1V4FieldsAndEnums()
+        {
+            var ds = (VehicleDeployableStateMsg)Read("S2C", VehicleWire.OpDeployableState, Hex(Fixture("vehicle_deployable_state").GetProperty("hex").GetString()));
+            Assert.AreEqual(1342177300u, ds.DeployableGuid);
+            Assert.AreEqual((uint)DeployableKind.FluxPod, ds.DeployableKind);
+            Assert.AreEqual((byte)PalletSize.Full, ds.PalletSize);
+            Assert.AreEqual((byte)7, ds.OnlineFlags);
+            Assert.AreEqual((ushort)0, ds.AmmoRemaining);
+            Assert.AreEqual(1342177281u, ds.OwnerGuid);
+            Assert.AreEqual(0u, ds.ParentVehicle);
+            Assert.AreEqual(2847146009u, ds.Cell);
+            Assert.AreEqual(100.0f, ds.Position.X, 0.001f);
+            Assert.AreEqual(50.0f, ds.Position.Y, 0.001f);
+            Assert.AreEqual(12.0f, ds.Position.Z, 0.001f);
+            Assert.AreEqual(1.570796f, ds.Heading, 0.001f);
+            Assert.AreEqual(45000.0f, ds.PowerWatts, 0.001f);
+            Assert.AreEqual(300000.0f, ds.EnergyStoredJoules, 0.001f);
+            Assert.AreEqual(600000.0f, ds.EnergyCapacityJoules, 0.001f);
+            Assert.AreEqual(120.0f, ds.FuelRemaining, 0.001f);
+            Assert.AreEqual(0.0f, ds.PitchRad, 0.001f);
+            Assert.AreEqual(0.0f, ds.YawRad, 0.001f);
+            Assert.AreEqual(0.0f, ds.RollRad, 0.001f);
+            Assert.AreEqual(0.0f, ds.ElevationM, 0.001f);
+
+            var df = (VehicleDeployableFireMsg)Read("S2C", VehicleWire.OpDeployableFire, Hex(Fixture("vehicle_deployable_fire").GetProperty("hex").GetString()));
+            Assert.AreEqual(1342177301u, df.DeployableGuid);
+            Assert.AreEqual((uint)DeployableWeaponKind.Laser, df.WeaponKind);
+            Assert.AreEqual(123456u, df.Step);
+            Assert.AreEqual(2147486209u, df.TargetGuid);
+            Assert.AreEqual(2847146009u, df.Cell);
+            Assert.AreEqual(100.5f, df.Muzzle.X, 0.001f);
+            Assert.AreEqual(50.25f, df.Muzzle.Y, 0.001f);
+            Assert.AreEqual(13.5f, df.Muzzle.Z, 0.001f);
+            Assert.AreEqual(250.0f, df.TargetPos.X, 0.001f);
+            Assert.AreEqual(120.0f, df.TargetPos.Y, 0.001f);
+            Assert.AreEqual(45.0f, df.TargetPos.Z, 0.001f);
+            Assert.AreEqual(0.0f, df.Velocity.X, 0.001f);
+            Assert.AreEqual(0.0f, df.Velocity.Y, 0.001f);
+            Assert.AreEqual(0.0f, df.Velocity.Z, 0.001f);
+            Assert.AreEqual(120000.0f, df.EnergyJoules, 0.001f);
+            Assert.AreEqual((ushort)1, df.BurstCount);
+            Assert.AreEqual((ushort)0, df.Reserved);
+
+            var gc = (VehicleGroundContactsMsg)Read("S2C", VehicleWire.OpGroundContacts, Hex(Fixture("vehicle_ground_contacts").GetProperty("hex").GetString()));
+            Assert.AreEqual(1342177302u, gc.RadarGuid);
+            Assert.AreEqual(2147486210u, gc.ParentVehicle);
+            Assert.AreEqual(100.0f, gc.RadarX, 0.001f);
+            Assert.AreEqual(50.0f, gc.RadarY, 0.001f);
+            Assert.AreEqual(12.0f, gc.RadarZ, 0.001f);
+            Assert.AreEqual(600.0f, gc.RangeM, 0.001f);
+            Assert.AreEqual(3.14159f, gc.SweepAngleRad, 0.001f);
+            Assert.AreEqual(2, gc.Contacts.Count);
+
+            Assert.AreEqual(1342177281u, gc.Contacts[0].TargetGuid);
+            Assert.AreEqual(150.5f, gc.Contacts[0].DxM, 0.001f);
+            Assert.AreEqual(-75.25f, gc.Contacts[0].DyM, 0.001f);
+            Assert.AreEqual(2.0f, gc.Contacts[0].DzM, 0.001f);
+            Assert.AreEqual((byte)GroundContactKind.Player, gc.Contacts[0].Kind);
+            Assert.AreEqual((byte)IffStanding.Friendly, gc.Contacts[0].Standing);
+            Assert.AreEqual((byte)64, gc.Contacts[0].HeadingU8);
+            Assert.AreEqual((byte)5, gc.Contacts[0].SpeedMpsU8);
+            Assert.AreEqual((byte)1, gc.Contacts[0].Flags);
+            Assert.AreEqual((byte)0, gc.Contacts[0].Reserved0);
+            Assert.AreEqual((byte)0, gc.Contacts[0].Reserved1);
+            Assert.AreEqual((byte)0, gc.Contacts[0].Reserved2);
+
+            Assert.AreEqual(2147486209u, gc.Contacts[1].TargetGuid);
+            Assert.AreEqual(-300.0f, gc.Contacts[1].DxM, 0.001f);
+            Assert.AreEqual(420.75f, gc.Contacts[1].DyM, 0.001f);
+            Assert.AreEqual(0.0f, gc.Contacts[1].DzM, 0.001f);
+            Assert.AreEqual((byte)GroundContactKind.Vehicle, gc.Contacts[1].Kind);
+            Assert.AreEqual((byte)IffStanding.Hostile, gc.Contacts[1].Standing);
+            Assert.AreEqual((byte)128, gc.Contacts[1].HeadingU8);
+            Assert.AreEqual((byte)20, gc.Contacts[1].SpeedMpsU8);
+            Assert.AreEqual((byte)0, gc.Contacts[1].Flags);
+            Assert.AreEqual((byte)0, gc.Contacts[1].Reserved0);
+            Assert.AreEqual((byte)0, gc.Contacts[1].Reserved1);
+            Assert.AreEqual((byte)0, gc.Contacts[1].Reserved2);
+
+            // Test v4 State fields
+            var s = (VehicleStateMsg)Read("S2C", VehicleWire.OpState, Hex(Fixture("vehicle_state_pilot").GetProperty("hex").GetString()));
+            Assert.AreEqual((byte)0, s.CargoMask);
+            Assert.AreEqual((byte)PalletSize.None, s.PalletSize0);
+            Assert.AreEqual((byte)PalletSize.None, s.PalletSize1);
+            Assert.AreEqual((byte)0, s.Reserved3);
+            Assert.AreEqual(0u, s.CargoSlot0Wcid);
+            Assert.AreEqual(0u, s.CargoSlot1Wcid);
+
+            var sd = (VehicleStateMsg)Read("S2C", VehicleWire.OpState, Hex(Fixture("vehicle_state_driving").GetProperty("hex").GetString()));
+            Assert.AreEqual((byte)4, sd.CargoMask);
+            Assert.AreEqual((byte)PalletSize.Full, sd.PalletSize0);
+            Assert.AreEqual((byte)PalletSize.None, sd.PalletSize1);
+            Assert.AreEqual(4000010u, sd.CargoSlot0Wcid);
+            Assert.AreEqual(0u, sd.CargoSlot1Wcid);
+
+            // Test v4 Cargo fields
+            var c = (VehicleCargo)Read("C2S", VehicleWire.OpCargo, Hex(Fixture("vehicle_cargo_deploy").GetProperty("hex").GetString()));
+            Assert.AreEqual((byte)0, c.Slot);
+            Assert.AreEqual((byte)0, c.Reserved0);
+            Assert.AreEqual((ushort)0, c.Reserved1);
+            Assert.AreEqual(4000002u, c.CargoWcid);
+
+            var c1 = (VehicleCargo)Read("C2S", VehicleWire.OpCargo, Hex(Fixture("vehicle_cargo_deploy_slot1").GetProperty("hex").GetString()));
+            Assert.AreEqual((byte)1, c1.Slot);
+            Assert.AreEqual((byte)0, c1.Reserved0);
+            Assert.AreEqual((ushort)0, c1.Reserved1);
+            Assert.AreEqual(4000015u, c1.CargoWcid);
+
+            // Test legacy v3 defaults
+            var s3 = (VehicleStateMsg)Read("S2C", VehicleWire.OpState, Hex(Fixture("vehicle_state_pilot_v3").GetProperty("hex").GetString()));
+            Assert.AreEqual((byte)0, s3.CargoMask);
+            Assert.AreEqual((byte)PalletSize.None, s3.PalletSize0);
+            Assert.AreEqual((byte)PalletSize.None, s3.PalletSize1);
+            Assert.AreEqual(0u, s3.CargoSlot0Wcid);
+            Assert.AreEqual(0u, s3.CargoSlot1Wcid);
+
+            var c3 = (VehicleCargo)Read("C2S", VehicleWire.OpCargo, Hex(Fixture("vehicle_cargo_deploy_v3").GetProperty("hex").GetString()));
+            Assert.AreEqual((byte)0, c3.Slot);
+            Assert.AreEqual(0u, c3.CargoWcid);
+        }
+
+        [TestMethod]
+        public void Hbv1TruncatedV4TailAndHostileV4CountsRejected()
+        {
+            foreach (var (name, op) in new[] {
+                ("vehicle_deployable_state", VehicleWire.OpDeployableState),
+                ("vehicle_deployable_fire", VehicleWire.OpDeployableFire),
+                ("vehicle_ground_contacts", VehicleWire.OpGroundContacts),
+                ("vehicle_state_pilot", VehicleWire.OpState),
+                ("vehicle_cargo_deploy", VehicleWire.OpCargo) })
+            {
+                var bytes = Hex(Fixture(name).GetProperty("hex").GetString());
+                foreach (var cut in new[] { bytes.Length - 1, bytes.Length - 4 })
+                {
+                    var dir = (op == VehicleWire.OpCargo) ? "C2S" : "S2C";
+                    Assert.IsNull(Read(dir, op, bytes.Take(cut).ToArray()), $"{name} cut {cut}");
+                }
+            }
+
+            var fx = Fixture("vehicle_ground_contacts");
+            var gcBytes = Hex(fx.GetProperty("hex").GetString());
+            var contactCountAt = 8 + 4 + 4 + 4 + 4 + 4 + 4 + 4; // Header(8) + RadarGuid(4) + ParentVehicle(4) + RadarX(4) + RadarY(4) + RadarZ(4) + RangeM(4) + SweepAngleRad(4) = 36
+            var evil = (byte[])gcBytes.Clone();
+            BitConverter.GetBytes(uint.MaxValue).CopyTo(evil, contactCountAt);
+            Assert.IsNull(Read("S2C", VehicleWire.OpGroundContacts, evil), "hostile ground contact count");
         }
 
         [TestMethod]

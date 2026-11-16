@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using ACE.Entity;
+using ACE.Server.Managers;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Vehicles.Deployables
+{
+    /// <summary>
+    /// Static registry and lifecycle coordinator for all modular deployables and power microgrids in ACE.Server.
+    /// Ticked from VehicleManager.Tick and VehicleManager.TickInner.
+    /// </summary>
+    public static class DeployableManager
+    {
+        private static readonly ConcurrentDictionary<uint, DeployableBase> _deployables = new ConcurrentDictionary<uint, DeployableBase>();
+        private static readonly List<MicroGrid> _grids = new List<MicroGrid>();
+        private static readonly object _gridLock = new object();
+
+        private static double _stateBroadcastTimer = 0.0;
+
+        public static void Register(DeployableBase deployable)
+        {
+            if (deployable != null)
+                _deployables[deployable.Guid.Full] = deployable;
+        }
+
+        public static void Unregister(uint guid)
+        {
+            _deployables.TryRemove(guid, out _);
+        }
+
+        public static void RegisterGrid(MicroGrid grid)
+        {
+            if (grid == null) return;
+            lock (_gridLock)
+            {
+                if (!_grids.Contains(grid))
+                    _grids.Add(grid);
+            }
+        }
+
+        public static void UnregisterGrid(MicroGrid grid)
+        {
+            if (grid == null) return;
+            lock (_gridLock)
+            {
+                _grids.Remove(grid);
+            }
+        }
+
+        public static DeployableBase GetDeployable(uint guid)
+        {
+            _deployables.TryGetValue(guid, out var d);
+            return d;
+        }
+
+        public static IEnumerable<DeployableBase> GetAll() => _deployables.Values;
+
+        public static IReadOnlyList<MicroGrid> GetAllGrids()
+        {
+            lock (_gridLock)
+            {
+                return _grids.ToList();
+            }
+        }
+
+        public static T FindNearby<T>(Vector3 pos, float maxRange) where T : DeployableBase
+        {
+            float maxDistSq = maxRange * maxRange;
+            T best = null;
+            float bestDistSq = maxDistSq;
+
+            foreach (var d in _deployables.Values.OfType<T>())
+            {
+                if (d.IsPacked || !d.IsActive) continue;
+                float distSq = Vector3.DistanceSquared(pos, d.Position);
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    best = d;
+                }
+            }
+            return best;
+        }
+
+        public static void Clear()
+        {
+            _deployables.Clear();
+            lock (_gridLock)
+            {
+                _grids.Clear();
+            }
+        }
+
+        public static DeployableBase SpawnDeployable(uint wcid, Position location, Player deployer = null, Vehicle parentVehicle = null)
+        {
+            ObjectGuid guid;
+            try
+            {
+                guid = GuidManager.NewDynamicGuid();
+            }
+            catch (NullReferenceException)
+            {
+                guid = new ObjectGuid(0x75000000u | ((uint)new Random().Next(0x00010000, 0x000FFFFF)));
+            }
+
+            DeployableBase deployable = null;
+            switch (wcid)
+            {
+                case FluxPodDeployable.FluxPodWeenieClassId:
+                    deployable = new FluxPodDeployable(FluxPodDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case SolarPanelsDeployable.SolarPanelsWeenieClassId:
+                    deployable = new SolarPanelsDeployable(SolarPanelsDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case PowerGeneratorDeployable.PowerGeneratorWeenieClassId:
+                    deployable = new PowerGeneratorDeployable(PowerGeneratorDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case BatteryDeployable.BatteryWeenieClassId:
+                    deployable = new BatteryDeployable(BatteryDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case MissileTurretDeployable.MissileTurretWeenieClassId:
+                    deployable = new MissileTurretDeployable(MissileTurretDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case GroundRadarDeployable.GroundRadarWeenieClassId:
+                    deployable = new GroundRadarDeployable(GroundRadarDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case MortarTurretDeployable.MortarTurretWeenieClassId:
+                    deployable = new MortarTurretDeployable(MortarTurretDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case LaserTurretDeployable.LaserTurretWeenieClassId:
+                    deployable = new LaserTurretDeployable(LaserTurretDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                default:
+                    return null;
+            }
+
+            deployable.Location = location;
+            deployable.EnterWorld();
+            Register(deployable);
+
+            // If not a flux pod, bind to enclosing microgrid if one exists
+            if (deployable.Kind != DeployableKind.FluxPod)
+            {
+                lock (_gridLock)
+                {
+                    foreach (var g in _grids)
+                    {
+                        if (g.Contains(deployable.Position))
+                        {
+                            g.Register(deployable);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            deployable.BroadcastState();
+            return deployable;
+        }
+
+        public static void Tick(double elapsedSeconds)
+        {
+            // 1. Tick all MicroGrids
+            List<MicroGrid> activeGrids;
+            lock (_gridLock)
+            {
+                activeGrids = _grids.ToList();
+            }
+
+            foreach (var grid in activeGrids)
+            {
+                grid.Tick((float)elapsedSeconds);
+            }
+
+            // 2. Spatial grid association & ticking for all deployables
+            _stateBroadcastTimer += elapsedSeconds;
+            bool broadcastState = _stateBroadcastTimer >= 1.0; // 1 Hz state sync
+            if (broadcastState) _stateBroadcastTimer = 0.0;
+
+            foreach (var deployable in _deployables.Values)
+            {
+                if (deployable.IsDestroyed)
+                {
+                    Unregister(deployable.Guid.Full);
+                    continue;
+                }
+
+                // Grid connection evaluation
+                if (deployable.Kind != DeployableKind.FluxPod)
+                {
+                    if (deployable.Grid == null || !deployable.Grid.Contains(deployable.Position))
+                    {
+                        if (deployable.Grid != null)
+                            deployable.Grid.Unregister(deployable);
+
+                        foreach (var g in activeGrids)
+                        {
+                            if (g.Contains(deployable.Position))
+                            {
+                                g.Register(deployable);
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                deployable.Tick(elapsedSeconds);
+
+                if (broadcastState && !deployable.IsPacked && deployable.IsActive)
+                {
+                    deployable.BroadcastState();
+                }
+            }
+        }
+    }
+}

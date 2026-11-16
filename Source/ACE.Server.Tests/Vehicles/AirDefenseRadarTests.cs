@@ -79,6 +79,22 @@ namespace ACE.Server.Tests.Vehicles
             return v;
         }
 
+        private static Vehicle CreateTestCargoVehicle(uint guid, double x = 1000.0, double y = 2000.0, double z = 100.0)
+        {
+            var p = VehicleProfile.JeepMb();
+            p.CargoWcid = 4_000_002;
+            p.Parts.Add(new VehiclePartDef { Offset = new Vector3(0.0f, -1.05f, 0.90f) });
+            p.PartRoles.Add(VehiclePartRole.Cargo);
+            var w = Vehicle.BuildWeenie(p);
+            var v = new Vehicle(w, new ObjectGuid(guid), p);
+            v.Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity);
+            v.State.X = x;
+            v.State.Y = y;
+            v.State.Z = z;
+            v.CargoLoaded = true;
+            return v;
+        }
+
         private static Vehicle CreateTestAircraft(uint guid, double x = 1000.0, double y = 2000.0, double z = 100.0)
         {
             var p = VehicleProfile.HellcatDemo();
@@ -573,7 +589,7 @@ namespace ACE.Server.Tests.Vehicles
         public void CargoDeploy_ValidOnFootNearTailgate_SpawnsStation()
         {
             VehicleManager.EnabledOverride = true;
-            var jeep = CreateTestJeep(0x70000050, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000050, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
 
             try
@@ -610,7 +626,7 @@ namespace ACE.Server.Tests.Vehicles
         public void CargoDeploy_RefusesWhenPlayerSeated()
         {
             VehicleManager.EnabledOverride = true;
-            var jeep = CreateTestJeep(0x70000051, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000051, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
 
             try
@@ -635,7 +651,7 @@ namespace ACE.Server.Tests.Vehicles
         public void CargoDeploy_RefusesWhenVehicleMoving()
         {
             VehicleManager.EnabledOverride = true;
-            var jeep = CreateTestJeep(0x70000052, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000052, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
 
             try
@@ -664,7 +680,7 @@ namespace ACE.Server.Tests.Vehicles
         public void CargoDeploy_DistanceBoundaries()
         {
             VehicleManager.EnabledOverride = true;
-            var jeep = CreateTestJeep(0x70000053, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000053, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
 
             try
@@ -700,7 +716,7 @@ namespace ACE.Server.Tests.Vehicles
         public void CargoPack_ValidOnFootNearStation_PacksStation()
         {
             VehicleManager.EnabledOverride = true;
-            var jeep = CreateTestJeep(0x70000054, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000054, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
 
             try
@@ -745,7 +761,7 @@ namespace ACE.Server.Tests.Vehicles
         public void VehicleDespawn_CleansUpTetheredStation()
         {
             VehicleManager.EnabledOverride = true;
-            var jeep = CreateTestJeep(0x70000056, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000056, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
 
             var player = CreateTestPlayer(0x10000001, 1000.0, 1997.0, 100.75);

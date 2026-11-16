@@ -426,7 +426,7 @@ namespace ACE.Server.Vehicles
             BombOrder = Enumerable.Range(0, BombIdx.Length)
                 .OrderByDescending(i => profile.ExtOf(BombIdx[i]).MassKg).ThenBy(i => profile.Weapons[BombIdx[i]].Muzzle.X).ToArray();
             Rearm();
-            CargoLoaded = profile.CargoWcid != 0 || profile.Locomotion == 2;
+            CargoLoaded = profile.CargoWcid != 0;
             State.Mode = VehicleMode.Parked;
             GroundState.Mode = VehicleMode.Parked;
         }
@@ -551,6 +551,32 @@ namespace ACE.Server.Vehicles
             return ToPosition(x, y, z, YawOnly(State.Heading));
         }
 
+        public int FirstOpenSeat(Position playerPos = null)
+        {
+            if (SeatOccupants == null || SeatOccupants.Length == 0) return -1;
+            if (SeatOccupants[0] == 0) return 0;
+
+            int bestSeat = -1;
+            float bestDistSq = float.MaxValue;
+            for (var i = 1; i < SeatOccupants.Length; i++)
+            {
+                if (SeatOccupants[i] == 0)
+                {
+                    if (playerPos == null)
+                        return i;
+
+                    var seatPos = SeatPosition(i);
+                    var distSq = playerPos.SquaredDistanceTo(seatPos);
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        bestSeat = i;
+                    }
+                }
+            }
+            return bestSeat;
+        }
+
         public Position VehiclePosition() => ToPosition(State.X, State.Y, State.Z, CurrentOrientation);
 
         public Position TailgatePosition()
@@ -614,11 +640,22 @@ namespace ACE.Server.Vehicles
                 msg.SurfaceFamily = GroundState.SurfaceFamily;
                 msg.WheelSpinQ16 = GroundState.WheelSpinQ16;
             }
-            msg.CargoMask = CargoMask;
-            msg.PalletSize0 = (byte)PalletSize0;
-            msg.PalletSize1 = (byte)PalletSize1;
-            msg.CargoSlot0Wcid = CargoSlot0Wcid;
-            msg.CargoSlot1Wcid = CargoSlot1Wcid;
+            if (!CargoLoaded || Profile?.CargoWcid == 0)
+            {
+                msg.CargoMask = 0;
+                msg.PalletSize0 = 0;
+                msg.PalletSize1 = 0;
+                msg.CargoSlot0Wcid = 0;
+                msg.CargoSlot1Wcid = 0;
+            }
+            else
+            {
+                msg.CargoMask = CargoMask;
+                msg.PalletSize0 = (byte)PalletSize0;
+                msg.PalletSize1 = (byte)PalletSize1;
+                msg.CargoSlot0Wcid = CargoSlot0Wcid;
+                msg.CargoSlot1Wcid = CargoSlot1Wcid;
+            }
             return msg;
         }
 

@@ -345,9 +345,11 @@ namespace ACE.Server.Vehicles
             // 7. State flags & mode
             s.SurfaceFamily = surf.Id;
             s.GroundFlags = 0x01; // onGround
-            if (u.Handbrake) s.GroundFlags |= 0x02;
+            if (u.Handbrake || (u.Throttle < 0.0 && s.Speed > 0.05)) s.GroundFlags |= 0x02;
             if (u.Boost) s.GroundFlags |= 0x04;
             if (surf.Id == 4) s.GroundFlags |= 0x08; // slipping
+            if (u.Headlights) s.GroundFlags |= 0x10;
+            if (u.Horn) s.GroundFlags |= 0x20;
 
             if (Math.Abs(s.Speed) < 0.001 && u.Throttle == 0.0)
                 s.Mode = VehicleMode.Parked;

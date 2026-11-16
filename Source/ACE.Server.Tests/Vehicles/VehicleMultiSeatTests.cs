@@ -53,6 +53,8 @@ namespace ACE.Server.Tests.Vehicles
             vitals[PropertyAttribute2nd.MaxHealth] = hp;
             typeof(Creature).GetField("Vitals", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 ?.SetValue(player, vitals);
+            typeof(Creature).GetProperty("CombatMode", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                ?.SetValue(player, CombatMode.NonCombat);
             player.Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity);
             return player;
         }
@@ -62,6 +64,24 @@ namespace ACE.Server.Tests.Vehicles
             var p = VehicleProfile.JeepMb();
             var w = Vehicle.BuildWeenie(p);
             var v = new Vehicle(w, new ObjectGuid(guid), p);
+            v.Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity);
+            v.State.X = x;
+            v.State.Y = y;
+            v.State.Z = z;
+            v.State.Heading = 0f;
+            v.State.Speed = 0f;
+            return v;
+        }
+
+        private static Vehicle CreateTestCargoVehicle(uint guid, double x = 1000.0, double y = 2000.0, double z = 100.0)
+        {
+            var p = VehicleProfile.JeepMb();
+            p.CargoWcid = 4_000_002;
+            p.Parts.Add(new VehiclePartDef { Offset = new Vector3(0.0f, -1.05f, 0.90f) });
+            p.PartRoles.Add(VehiclePartRole.Cargo);
+            var w = Vehicle.BuildWeenie(p);
+            var v = new Vehicle(w, new ObjectGuid(guid), p);
+            v.Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity);
             v.State.X = x;
             v.State.Y = y;
             v.State.Z = z;
@@ -97,19 +117,28 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.AreEqual(2.04f, p.Wheelbase, 0.001f);
                 Assert.AreEqual(1.48f, p.TrackWidth, 0.001f);
                 Assert.AreEqual(0.38f, p.WheelRadius, 0.001f);
-                Assert.AreEqual(4_000_002u, p.CargoWcid);
+                Assert.AreEqual(0u, p.CargoWcid, "CargoWcid must be 0 for decoupled Jeep MB");
                 Assert.AreEqual(0.71934f, p.ClimbLimitCos, 0.001f);
                 Assert.AreEqual(0.8f, p.FordDepthMax, 0.001f);
 
-                // Part roles
+                // Seat offsets calibrated to sculpted cushions
+                Assert.AreEqual(new Vector3(-0.38f, -0.18f, +0.62f), p.Seats[0].Offset);
+                Assert.AreEqual(new Vector3(+0.38f, -0.18f, +0.62f), p.Seats[1].Offset);
+                Assert.AreEqual(new Vector3(-0.36f, -0.96f, +0.68f), p.Seats[2].Offset);
+                Assert.AreEqual(new Vector3(+0.36f, -0.96f, +0.68f), p.Seats[3].Offset);
+
+                // Part roles (Cargo part removed, exactly 9 composite parts)
+                Assert.AreEqual(9, p.PartRoles.Count, "Jeep MB must have exactly 9 composite part roles");
                 Assert.AreEqual(VehiclePartRole.WheelFL, p.PartRoles[0]);
                 Assert.AreEqual(VehiclePartRole.WheelFR, p.PartRoles[1]);
                 Assert.AreEqual(VehiclePartRole.WheelRL, p.PartRoles[2]);
                 Assert.AreEqual(VehiclePartRole.WheelRR, p.PartRoles[3]);
                 Assert.AreEqual(VehiclePartRole.SteeringWheel, p.PartRoles[4]);
                 Assert.AreEqual(VehiclePartRole.Tailgate, p.PartRoles[5]);
-                Assert.AreEqual(VehiclePartRole.Cargo, p.PartRoles[6]);
-                Assert.AreEqual(VehiclePartRole.Windscreen, p.PartRoles[7]);
+                Assert.AreEqual(VehiclePartRole.Windscreen, p.PartRoles[6]);
+                Assert.AreEqual(VehiclePartRole.Static, p.PartRoles[7]);
+                Assert.AreEqual(VehiclePartRole.Static, p.PartRoles[8]);
+                Assert.IsFalse(p.PartRoles.Contains(VehiclePartRole.Cargo), "Cargo part role must not exist");
             }
         }
 
@@ -121,7 +150,7 @@ namespace ACE.Server.Tests.Vehicles
             var v = new Vehicle(w, new ObjectGuid(0x70000001), p);
 
             Assert.AreEqual(4, v.SeatOccupants.Length, "SeatOccupants array length matches seat count");
-            Assert.IsTrue(v.CargoLoaded, "CargoLoaded is true by default for ground cargo vehicle");
+            Assert.IsFalse(v.CargoLoaded, "CargoLoaded is false by default for jeep-mb");
             Assert.AreEqual(VehicleMode.Parked, v.State.Mode);
 
             // Verify SeatPosition translates relative offsets
@@ -154,7 +183,7 @@ namespace ACE.Server.Tests.Vehicles
             Assert.AreEqual(2.04f, msg.Wheelbase, 0.001f);
             Assert.AreEqual(1.48f, msg.TrackWidth, 0.001f);
             Assert.AreEqual(0.38f, msg.WheelRadius, 0.001f);
-            Assert.AreEqual(4_000_002u, msg.CargoWcid);
+            Assert.AreEqual(0u, msg.CargoWcid);
 
             // Round trip through wire pack and unpack
             var bytes = VehicleWire.Pack(msg);
@@ -173,7 +202,7 @@ namespace ACE.Server.Tests.Vehicles
         public void HandleCargo_ValidDeployAndPackToggles()
         {
             VehicleManager.EnabledOverride = true;
-            var v = CreateTestJeep(0x70000010, 1000.0, 2000.0, 100.0);
+            var v = CreateTestCargoVehicle(0x70000010, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(v);
 
             try
@@ -217,7 +246,7 @@ namespace ACE.Server.Tests.Vehicles
         public void HandleCargo_RefusesWhenPlayerSeated()
         {
             VehicleManager.EnabledOverride = true;
-            var v = CreateTestJeep(0x70000011, 1000.0, 2000.0, 100.0);
+            var v = CreateTestCargoVehicle(0x70000011, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(v);
 
             try
@@ -259,7 +288,7 @@ namespace ACE.Server.Tests.Vehicles
         public void HandleCargo_RefusesWhenVehicleMoving()
         {
             VehicleManager.EnabledOverride = true;
-            var v = CreateTestJeep(0x70000012, 1000.0, 2000.0, 100.0);
+            var v = CreateTestCargoVehicle(0x70000012, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(v);
 
             try
@@ -302,7 +331,7 @@ namespace ACE.Server.Tests.Vehicles
         public void HandleCargo_RefusesWhenPlayerTooFarFromTailgate()
         {
             VehicleManager.EnabledOverride = true;
-            var v = CreateTestJeep(0x70000013, 1000.0, 2000.0, 100.0);
+            var v = CreateTestCargoVehicle(0x70000013, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(v);
 
             try
@@ -356,7 +385,7 @@ namespace ACE.Server.Tests.Vehicles
         public void HandleCargo_RefusesInvalidActionOrDuplicateToggle()
         {
             VehicleManager.EnabledOverride = true;
-            var v = CreateTestJeep(0x70000014, 1000.0, 2000.0, 100.0);
+            var v = CreateTestCargoVehicle(0x70000014, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(v);
 
             try
@@ -437,6 +466,144 @@ namespace ACE.Server.Tests.Vehicles
                 VehicleManager.Unseat(v, player, placeOnGround: false);
                 Assert.IsFalse(VehicleManager.IsSeated(player), "Player must be safely unseated");
                 Assert.AreEqual(0u, v.SeatOccupants[0], "Seat 0 must be vacated");
+            }
+            finally
+            {
+                VehicleManager.UnregisterForTesting(v.Guid.Full);
+            }
+        }
+
+        [TestMethod]
+        public void HandleCargo_JeepMbRejectsCargoDeployAndPack()
+        {
+            VehicleManager.EnabledOverride = true;
+            var v = CreateTestJeep(0x70000017, 1000.0, 2000.0, 100.0);
+            VehicleManager.RegisterForTesting(v);
+
+            try
+            {
+                var player = CreateTestPlayer(0x10000009, 1000.0, 1996.95, 100.75);
+                VehicleManager.ClearSeatedForTesting(player);
+
+                // Jeep MB has CargoWcid == 0, HandleCargo must strictly reject deploy and pack
+                var deployMsg = new VehicleCargo { Vehicle = v.Guid.Full, Action = 1, Target = 0 };
+                var deployOk = VehicleManager.HandleCargo(player, deployMsg);
+                Assert.IsFalse(deployOk, "HandleCargo Deploy must return false for jeep-mb (CargoWcid == 0)");
+
+                var packMsg = new VehicleCargo { Vehicle = v.Guid.Full, Action = 2, Target = 0 };
+                var packOk = VehicleManager.HandleCargo(player, packMsg);
+                Assert.IsFalse(packOk, "HandleCargo Pack must return false for jeep-mb (CargoWcid == 0)");
+                Assert.IsFalse(v.CargoLoaded, "Jeep MB CargoLoaded must remain false");
+            }
+            finally
+            {
+                VehicleManager.UnregisterForTesting(v.Guid.Full);
+            }
+        }
+
+        [TestMethod]
+        public void FirstOpenSeat_ScansAndPrioritizesDriverSeat()
+        {
+            var v = CreateTestJeep(0x70000018, 1000.0, 2000.0, 100.0);
+            var playerDriverSide = CreateTestPlayer(0x10000010, 999.0, 2000.0, 100.0);
+            var playerShotgunSide = CreateTestPlayer(0x10000011, 1001.0, 2000.0, 100.0);
+            var playerRearLeft = CreateTestPlayer(0x10000012, 999.0, 1999.0, 100.0);
+            var playerRearRight = CreateTestPlayer(0x10000013, 1001.0, 1999.0, 100.0);
+
+            // 1. When empty, Seat 0 is always prioritized
+            Assert.AreEqual(0, v.FirstOpenSeat(playerShotgunSide.Location), "Empty vehicle prioritizes Seat 0 (driver)");
+            Assert.AreEqual(0, v.FirstOpenSeat(null), "Null player location prioritizes Seat 0");
+
+            // 2. Seat 0 occupied -> scans nearest unoccupied seat
+            v.SeatOccupants[0] = 0x10000010;
+
+            Assert.AreEqual(1, v.FirstOpenSeat(playerShotgunSide.Location), "Player on shotgun side chooses Seat 1");
+            Assert.AreEqual(2, v.FirstOpenSeat(playerRearLeft.Location), "Player at rear left chooses Seat 2");
+            Assert.AreEqual(3, v.FirstOpenSeat(playerRearRight.Location), "Player at rear right chooses Seat 3");
+
+            // 3. Seats 0 and 1 occupied -> selects nearest open rear seat
+            v.SeatOccupants[1] = 0x10000011;
+            Assert.AreEqual(2, v.FirstOpenSeat(playerRearLeft.Location));
+            Assert.AreEqual(3, v.FirstOpenSeat(playerRearRight.Location));
+
+            // 4. Seats 0, 1, 2 occupied -> selects seat 3
+            v.SeatOccupants[2] = 0x10000012;
+            Assert.AreEqual(3, v.FirstOpenSeat(playerDriverSide.Location));
+
+            // 5. All seats occupied -> returns -1
+            v.SeatOccupants[3] = 0x10000013;
+            Assert.AreEqual(-1, v.FirstOpenSeat(playerDriverSide.Location), "All seats occupied returns -1");
+        }
+
+        [TestMethod]
+        public void VehicleBoardCommand_SeatsPlayerInTargetSeatOrFallback()
+        {
+            VehicleManager.EnabledOverride = true;
+            var v = CreateTestJeep(0x70000019, 1000.0, 2000.0, 100.0);
+            VehicleManager.RegisterForTesting(v);
+
+            try
+            {
+                var player1 = CreateTestPlayer(0x10000021, 1000.0, 2000.0, 100.0);
+                var player2 = CreateTestPlayer(0x10000022, 1000.0, 2000.0, 100.0);
+
+                var session1 = (Session)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Session));
+                session1.SetPlayer(player1);
+                session1.VehicleCapabilities = VehicleWire.CapObserve | VehicleWire.CapPilot;
+
+                var session2 = (Session)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Session));
+                session2.SetPlayer(player2);
+                session2.VehicleCapabilities = VehicleWire.CapObserve | VehicleWire.CapPilot;
+
+                // Board passenger seat directly (Seat 1)
+                VehicleCommands.HandleVehicle(session1, "board", "1");
+                Assert.AreEqual(player1.Guid.Full, v.SeatOccupants[1], "Player 1 boards Seat 1");
+
+                // Board with fallback (Seat 0 is empty -> boards Seat 0)
+                VehicleCommands.HandleVehicle(session2, "board");
+                Assert.AreEqual(player2.Guid.Full, v.SeatOccupants[0], "Player 2 boards Seat 0 (first open seat)");
+            }
+            finally
+            {
+                VehicleManager.UnregisterForTesting(v.Guid.Full);
+            }
+        }
+
+        [TestMethod]
+        public void DriverExit_AutoBrakes_KeepsPassengersSeated()
+        {
+            VehicleManager.EnabledOverride = true;
+            var v = CreateTestJeep(0x7000001A, 1000.0, 2000.0, 100.0);
+            VehicleManager.RegisterForTesting(v);
+
+            try
+            {
+                var pilot = CreateTestPlayer(0x10000031, 1000.0, 2000.0, 100.0);
+                var passenger = CreateTestPlayer(0x10000032, 1000.0, 2000.0, 100.0);
+
+                VehicleManager.SetSeatedForTesting(pilot, v, 0);
+                VehicleManager.SetSeatedForTesting(passenger, v, 1);
+
+                v.State.Mode = VehicleMode.Driving;
+                v.State.Speed = 15.0f;
+                v.GroundState.Speed = 15.0;
+                v.GroundState.Mode = VehicleMode.Driving;
+
+                Assert.AreEqual(pilot.Guid.Full, v.SeatOccupants[0]);
+                Assert.AreEqual(passenger.Guid.Full, v.SeatOccupants[1]);
+
+                // Pilot exits moving vehicle
+                VehicleManager.Unseat(v, pilot, placeOnGround: false);
+
+                // Driver vacated, but passenger remains seated
+                Assert.AreEqual(0u, v.SeatOccupants[0], "Driver seat must be vacated");
+                Assert.AreEqual(passenger.Guid.Full, v.SeatOccupants[1], "Passenger must stay seated in Seat 1");
+                Assert.IsTrue(VehicleManager.IsSeated(passenger), "Passenger is still seated in VehicleManager");
+
+                // Step vehicle once with pilot == null: auto-handbrake decelerates
+                VehicleManager.StepVehicleForTesting(v, null);
+                Assert.IsTrue(v.GroundState.Speed < 15.0, "Vehicle should decelerate under auto-handbrake");
+                Assert.AreEqual(passenger.Guid.Full, v.SeatOccupants[1], "Passenger remains seated during auto-braking");
             }
             finally
             {

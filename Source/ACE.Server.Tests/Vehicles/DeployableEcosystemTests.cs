@@ -92,6 +92,22 @@ namespace ACE.Server.Tests.Vehicles
             return v;
         }
 
+        private static Vehicle CreateTestCargoVehicle(uint guid, double x = 1000.0, double y = 2000.0, double z = 100.0)
+        {
+            var p = VehicleProfile.JeepMb();
+            p.CargoWcid = 4_000_002;
+            p.Parts.Add(new VehiclePartDef { Offset = new Vector3(0.0f, -1.05f, 0.90f) });
+            p.PartRoles.Add(VehiclePartRole.Cargo);
+            var w = Vehicle.BuildWeenie(p);
+            var v = new Vehicle(w, new ObjectGuid(guid), p);
+            v.Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity);
+            v.State.X = x;
+            v.State.Y = y;
+            v.State.Z = z;
+            v.CargoLoaded = true;
+            return v;
+        }
+
         private static Vehicle CreateTestAircraft(uint guid, double x = 1000.0, double y = 2000.0, double z = 100.0)
         {
             var p = VehicleProfile.HellcatDemo();
@@ -1332,7 +1348,7 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T1_12_RS_04_JeepCargoDeployAndPack()
         {
-            var jeep = CreateTestJeep(0x70000207, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000207, 1000.0, 2000.0, 100.0);
             VehicleManager.RegisterForTesting(jeep);
             try
             {
@@ -1645,7 +1661,7 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T2_7_GATE_01_StoppedDeploy_0_0mps_Allowed()
         {
-            var jeep = CreateTestJeep(0x70000301, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000301, 1000.0, 2000.0, 100.0);
             jeep.State.Speed = 0.0;
             VehicleManager.RegisterForTesting(jeep);
             try
@@ -1660,7 +1676,7 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T2_7_GATE_02_MaxAllowedSpeedDeploy_0_25mps_Allowed()
         {
-            var jeep = CreateTestJeep(0x70000302, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000302, 1000.0, 2000.0, 100.0);
             jeep.State.Speed = 0.25;
             VehicleManager.RegisterForTesting(jeep);
             try
@@ -1675,7 +1691,7 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T2_7_GATE_03_OverspeedReject_0_26mps()
         {
-            var jeep = CreateTestJeep(0x70000303, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000303, 1000.0, 2000.0, 100.0);
             jeep.State.Speed = 0.26;
             VehicleManager.RegisterForTesting(jeep);
             try
@@ -1690,7 +1706,7 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T2_7_GATE_04_MaxTailgateDistance_3_80m_Allowed()
         {
-            var jeep = CreateTestJeep(0x70000304, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000304, 1000.0, 2000.0, 100.0);
             jeep.State.Speed = 0.0;
             VehicleManager.RegisterForTesting(jeep);
             try
@@ -1709,7 +1725,7 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T2_7_GATE_05_ExcessiveDistanceReject_3_85m()
         {
-            var jeep = CreateTestJeep(0x70000305, 1000.0, 2000.0, 100.0);
+            var jeep = CreateTestCargoVehicle(0x70000305, 1000.0, 2000.0, 100.0);
             jeep.State.Speed = 0.0;
             VehicleManager.RegisterForTesting(jeep);
             try

@@ -17,11 +17,11 @@ namespace ACE.Server.Vehicles
     {
         [CommandHandler("vehicle", AccessLevel.Developer, CommandHandlerFlag.RequiresWorld, 1,
             "holtburger vehicles demo.",
-            "spawn [profile]   - park a vehicle (default hellcat-demo) on open ground 6 m in front of you\n" +
+            "spawn [profile]   - park a vehicle (default hellcat-demo, jeep-mb) on open ground 6 m in front of you\n" +
             "despawn [all]     - remove the nearest vehicle (or all)\n" +
             "list              - list vehicles\n" +
             "terrain           - the vehicle terrain sampler's height under you (parity check vs the client)\n" +
-            "board             - (debug) seat yourself in the nearest vehicle regardless of capability\n" +
+            "board [seat]      - (debug) seat yourself in the nearest vehicle (seat 0..3 or first open seat)\n" +
             "rearm [all]       - fill the guns, lightning rails and bomb stations of the nearest vehicle (or all) now\n" +
             "infammo [on|off]  - infinite vehicle ammo cheat (server-wide; no argument = show the current state)")]
         public static void HandleVehicle(Session session, params string[] parameters)
@@ -35,7 +35,7 @@ namespace ACE.Server.Vehicles
                     var profile = VehicleProfile.ByKey(key);
                     if (profile == null)
                     {
-                        CommandHandlerHelper.WriteOutputInfo(session, $"unknown vehicle profile '{key}' (known: hellcat-demo)");
+                        CommandHandlerHelper.WriteOutputInfo(session, $"unknown vehicle profile '{key}' (known: hellcat-demo, jeep-mb, willys-mb)");
                         return;
                     }
                     var v = VehicleManager.Spawn(player, profile, out var error);
@@ -54,7 +54,7 @@ namespace ACE.Server.Vehicles
                         CommandHandlerHelper.WriteOutputInfo(session, $"despawned {all.Count} vehicle(s)");
                         return;
                     }
-                    var nearest = VehicleManager.All.OrderBy(v => v.Location.DistanceTo(player.Location)).FirstOrDefault();
+                    var nearest = VehicleManager.All.Where(v => v.Location != null).OrderBy(v => v.Location.DistanceTo(player.Location)).FirstOrDefault();
                     if (nearest == null)
                     {
                         CommandHandlerHelper.WriteOutputInfo(session, "no vehicles");
@@ -77,15 +77,38 @@ namespace ACE.Server.Vehicles
                 }
                 case "board":
                 {
-                    var nearest = VehicleManager.All.OrderBy(v => v.Location.DistanceTo(player.Location)).FirstOrDefault();
+                    var nearest = VehicleManager.All.Where(v => v.Location != null).OrderBy(v => v.Location.DistanceTo(player.Location)).FirstOrDefault();
                     if (nearest == null)
                     {
                         CommandHandlerHelper.WriteOutputInfo(session, "no vehicles");
                         return;
                     }
+                    int seat = -1;
+                    if (parameters.Length > 1 && int.TryParse(parameters[1], out var requestedSeat))
+                    {
+                        if (requestedSeat >= 0 && requestedSeat < nearest.SeatOccupants.Length && nearest.SeatOccupants[requestedSeat] == 0)
+                        {
+                            seat = requestedSeat;
+                        }
+                        else
+                        {
+                            seat = nearest.FirstOpenSeat(player.Location);
+                        }
+                    }
+                    else
+                    {
+                        seat = nearest.FirstOpenSeat(player.Location);
+                    }
+
+                    if (seat < 0)
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "vehicle is full");
+                        return;
+                    }
+
                     var caps = session.VehicleCapabilities;
                     session.VehicleCapabilities |= VehicleWire.CapPilot;
-                    VehicleManager.HandleBoard(session, new VehicleBoard { Vehicle = nearest.Guid.Full, Seat = 0 });
+                    VehicleManager.HandleBoard(session, new VehicleBoard { Vehicle = nearest.Guid.Full, Seat = (uint)seat });
                     session.VehicleCapabilities = caps | (VehicleManager.IsSeated(player) ? VehicleWire.CapPilot : 0);
                     return;
                 }
@@ -114,7 +137,7 @@ namespace ACE.Server.Vehicles
                     return;
                 }
                 default:
-                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @vehicle spawn [profile] | despawn [all] | list | terrain | board | rearm [all] | infammo [on|off]");
+                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @vehicle spawn [profile] | despawn [all] | list | terrain | board [seat] | rearm [all] | infammo [on|off]");
                     return;
             }
         }
@@ -159,7 +182,6 @@ namespace ACE.Server.Vehicles
         [CommandHandler("deployable", AccessLevel.Developer, CommandHandlerFlag.RequiresWorld, 1,
             "8-unit modular deployable ecosystem commands.",
             "spawn <wcid> [x y z]              - spawn deployable\n" +
-            "load <vehicleGuid> <slot> <wcid>  - load deployable into vehicle cargo bed\n" +
             "preset base                       - deploy Forward Operating Base (8 units)\n" +
             "fuel <guid> <amount>              - refuel power generator with scarabs\n" +
             "monsters <radarGuid> <on|off>     - toggle monster tracking on ground radar\n" +
@@ -170,7 +192,7 @@ namespace ACE.Server.Vehicles
             var player = session.Player;
             if (parameters.Length == 0)
             {
-                CommandHandlerHelper.WriteOutputInfo(session, "usage: @deployable spawn <wcid> [x y z] | load <vGuid> <slot> <wcid> | preset base | fuel <guid> <amount> | monsters <guid> <on|off> | list | despawn <guid|all>");
+                CommandHandlerHelper.WriteOutputInfo(session, "usage: @deployable spawn <wcid> [x y z] | preset base | fuel <guid> <amount> | monsters <guid> <on|off> | list | despawn <guid|all>");
                 return;
             }
 
@@ -208,52 +230,6 @@ namespace ACE.Server.Vehicles
                         CommandHandlerHelper.WriteOutputInfo(session, $"spawned deployable {d.Name} (0x{d.Guid.Full:X8}) at {spawnPos.ToLOCString()}");
                     else
                         CommandHandlerHelper.WriteOutputInfo(session, $"failed to spawn deployable wcid {wcid}");
-                    return;
-                }
-                case "load":
-                {
-                    if (parameters.Length < 4)
-                    {
-                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @deployable load <vehicleGuid> <slot> <wcid>");
-                        return;
-                    }
-
-                    uint vGuid;
-                    if (parameters[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-                        uint.TryParse(parameters[1].Substring(2), System.Globalization.NumberStyles.HexNumber, null, out vGuid);
-                    else
-                        uint.TryParse(parameters[1], out vGuid);
-
-                    if (!int.TryParse(parameters[2], out var slot) || (slot != 0 && slot != 1))
-                    {
-                        CommandHandlerHelper.WriteOutputInfo(session, "slot must be 0 or 1");
-                        return;
-                    }
-
-                    if (!uint.TryParse(parameters[3], out var wcid))
-                    {
-                        CommandHandlerHelper.WriteOutputInfo(session, "invalid wcid");
-                        return;
-                    }
-
-                    var v = VehicleManager.Get(vGuid);
-                    if (v == null)
-                    {
-                        CommandHandlerHelper.WriteOutputInfo(session, $"vehicle 0x{vGuid:X8} not found");
-                        return;
-                    }
-
-                    bool isFull = wcid is 4000010 or 4000011 or 4000012 or 4000014 or 4000002;
-                    bool loaded;
-                    if (isFull)
-                        loaded = v.LoadFullPallet(wcid);
-                    else
-                        loaded = v.LoadHalfPallet(slot, wcid);
-
-                    if (loaded)
-                        CommandHandlerHelper.WriteOutputInfo(session, $"loaded wcid {wcid} onto vehicle 0x{vGuid:X8} (slot {slot}, mask 0x{v.CargoMask:X2})");
-                    else
-                        CommandHandlerHelper.WriteOutputInfo(session, $"failed to load wcid {wcid} onto vehicle 0x{vGuid:X8} (bed occupied or incompatible)");
                     return;
                 }
                 case "preset":
@@ -396,7 +372,7 @@ namespace ACE.Server.Vehicles
                     return;
                 }
                 default:
-                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @deployable spawn <wcid> [x y z] | load <vGuid> <slot> <wcid> | preset base | fuel <guid> <amount> | monsters <guid> <on|off> | list | despawn <guid|all>");
+                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @deployable spawn <wcid> [x y z] | preset base | fuel <guid> <amount> | monsters <guid> <on|off> | list | despawn <guid|all>");
                     return;
             }
         }

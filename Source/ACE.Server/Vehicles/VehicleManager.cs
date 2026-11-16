@@ -110,7 +110,11 @@ namespace ACE.Server.Vehicles
         public static void SetSeatedForTesting(Player player, Vehicle v, int seat)
         {
             if (player != null && v != null)
+            {
                 seated[player.Guid.Full] = (v.Guid.Full, seat);
+                if (seat >= 0 && seat < v.SeatOccupants.Length)
+                    v.SeatOccupants[seat] = player.Guid.Full;
+            }
         }
 
         public static void ClearSeatedForTesting(Player player)
@@ -118,6 +122,8 @@ namespace ACE.Server.Vehicles
             if (player != null)
                 seated.TryRemove(player.Guid.Full, out _);
         }
+
+        public static void StepVehicleForTesting(Vehicle v, Player pilot) => StepVehicle(v, pilot);
 
         public static bool IsSeated(Player player) => player != null && seated.ContainsKey(player.Guid.Full);
 
@@ -602,14 +608,17 @@ namespace ACE.Server.Vehicles
             var high = InHighBand(v);
             var agl = Agl(v);
             var sight3d = high || (!double.IsNaN(agl) && agl > 200.0);
-            if (occ.PhysicsObj.ObjMaint.Sight3D != sight3d)
-                occ.PhysicsObj.ObjMaint.Sight3D = sight3d;
+            if (occ.PhysicsObj != null)
+            {
+                if (occ.PhysicsObj.ObjMaint != null && occ.PhysicsObj.ObjMaint.Sight3D != sight3d)
+                    occ.PhysicsObj.ObjMaint.Sight3D = sight3d;
+                occ.PhysicsObj.set_current_pos(new Physics.Common.Position(seatPos));
+            }
             occ.Location = seatPos;
-            occ.PhysicsObj.set_current_pos(new Physics.Common.Position(seatPos));
             var tc = Stopwatch.GetTimestamp();
             if (seatPos.Landblock != prevLb)
                 Relocate(occ, v);
-            if (v.SimStep % 6 == 0 && !high)
+            if (v.SimStep % 6 == 0 && !high && occ.PhysicsObj != null)
                 occ.CheckMonsters();
             v.Costs.PhasePilotRelocMonstersMs = (Stopwatch.GetTimestamp() - tc) * 1000.0 / Stopwatch.Frequency;
         }
@@ -744,7 +753,7 @@ namespace ACE.Server.Vehicles
                 v.Costs.BytesSent += ev.Data.Length;
                 v.Costs.MessagesSent++;
             }
-            session.Network.EnqueueSend(ev);
+            session?.Network?.EnqueueSend(ev);
         }
 
         static readonly List<Player> broadcastBuffer = new List<Player>();
@@ -820,8 +829,13 @@ namespace ACE.Server.Vehicles
                 return;
             SendTo(v, session, v.Profile.ToMsg(v.Guid.Full, v.VCap > 0 ? v.VCap : SpeedCap, SimHz));
             for (var i = 0; i < v.SeatOccupants.Length; i++)
-                if (v.SeatOccupants[i] != 0)
-                    SendTo(v, session, new VehicleSeatMsg { Vehicle = v.Guid.Full, Seat = (uint)i, Occupant = v.SeatOccupants[i], State = VehicleSeatMsg.StateOccupied });
+                SendTo(v, session, new VehicleSeatMsg
+                {
+                    Vehicle = v.Guid.Full,
+                    Seat = (uint)i,
+                    Occupant = v.SeatOccupants[i],
+                    State = v.SeatOccupants[i] != 0 ? VehicleSeatMsg.StateOccupied : VehicleSeatMsg.StateEmpty
+                });
             SendTo(v, session, v.BuildStateMsg(v.Pilot == player.Guid.Full));
         }
 
@@ -990,7 +1004,7 @@ namespace ACE.Server.Vehicles
 
         static void Refuse(Session session, uint vehicle, uint seat, VehicleRefusal reason)
         {
-            session.Network.EnqueueSend(new GameEventVehicle(session, new VehicleSeatMsg
+            session?.Network?.EnqueueSend(new GameEventVehicle(session, new VehicleSeatMsg
             {
                 Vehicle = vehicle, Seat = seat, Occupant = 0, State = VehicleSeatMsg.StateRefused, Reason = (uint)reason,
             }));
@@ -1063,7 +1077,7 @@ namespace ACE.Server.Vehicles
             seated[player.Guid.Full] = (v.Guid.Full, targetSeat);
             v.PlacedIdle = false;
             MarkAirborne(player, true);
-            player.PhysicsObj.ObjMaint.SetSightRadius(SightRadius);
+            player.PhysicsObj?.ObjMaint?.SetSightRadius(SightRadius);
 
             if (targetSeat == 0)
             {
@@ -1077,7 +1091,8 @@ namespace ACE.Server.Vehicles
             }
 
             // the body: no gravity while seated (retail observers would otherwise drop it between updates), seated motion
-            player.PhysicsObj.State &= ~PhysicsState.Gravity;
+            if (player.PhysicsObj != null)
+                player.PhysicsObj.State &= ~PhysicsState.Gravity;
             player.EnqueueBroadcastPhysicsState();
             var sit = new Motion(MotionStance.NonCombat, MotionCommand.Sitting);
             player.CurrentMotionState = sit;
@@ -1139,6 +1154,7 @@ namespace ACE.Server.Vehicles
             if (player == null || player.Location == null || msg == null) return false;
             var v = Get(msg.Vehicle);
             if (v == null || v.IsDestroyed) return false;
+            if (v.Profile == null || v.Profile.CargoWcid == 0) return false;
 
             // Requesting player must be on foot outside vehicle (not currently seated)
             if (IsSeated(player)) return false;

@@ -426,7 +426,7 @@ namespace ACE.Server.Vehicles
                 ReverseMax = -10.0f,
                 ClimbLimitCos = 0.71934f, // 44 deg
                 FordDepthMax = 0.8f,
-                CargoWcid = 4_000_002,
+                CargoWcid = 0,
                 LeadSeconds = 6f,
                 ObjectRadius = 4,
                 SightRadius = 112.5f,
@@ -435,10 +435,10 @@ namespace ACE.Server.Vehicles
             };
 
             // 4 Seats
-            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(-0.38f, -0.20f, 0.85f) }); // Seat 0 Driver (Front Left)
-            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(0.38f, -0.20f, 0.85f) });  // Seat 1 Shotgun (Front Right)
-            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(-0.38f, -0.85f, 0.95f) }); // Seat 2 Rear Bench Left
-            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(0.38f, -0.85f, 0.95f) });  // Seat 3 Rear Bench Right
+            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(-0.38f, -0.18f, +0.62f) }); // Seat 0 Driver (Front Left)
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(+0.38f, -0.18f, +0.62f) }); // Seat 1 Shotgun (Front Right)
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(-0.36f, -0.96f, +0.68f) }); // Seat 2 Rear Bench Left
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(+0.36f, -0.96f, +0.68f) }); // Seat 3 Rear Bench Right
 
             // Composite retail parts & roles
             // Wheels: WheelFL=5, WheelFR=6, WheelRL=7, WheelRR=8
@@ -446,10 +446,9 @@ namespace ACE.Server.Vehicles
             Part(p, 0x02000162, 0.74f, 1.02f, 0.38f, 0.707107f, 0f, -0.707107f, 0f, 1.15f, VehiclePartRole.WheelFR);
             Part(p, 0x02000162, -0.74f, -1.02f, 0.38f, 0.707107f, 0f, 0.707107f, 0f, 1.15f, VehiclePartRole.WheelRL);
             Part(p, 0x02000162, 0.74f, -1.02f, 0.38f, 0.707107f, 0f, -0.707107f, 0f, 1.15f, VehiclePartRole.WheelRR);
-            // Controls & Accessories: SteeringWheel=9, Tailgate=10, Cargo=11, Windscreen=12
+            // Controls & Accessories: SteeringWheel=9, Tailgate=10, Windscreen=12
             Part(p, 0x020018C8, -0.38f, 0.15f, 0.95f, 0.92388f, 0.38268f, 0f, 0f, 0.65f, VehiclePartRole.SteeringWheel);
             Part(p, 0x02001523, 0.0f, -1.55f, 0.75f, 0.707107f, 0f, 0f, 0.707107f, 1.45f, VehiclePartRole.Tailgate);
-            Part(p, 0x0200188D, 0.0f, -1.05f, 0.90f, 1f, 0f, 0f, 0f, 0.95f, VehiclePartRole.Cargo);
             Part(p, 0x0200013D, 0.0f, 0.40f, 1.10f, 0.9659f, 0.2588f, 0f, 0f, 1.40f, VehiclePartRole.Windscreen);
             // Body Tub, Chassis & Front Grille (Static=0)
             Part(p, 0x0200043C, 0.0f, -0.20f, 0.65f, 1f, 0f, 0f, 0f, 1.35f, VehiclePartRole.Static);

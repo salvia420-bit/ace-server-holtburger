@@ -45,5 +45,13 @@ namespace ACE.Server.Network.GameAction.Actions
             if (VehicleWire.ReadC2S(VehicleWire.OpCargo, message.Payload) is VehicleCargo msg)
                 VehicleManager.HandleCargo(session, msg);
         }
+
+        [GameAction(GameActionType.VehicleContainerAction)]
+        public static void HandleContainerAction(ClientMessage message, Session session)
+        {
+            if (!VehicleManager.Enabled) return;
+            if (VehicleWire.ReadC2S(VehicleWire.OpContainerAction, message.Payload) is VehicleContainerAction msg)
+                VehicleManager.HandleContainerAction(session, msg);
+        }
     }
 }

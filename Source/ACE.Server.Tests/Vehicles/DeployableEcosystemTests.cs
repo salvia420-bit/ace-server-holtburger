@@ -393,8 +393,8 @@ namespace ACE.Server.Tests.Vehicles
             public bool CargoLoaded => CargoMask != 0 || Slot0Wcid != 0;
 
             public static readonly Vector3 FullPalletOffset = new Vector3(0.00f, -1.15f, 0.72f);
-            public static readonly Vector3 Slot0HalfOffset = new Vector3(-0.60f, -1.15f, 0.72f);
-            public static readonly Vector3 Slot1HalfOffset = new Vector3(+0.60f, -1.15f, 0.72f);
+            public static readonly Vector3 Slot0HalfOffset = new Vector3(-0.3048f, -1.15f, 0.72f);
+            public static readonly Vector3 Slot1HalfOffset = new Vector3(+0.3048f, -1.15f, 0.72f);
 
             public bool LoadFullPallet(uint wcid)
             {
@@ -464,16 +464,18 @@ namespace ACE.Server.Tests.Vehicles
 
         public static class PalletGeometry
         {
-            public static readonly float FullWidthM = 2.40f;
-            public static readonly float FullLengthM = 2.40f;
-            public static readonly float FullHeightM = 0.15f;
+            public static readonly float FullWidthM = 1.2192f;
+            public static readonly float FullLengthM = 1.0160f;
+            public static readonly float FullHeightM = 0.1397f;
+            public static float FullDepthM => FullLengthM;
 
-            public static readonly float HalfWidthM = 1.20f;
-            public static readonly float HalfLengthM = 2.40f;
-            public static readonly float HalfHeightM = 0.15f;
+            public static readonly float HalfWidthM = 0.6096f;
+            public static readonly float HalfLengthM = 1.0160f;
+            public static readonly float HalfHeightM = 0.1397f;
+            public static float HalfDepthM => HalfLengthM;
 
-            public static readonly float HalfSlot0XOffsetM = -0.60f;
-            public static readonly float HalfSlot1XOffsetM = +0.60f;
+            public static readonly float HalfSlot0XOffsetM = -0.3048f;
+            public static readonly float HalfSlot1XOffsetM = +0.3048f;
 
             public static readonly float ForkPocketWidthM = 0.25f;
             public static readonly float ForkPocketHeightM = 0.10f;
@@ -979,27 +981,27 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T1_9_PA_01_FullPalletDimensions_2_40m()
         {
-            Assert.AreEqual(2.40f, PalletGeometry.FullWidthM, 1e-4f);
-            Assert.AreEqual(2.40f, PalletGeometry.FullLengthM, 1e-4f);
-            Assert.AreEqual(0.15f, PalletGeometry.FullHeightM, 1e-4f);
+            Assert.AreEqual(1.2192f, PalletGeometry.FullWidthM, 1e-4f);
+            Assert.AreEqual(1.0160f, PalletGeometry.FullLengthM, 1e-4f);
+            Assert.AreEqual(0.1397f, PalletGeometry.FullHeightM, 1e-4f);
 
             var bboxSize = PalletGeometry.FullBoundingBoxMax - PalletGeometry.FullBoundingBoxMin;
-            Assert.AreEqual(2.40f, bboxSize.X, 1e-4f);
-            Assert.AreEqual(2.40f, bboxSize.Y, 1e-4f);
-            Assert.AreEqual(0.15f, bboxSize.Z, 1e-4f);
+            Assert.AreEqual(1.2192f, bboxSize.X, 1e-4f);
+            Assert.AreEqual(1.0160f, bboxSize.Y, 1e-4f);
+            Assert.AreEqual(0.1397f, bboxSize.Z, 1e-4f);
         }
 
         [TestMethod]
         public void T1_9_PA_02_HalfPalletDimensions_1_20m()
         {
-            Assert.AreEqual(1.20f, PalletGeometry.HalfWidthM, 1e-4f);
-            Assert.AreEqual(2.40f, PalletGeometry.HalfLengthM, 1e-4f);
-            Assert.AreEqual(0.15f, PalletGeometry.HalfHeightM, 1e-4f);
+            Assert.AreEqual(0.6096f, PalletGeometry.HalfWidthM, 1e-4f);
+            Assert.AreEqual(1.0160f, PalletGeometry.HalfLengthM, 1e-4f);
+            Assert.AreEqual(0.1397f, PalletGeometry.HalfHeightM, 1e-4f);
 
             var bboxSize = PalletGeometry.HalfBoundingBoxMax - PalletGeometry.HalfBoundingBoxMin;
-            Assert.AreEqual(1.20f, bboxSize.X, 1e-4f);
-            Assert.AreEqual(2.40f, bboxSize.Y, 1e-4f);
-            Assert.AreEqual(0.15f, bboxSize.Z, 1e-4f);
+            Assert.AreEqual(0.6096f, bboxSize.X, 1e-4f);
+            Assert.AreEqual(1.0160f, bboxSize.Y, 1e-4f);
+            Assert.AreEqual(0.1397f, bboxSize.Z, 1e-4f);
         }
 
         [TestMethod]
@@ -1007,8 +1009,8 @@ namespace ACE.Server.Tests.Vehicles
         {
             var slot0Pos = new Vector3(PalletGeometry.HalfSlot0XOffsetM, 0f, 0f);
             var slot1Pos = new Vector3(PalletGeometry.HalfSlot1XOffsetM, 0f, 0f);
-            Assert.AreEqual(-0.60f, slot0Pos.X, 1e-4f);
-            Assert.AreEqual(+0.60f, slot1Pos.X, 1e-4f);
+            Assert.AreEqual(-0.3048f, slot0Pos.X, 1e-4f);
+            Assert.AreEqual(+0.3048f, slot1Pos.X, 1e-4f);
 
             var combined = PalletGeometry.ComputeSideBySideCombinedFootprint(slot0Pos, slot1Pos);
             Assert.AreEqual(PalletGeometry.FullWidthM, combined.X, 1e-4f, "Two Half Pallets side-by-side must equal one Full Pallet width");
@@ -1050,13 +1052,13 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void T1_10_JC_02_HalfPalletSlot0Mount()
         {
-            Assert.AreEqual(new Vector3(-0.60f, -1.15f, 0.72f), JeepCargoBedModel.Slot0HalfOffset);
+            Assert.AreEqual(new Vector3(-0.3048f, -1.15f, 0.72f), JeepCargoBedModel.Slot0HalfOffset);
         }
 
         [TestMethod]
         public void T1_10_JC_03_HalfPalletSlot1Mount()
         {
-            Assert.AreEqual(new Vector3(+0.60f, -1.15f, 0.72f), JeepCargoBedModel.Slot1HalfOffset);
+            Assert.AreEqual(new Vector3(+0.3048f, -1.15f, 0.72f), JeepCargoBedModel.Slot1HalfOffset);
         }
 
         [TestMethod]

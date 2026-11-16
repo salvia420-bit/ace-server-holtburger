@@ -263,6 +263,49 @@ namespace ACE.Server.Tests.Vehicles
                     }
                     return gc;
                 }
+                case "Vehicle_ContainerAction":
+                    return new VehicleContainerAction
+                    {
+                        Container = U(f, "Container"),
+                        Action = (byte)U(f, "Action"),
+                        SlotIndex = (byte)U(f, "SlotIndex"),
+                        SubSlot = (byte)U(f, "SubSlot"),
+                        Reserved = (byte)U(f, "Reserved"),
+                        CargoWcid = U(f, "CargoWcid"),
+                    };
+                case "Vehicle_ContainerState":
+                {
+                    var cs = new VehicleContainerStateMsg
+                    {
+                        ContainerGuid = U(f, "ContainerGuid"),
+                        ContainerKind = U(f, "ContainerKind"),
+                        DoorState = (byte)U(f, "DoorState"),
+                        LiveryId = (byte)U(f, "LiveryId"),
+                        MaxFullSlots = (byte)U(f, "MaxFullSlots"),
+                        Flags = (byte)U(f, "Flags"),
+                        OwnerGuid = U(f, "OwnerGuid"),
+                        Cell = U(f, "Cell"),
+                        Position = V3(f, "Position"),
+                        Heading = F(f, "Heading"),
+                        DoorProgress = F(f, "DoorProgress"),
+                        SerialNumber = U(f, "SerialNumber"),
+                    };
+                    if (f.TryGetProperty("Slots", out var slots))
+                    {
+                        foreach (var s in slots.EnumerateArray())
+                        {
+                            cs.Slots.Add(new ContainerSlotWire
+                            {
+                                SlotIndex = (byte)U(s, "SlotIndex"),
+                                PalletSize = (byte)U(s, "PalletSize"),
+                                SubSlot = (byte)U(s, "SubSlot"),
+                                Reserved = (byte)U(s, "Reserved"),
+                                CargoWcid = U(s, "CargoWcid"),
+                            });
+                        }
+                    }
+                    return cs;
+                }
                 default:
                     throw new InvalidOperationException(message);
             }
@@ -429,6 +472,41 @@ namespace ACE.Server.Tests.Vehicles
                         Assert.AreEqual((byte)U(gcontacts[i], "Reserved0"), gcm.Contacts[i].Reserved0, $"{name}: Contacts[{i}].Reserved0");
                         Assert.AreEqual((byte)U(gcontacts[i], "Reserved1"), gcm.Contacts[i].Reserved1, $"{name}: Contacts[{i}].Reserved1");
                         Assert.AreEqual((byte)U(gcontacts[i], "Reserved2"), gcm.Contacts[i].Reserved2, $"{name}: Contacts[{i}].Reserved2");
+                    }
+                    break;
+                case VehicleContainerAction ca:
+                    Assert.AreEqual(U(f, "Container"), ca.Container, $"{name}: Container");
+                    Assert.AreEqual((byte)U(f, "Action"), ca.Action, $"{name}: Action");
+                    Assert.AreEqual((byte)U(f, "SlotIndex"), ca.SlotIndex, $"{name}: SlotIndex");
+                    Assert.AreEqual((byte)U(f, "SubSlot"), ca.SubSlot, $"{name}: SubSlot");
+                    Assert.AreEqual((byte)U(f, "Reserved"), ca.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(U(f, "CargoWcid"), ca.CargoWcid, $"{name}: CargoWcid");
+                    break;
+                case VehicleContainerStateMsg cs:
+                    Assert.AreEqual(U(f, "ContainerGuid"), cs.ContainerGuid, $"{name}: ContainerGuid");
+                    Assert.AreEqual(U(f, "ContainerKind"), cs.ContainerKind, $"{name}: ContainerKind");
+                    Assert.AreEqual((byte)U(f, "DoorState"), cs.DoorState, $"{name}: DoorState");
+                    Assert.AreEqual((byte)U(f, "LiveryId"), cs.LiveryId, $"{name}: LiveryId");
+                    Assert.AreEqual((byte)U(f, "MaxFullSlots"), cs.MaxFullSlots, $"{name}: MaxFullSlots");
+                    Assert.AreEqual((byte)U(f, "Flags"), cs.Flags, $"{name}: Flags");
+                    Assert.AreEqual(U(f, "OwnerGuid"), cs.OwnerGuid, $"{name}: OwnerGuid");
+                    Assert.AreEqual(U(f, "Cell"), cs.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Position"), cs.Position, $"{name}: Position");
+                    Assert.AreEqual(F(f, "Heading"), cs.Heading, 0.001f, $"{name}: Heading");
+                    Assert.AreEqual(F(f, "DoorProgress"), cs.DoorProgress, 0.001f, $"{name}: DoorProgress");
+                    Assert.AreEqual(U(f, "SerialNumber"), cs.SerialNumber, $"{name}: SerialNumber");
+                    if (f.TryGetProperty("Slots", out var cSlots))
+                    {
+                        var slotArr = cSlots.EnumerateArray().ToList();
+                        Assert.AreEqual(slotArr.Count, cs.Slots.Count, $"{name}: Slots.Count");
+                        for (int i = 0; i < slotArr.Count; i++)
+                        {
+                            Assert.AreEqual((byte)U(slotArr[i], "SlotIndex"), cs.Slots[i].SlotIndex, $"{name}: Slots[{i}].SlotIndex");
+                            Assert.AreEqual((byte)U(slotArr[i], "PalletSize"), cs.Slots[i].PalletSize, $"{name}: Slots[{i}].PalletSize");
+                            Assert.AreEqual((byte)U(slotArr[i], "SubSlot"), cs.Slots[i].SubSlot, $"{name}: Slots[{i}].SubSlot");
+                            Assert.AreEqual((byte)U(slotArr[i], "Reserved"), cs.Slots[i].Reserved, $"{name}: Slots[{i}].Reserved");
+                            Assert.AreEqual(U(slotArr[i], "CargoWcid"), cs.Slots[i].CargoWcid, $"{name}: Slots[{i}].CargoWcid");
+                        }
                     }
                     break;
             }
@@ -783,6 +861,74 @@ namespace ACE.Server.Tests.Vehicles
             var evil = (byte[])gcBytes.Clone();
             BitConverter.GetBytes(uint.MaxValue).CopyTo(evil, contactCountAt);
             Assert.IsNull(Read("S2C", VehicleWire.OpGroundContacts, evil), "hostile ground contact count");
+        }
+
+        [TestMethod]
+        public void Hbv1V5FieldsAndEnums()
+        {
+            Assert.AreEqual(5, VehicleWire.Version);
+            Assert.AreEqual(5, VehicleWire.V5);
+
+            Assert.AreEqual(10u, (uint)DeployableKind.IsoContainer20);
+            Assert.AreEqual(11u, (uint)DeployableKind.IsoContainer40);
+            Assert.AreEqual(12u, (uint)DeployableKind.IsoContainer40HC);
+
+            var actionFx = Fixture("vehicle_container_action");
+            var actionHex = actionFx.GetProperty("hex").GetString();
+            var action = (VehicleContainerAction)Read("C2S", VehicleWire.OpContainerAction, Hex(actionHex));
+            Assert.IsNotNull(action);
+            Assert.AreEqual(1342177400u, action.Container);
+            Assert.AreEqual((byte)3, action.Action);
+            Assert.AreEqual((byte)2, action.SlotIndex);
+            Assert.AreEqual((byte)1, action.SubSlot);
+            Assert.AreEqual((byte)0, action.Reserved);
+            Assert.AreEqual(4000010u, action.CargoWcid);
+
+            var stateFx = Fixture("vehicle_container_state");
+            var stateHex = stateFx.GetProperty("hex").GetString();
+            var state = (VehicleContainerStateMsg)Read("S2C", VehicleWire.OpContainerState, Hex(stateHex));
+            Assert.IsNotNull(state);
+            Assert.AreEqual(1342177400u, state.ContainerGuid);
+            Assert.AreEqual(10u, state.ContainerKind);
+            Assert.AreEqual((byte)2, state.DoorState);
+            Assert.AreEqual((byte)1, state.LiveryId);
+            Assert.AreEqual((byte)10, state.MaxFullSlots);
+            Assert.AreEqual((byte)1, state.Flags);
+            Assert.AreEqual(1342177281u, state.OwnerGuid);
+            Assert.AreEqual(2847146009u, state.Cell);
+            Assert.AreEqual(new Vector3(105.0f, 55.0f, 12.0f), state.Position);
+            Assert.AreEqual(1.570796f, state.Heading, 0.001f);
+            Assert.AreEqual(1.0f, state.DoorProgress, 0.001f);
+            Assert.AreEqual(123456u, state.SerialNumber);
+            Assert.AreEqual(1, state.Slots.Count);
+            Assert.AreEqual((byte)0, state.Slots[0].SlotIndex);
+            Assert.AreEqual((byte)2, state.Slots[0].PalletSize);
+            Assert.AreEqual((byte)0, state.Slots[0].SubSlot);
+            Assert.AreEqual((byte)0, state.Slots[0].Reserved);
+            Assert.AreEqual(4000010u, state.Slots[0].CargoWcid);
+        }
+
+        [TestMethod]
+        public void Hbv1TruncatedV5TailAndHostileV5CountsRejected()
+        {
+            foreach (var (name, op) in new[] {
+                ("vehicle_container_action", VehicleWire.OpContainerAction),
+                ("vehicle_container_state", VehicleWire.OpContainerState) })
+            {
+                var bytes = Hex(Fixture(name).GetProperty("hex").GetString());
+                foreach (var cut in new[] { bytes.Length - 1, bytes.Length - 4, 12, 8, 4 })
+                {
+                    var dir = name == "vehicle_container_action" ? "C2S" : "S2C";
+                    Assert.IsNull(Read(dir, op, bytes.Take(cut).ToArray()), $"{name} cut {cut}");
+                }
+            }
+
+            var fx = Fixture("vehicle_container_state");
+            var csBytes = Hex(fx.GetProperty("hex").GetString());
+            var slotCountAt = 8 + 4 + 4 + 1 + 1 + 1 + 1 + 4 + 4 + 12 + 4 + 4 + 4;
+            var evil = (byte[])csBytes.Clone();
+            BitConverter.GetBytes(uint.MaxValue).CopyTo(evil, slotCountAt);
+            Assert.IsNull(Read("S2C", VehicleWire.OpContainerState, evil), "hostile container slot count");
         }
 
         [TestMethod]

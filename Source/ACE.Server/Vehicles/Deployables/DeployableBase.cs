@@ -80,7 +80,7 @@ namespace ACE.Server.Vehicles.Deployables
             };
         }
 
-        public void BroadcastState(float range = 600.0f)
+        public virtual void BroadcastState(float range = 600.0f)
         {
             if (Location == null) return;
             var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;

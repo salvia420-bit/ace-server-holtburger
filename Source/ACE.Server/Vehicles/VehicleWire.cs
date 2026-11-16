@@ -33,13 +33,15 @@ namespace ACE.Server.Vehicles
     {
         public const uint Tag = 0x31564248;
         /// <summary>The version every writer here emits, and the newest one read in full.</summary>
-        public const ushort Version = 4;
+        public const ushort Version = 5;
         /// <summary>The first version carrying the v2 fields.</summary>
         public const ushort V2 = 2;
         /// <summary>The first version carrying the v3 fields.</summary>
         public const ushort V3 = 3;
         /// <summary>The first version carrying the v4 fields.</summary>
         public const ushort V4 = 4;
+        /// <summary>The first version carrying the v5 fields.</summary>
+        public const ushort V5 = 5;
 
         // capability bits (ClientCapabilities.Flags / CapabilitiesAck.Granted)
         public const uint CapObserve = 0x1;
@@ -52,6 +54,7 @@ namespace ACE.Server.Vehicles
         public const uint OpExit = 0x0903;
         public const uint OpInput = 0x0905;
         public const uint OpCargo = 0x0909;
+        public const uint OpContainerAction = 0x090E;
 
         // S2C game events
         public const uint OpCapabilitiesAck = 0x0900;
@@ -64,6 +67,7 @@ namespace ACE.Server.Vehicles
         public const uint OpDeployableState = 0x090B;
         public const uint OpDeployableFire = 0x090C;
         public const uint OpGroundContacts = 0x090D;
+        public const uint OpContainerState = 0x090E;
 
         public static class VehicleLocomotion
         {
@@ -124,6 +128,7 @@ namespace ACE.Server.Vehicles
                     OpExit => new VehicleExit { Vehicle = r.ReadUInt32(), Mode = r.ReadUInt32() },
                     OpInput => ReadInput(r),
                     OpCargo => VehicleCargo.ReadBody(r, version),
+                    OpContainerAction => VehicleContainerAction.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -170,6 +175,7 @@ namespace ACE.Server.Vehicles
                     OpDeployableState => VehicleDeployableStateMsg.ReadBody(r, version),
                     OpDeployableFire => VehicleDeployableFireMsg.ReadBody(r, version),
                     OpGroundContacts => VehicleGroundContactsMsg.ReadBody(r, version),
+                    OpContainerState => VehicleContainerStateMsg.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -907,6 +913,9 @@ namespace ACE.Server.Vehicles
         GroundRadar = 7,
         MortarTurret = 8,
         HeavyLaserTurret = 9,
+        IsoContainer20 = 10,
+        IsoContainer40 = 11,
+        IsoContainer40HC = 12,
     }
 
     public enum PalletSize : byte
@@ -1139,6 +1148,128 @@ namespace ACE.Server.Vehicles
             var n = VehicleWire.ReadCount(r, GroundContactWire.WireSize);
             for (var i = 0; i < n; i++)
                 m.Contacts.Add(GroundContactWire.Read(r));
+            return m;
+        }
+    }
+
+    public struct ContainerSlotWire
+    {
+        public const int WireSize = 8;
+
+        public byte SlotIndex;
+        public byte PalletSize;
+        public byte SubSlot;
+        public byte Reserved;
+        public uint CargoWcid;
+
+        public static ContainerSlotWire Read(BinaryReader r) => new ContainerSlotWire
+        {
+            SlotIndex = r.ReadByte(),
+            PalletSize = r.ReadByte(),
+            SubSlot = r.ReadByte(),
+            Reserved = r.ReadByte(),
+            CargoWcid = r.ReadUInt32(),
+        };
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(SlotIndex);
+            w.Write(PalletSize);
+            w.Write(SubSlot);
+            w.Write(Reserved);
+            w.Write(CargoWcid);
+        }
+    }
+
+    public sealed class VehicleContainerAction : VehicleC2S
+    {
+        public uint Container;
+        public byte Action;
+        public byte SlotIndex;
+        public byte SubSlot;
+        public byte Reserved;
+        public uint CargoWcid;
+
+        public override uint Opcode => VehicleWire.OpContainerAction;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(Container);
+            w.Write(Action);
+            w.Write(SlotIndex);
+            w.Write(SubSlot);
+            w.Write(Reserved);
+            w.Write(CargoWcid);
+        }
+
+        internal static VehicleContainerAction ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleContainerAction
+        {
+            Container = r.ReadUInt32(),
+            Action = r.ReadByte(),
+            SlotIndex = r.ReadByte(),
+            SubSlot = r.ReadByte(),
+            Reserved = r.ReadByte(),
+            CargoWcid = r.ReadUInt32(),
+        };
+    }
+
+    public sealed class VehicleContainerStateMsg : VehicleS2C
+    {
+        public uint ContainerGuid;
+        public uint ContainerKind;
+        public byte DoorState;
+        public byte LiveryId;
+        public byte MaxFullSlots;
+        public byte Flags;
+        public uint OwnerGuid;
+        public uint Cell;
+        public Vector3 Position;
+        public float Heading;
+        public float DoorProgress;
+        public uint SerialNumber;
+        public List<ContainerSlotWire> Slots = new List<ContainerSlotWire>();
+
+        public override uint Opcode => VehicleWire.OpContainerState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(ContainerGuid);
+            w.Write(ContainerKind);
+            w.Write(DoorState);
+            w.Write(LiveryId);
+            w.Write(MaxFullSlots);
+            w.Write(Flags);
+            w.Write(OwnerGuid);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+            w.Write(Heading);
+            w.Write(DoorProgress);
+            w.Write(SerialNumber);
+            w.Write((uint)Slots.Count);
+            foreach (var slot in Slots)
+                slot.Write(w);
+        }
+
+        internal static VehicleContainerStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
+        {
+            var m = new VehicleContainerStateMsg
+            {
+                ContainerGuid = r.ReadUInt32(),
+                ContainerKind = r.ReadUInt32(),
+                DoorState = r.ReadByte(),
+                LiveryId = r.ReadByte(),
+                MaxFullSlots = r.ReadByte(),
+                Flags = r.ReadByte(),
+                OwnerGuid = r.ReadUInt32(),
+                Cell = r.ReadUInt32(),
+                Position = VehicleWire.ReadVec3(r),
+                Heading = r.ReadSingle(),
+                DoorProgress = r.ReadSingle(),
+                SerialNumber = r.ReadUInt32(),
+            };
+            var n = VehicleWire.ReadCount(r, ContainerSlotWire.WireSize);
+            for (var i = 0; i < n; i++)
+                m.Slots.Add(ContainerSlotWire.Read(r));
             return m;
         }
     }

@@ -1,0 +1,937 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Text;
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Entity.Models;
+using ACE.Server.Managers;
+using ACE.Server.Network;
+using ACE.Server.Network.GameMessages.Messages;
+using ACE.Server.Vehicles.AirDefense;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Vehicles.Deployables
+{
+    public enum ContainerDoorState : byte
+    {
+        Closed = 0,
+        Opening = 1,
+        Open = 2,
+        Closing = 3,
+    }
+
+    public class PinwheelBaySlot
+    {
+        public int SlotIndex { get; set; }
+        public float X { get; set; }
+        public float Y { get; set; }
+        public char Orient { get; set; }
+        public float Dx { get; set; }
+        public float Dy { get; set; }
+        public bool Occupied { get; set; }
+        public uint[] OccupiedWcids { get; } = new uint[2];
+        public uint OccupiedWcid
+        {
+            get => OccupiedWcids[0] != 0 ? OccupiedWcids[0] : OccupiedWcids[1];
+            set => OccupiedWcids[0] = value;
+        }
+        public PalletSize OccupiedPalletSize { get; set; } = PalletSize.None;
+        public byte OccupiedSubSlots { get; set; } = 0; // bit 0: SubSlot 0, bit 1: SubSlot 1
+    }
+
+    /// <summary>
+    /// Interactive ISO 668 shipping containers (20-ft 22G1, 40-ft 42G1, 40-ft High-Cube 45G1).
+    /// Subclasses DeployableBase; excluded from shard database persistence.
+    /// Supports rear cargo doors, fold-down ramp, walkable deck collision, and multi-unit pallet logistics.
+    /// </summary>
+    public class IsoContainerDeployable : DeployableBase
+    {
+        public const uint Wcid20ft = 4000020;
+        public const uint Wcid40ft = 4000021;
+        public const uint Wcid40ftHC = 4000022;
+
+        public const float FloorElevationZ = 0.162f;
+        public const float StandardRoofElevationZ = 2.591f;
+        public const float HighCubeRoofElevationZ = 2.896f;
+        public const float RampLength = 0.85f;
+        public const float DoorAnimationDurationSec = 1.2f;
+
+        public static readonly Dictionary<char, int> LetterWeights = new Dictionary<char, int>
+        {
+            ['A'] = 10, ['B'] = 12, ['C'] = 13, ['D'] = 14, ['E'] = 15, ['F'] = 16, ['G'] = 17, ['H'] = 18, ['I'] = 19, ['J'] = 20,
+            ['K'] = 21, ['L'] = 23, ['M'] = 24, ['N'] = 25, ['O'] = 26, ['P'] = 27, ['Q'] = 28, ['R'] = 29, ['S'] = 30, ['T'] = 31,
+            ['U'] = 32, ['V'] = 34, ['W'] = 35, ['X'] = 36, ['Y'] = 37, ['Z'] = 38
+        };
+
+        public uint SerialNumber { get; set; } = 100000;
+        public byte LiveryId { get; set; } = 0;
+        public string IsoGroup { get; private set; }
+        public string IsoType { get; private set; }
+        public string IsoCode => "HLTB U " + SerialNumber.ToString("D6") + "-" + ComputeIso6346CheckDigit("HLTB", 'U', SerialNumber);
+
+        public override string Name => Wcid switch
+        {
+            Wcid20ft => "20-ft Standard ISO Container (1CC / 22G1)",
+            Wcid40ft => "40-ft Standard ISO Container (1AA / 42G1)",
+            Wcid40ftHC => "40-ft High-Cube ISO Container (1AAA / 45G1)",
+            _ => base.Name
+        };
+
+        public Vector3 ExternalDimensions { get; private set; }
+        public Vector3 InternalDimensions { get; private set; }
+        public Vector2 DoorOpeningDimensions { get; private set; }
+
+        public float FloorZ { get; private set; } = FloorElevationZ;
+        public float RoofZ { get; private set; }
+        public int MaxFullSlots { get; private set; }
+        public int MaxHalfSlots { get; private set; }
+
+        public bool HasForkliftPockets { get; private set; }
+        public Vector3 ForkliftPocketDimensions { get; private set; }
+        public float ForkliftPocketCenterDistance { get; private set; }
+
+        public bool HasGooseneckTunnel { get; private set; }
+        public Vector3 GooseneckTunnelDimensions { get; private set; }
+
+        public bool HasHazardChevrons { get; private set; }
+        public Vector2 CornerCastingsCenterDistance { get; private set; }
+
+        public ContainerDoorState DoorState { get; private set; } = ContainerDoorState.Closed;
+        public float DoorProgress { get; private set; } = 0.0f;
+
+        public List<PinwheelBaySlot> Slots { get; } = new List<PinwheelBaySlot>();
+        public int OccupiedFullBayCount => Slots.Count(s => s.Occupied || s.OccupiedSubSlots != 0);
+
+        private Vector3? _customPosition;
+        public new Vector3 Position
+        {
+            get
+            {
+                if (_customPosition.HasValue) return _customPosition.Value;
+                if (Location != null)
+                {
+                    var (gx, gy, gz) = Vehicle.ToGlobal(Location);
+                    return new Vector3((float)gx, (float)gy, (float)gz);
+                }
+                return Vector3.Zero;
+            }
+            set => _customPosition = value;
+        }
+
+        private float? _customHeadingRad;
+        public float HeadingRad
+        {
+            get
+            {
+                if (_customHeadingRad.HasValue) return _customHeadingRad.Value;
+                return Heading;
+            }
+            set => _customHeadingRad = value;
+        }
+
+        public IsoContainerDeployable(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle = null, Player deployer = null)
+            : base(weenie, guid, parentVehicle, deployer)
+        {
+            Pallet = PalletSize.None;
+            SerialNumber = (guid.Full & 0x000FFFFFu) % 900000u + 100000u;
+            InitializeContainer(weenie.WeenieClassId);
+        }
+
+        public IsoContainerDeployable(uint wcid, Vector3? position = null, float heading = 0f)
+            : base(BuildWeenie(wcid), new ObjectGuid(0x75000000u | ((uint)new Random().Next(0x00010000, 0x000FFFFF))), null, null)
+        {
+            Pallet = PalletSize.None;
+            Position = position ?? Vector3.Zero;
+            HeadingRad = heading;
+            InitializeContainer(wcid);
+        }
+
+        private void InitializeContainer(uint wcid)
+        {
+            switch (wcid)
+            {
+                case Wcid20ft:
+                    Kind = DeployableKind.IsoContainer20;
+                    IsoGroup = "22G1";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.352f, 5.898f, 2.393f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 10;
+                    MaxHalfSlots = 20;
+                    HasForkliftPockets = true;
+                    ForkliftPocketDimensions = new Vector3(0.356f, 0f, 0.115f);
+                    ForkliftPocketCenterDistance = 2.050f;
+                    HasGooseneckTunnel = false;
+                    HasHazardChevrons = false;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    Initialize20ftSlots();
+                    break;
+
+                case Wcid40ft:
+                    Kind = DeployableKind.IsoContainer40;
+                    IsoGroup = "42G1";
+                    IsoType = "1AA";
+                    ExternalDimensions = new Vector3(2.438f, 12.192f, 2.591f);
+                    InternalDimensions = new Vector3(2.352f, 12.032f, 2.393f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 21;
+                    MaxHalfSlots = 42;
+                    HasForkliftPockets = false; // Prohibited per ISO 1496-1
+                    HasGooseneckTunnel = false;
+                    HasHazardChevrons = false;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 11.985f);
+                    Initialize40ftSlots();
+                    break;
+
+                case Wcid40ftHC:
+                    Kind = DeployableKind.IsoContainer40HC;
+                    IsoGroup = "45G1";
+                    IsoType = "1AAA";
+                    ExternalDimensions = new Vector3(2.438f, 12.192f, 2.896f);
+                    InternalDimensions = new Vector3(2.352f, 12.032f, 2.698f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.585f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = HighCubeRoofElevationZ;
+                    MaxFullSlots = 21;
+                    MaxHalfSlots = 42;
+                    HasForkliftPockets = false;
+                    HasGooseneckTunnel = true;
+                    GooseneckTunnelDimensions = new Vector3(1.020f, 3.150f, 0.120f);
+                    HasHazardChevrons = true;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 11.985f);
+                    Initialize40ftSlots();
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(wcid), $"Unknown container WCID: {wcid}");
+            }
+        }
+
+        private void Initialize20ftSlots()
+        {
+            Slots.Clear();
+            (float x, float y, char orient, float dx, float dy)[] rawSlots = new[]
+            {
+                (-0.5080f, +2.3889f, 'X', 1.2192f, 1.0160f),
+                (+0.6096f, +2.2873f, 'Y', 1.0160f, 1.2192f),
+                (+0.5080f, +1.1697f, 'X', 1.2192f, 1.0160f),
+                (-0.6096f, +1.2713f, 'Y', 1.0160f, 1.2192f),
+                (-0.5080f, +0.1016f, 'X', 1.2192f, 1.0160f),
+                (+0.6096f, -0.0000f, 'Y', 1.0160f, 1.2192f),
+                (+0.5080f, -1.1176f, 'X', 1.2192f, 1.0160f),
+                (-0.6096f, -1.0160f, 'Y', 1.0160f, 1.2192f),
+                (-0.5080f, -2.2873f, 'Y', 1.0160f, 1.2192f),
+                (+0.5080f, -2.2873f, 'Y', 1.0160f, 1.2192f),
+            };
+
+            for (int i = 0; i < rawSlots.Length; i++)
+            {
+                var r = rawSlots[i];
+                Slots.Add(new PinwheelBaySlot { SlotIndex = i, X = r.x, Y = r.y, Orient = r.orient, Dx = r.dx, Dy = r.dy });
+            }
+        }
+
+        private void Initialize40ftSlots()
+        {
+            Slots.Clear();
+            float[] quadCenters = new[] { +4.8768f, +2.6416f, +0.4064f, -1.8288f };
+            int idx = 0;
+            for (int q = 0; q < quadCenters.Length; q++)
+            {
+                float yc = quadCenters[q];
+                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5080f, Y = yc + 0.6096f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
+                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6096f, Y = yc + 0.5080f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
+                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.5080f, Y = yc - 0.6096f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
+                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.6096f, Y = yc - 0.5080f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
+            }
+
+            // Asymmetric rear tier (5 slots)
+            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -3.4544f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
+            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -4.4704f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
+            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -5.4864f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
+            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6384f, Y = -3.5560f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
+            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6384f, Y = -4.7752f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
+        }
+
+        public static Weenie BuildWeenie(uint wcid, Vehicle parentVehicle = null, Player deployer = null)
+        {
+            return wcid switch
+            {
+                Wcid20ft => BuildDeployableWeenie(Wcid20ft, "hbcontainer_20ft", "20-ft Standard ISO Container (1CC / 22G1)", "20-ft standard shipping container with rear cargo doors and fold-down ramp."),
+                Wcid40ft => BuildDeployableWeenie(Wcid40ft, "hbcontainer_40ft", "40-ft Standard ISO Container (1AA / 42G1)", "40-ft standard shipping container with rear cargo doors and fold-down ramp."),
+                Wcid40ftHC => BuildDeployableWeenie(Wcid40ftHC, "hbcontainer_40fthc", "40-ft High-Cube ISO Container (1AAA / 45G1)", "40-ft high-cube shipping container with rear cargo doors and fold-down ramp."),
+                _ => BuildDeployableWeenie(wcid, "hbcontainer", "ISO Container", "Shipping container.")
+            };
+        }
+
+        public void SetDoorProgress(float progress)
+        {
+            if (float.IsNaN(progress))
+            {
+                DoorProgress = 0.0f;
+                DoorState = ContainerDoorState.Closed;
+                return;
+            }
+
+            DoorProgress = Math.Clamp(progress, 0.0f, 1.0f);
+            if (DoorProgress <= 0.0f)
+                DoorState = ContainerDoorState.Closed;
+            else if (DoorProgress >= 1.0f)
+                DoorState = ContainerDoorState.Open;
+            else if (DoorState == ContainerDoorState.Closed)
+                DoorState = ContainerDoorState.Opening;
+            else if (DoorState == ContainerDoorState.Open)
+                DoorState = ContainerDoorState.Closing;
+        }
+
+        public void OpenDoors()
+        {
+            if (DoorState == ContainerDoorState.Open) return;
+            DoorState = ContainerDoorState.Opening;
+        }
+
+        public void CloseDoors()
+        {
+            if (DoorState == ContainerDoorState.Closed) return;
+            DoorState = ContainerDoorState.Closing;
+        }
+
+        public void ToggleDoors()
+        {
+            switch (DoorState)
+            {
+                case ContainerDoorState.Closed:
+                    DoorState = ContainerDoorState.Opening;
+                    break;
+                case ContainerDoorState.Open:
+                    DoorState = ContainerDoorState.Closing;
+                    break;
+                case ContainerDoorState.Opening:
+                    DoorState = ContainerDoorState.Closing;
+                    break;
+                case ContainerDoorState.Closing:
+                    DoorState = ContainerDoorState.Opening;
+                    break;
+            }
+        }
+
+        public override void Tick(double elapsedSeconds)
+        {
+            base.Tick(elapsedSeconds);
+
+            if (DoorState == ContainerDoorState.Closed || DoorState == ContainerDoorState.Open)
+                return;
+
+            if (double.IsNaN(elapsedSeconds) || elapsedSeconds <= 0.0)
+                return;
+
+            float delta = (float)(elapsedSeconds / (double)DoorAnimationDurationSec);
+
+            if (DoorState == ContainerDoorState.Opening)
+            {
+                DoorProgress = Math.Clamp(DoorProgress + delta, 0.0f, 1.0f);
+                if (DoorProgress >= 0.9999f)
+                {
+                    DoorProgress = 1.0f;
+                    DoorState = ContainerDoorState.Open;
+                    BroadcastState();
+                }
+            }
+            else if (DoorState == ContainerDoorState.Closing)
+            {
+                DoorProgress = Math.Clamp(DoorProgress - delta, 0.0f, 1.0f);
+                if (DoorProgress <= 0.0001f)
+                {
+                    DoorProgress = 0.0f;
+                    DoorState = ContainerDoorState.Closed;
+                    BroadcastState();
+                }
+            }
+        }
+
+        public override void ActOnUse(WorldObject activator)
+        {
+            ToggleDoors();
+            if (activator is Player player)
+            {
+                var doorStr = DoorState == ContainerDoorState.Opening ? "OPENING" :
+                              DoorState == ContainerDoorState.Closing ? "CLOSING" :
+                              DoorState == ContainerDoorState.Open ? "OPEN" : "CLOSED";
+                var typeStr = IsoGroup;
+                var checkDigit = ComputeIso6346CheckDigit("HLTB", 'U', SerialNumber);
+                var label = OccupiedFullBayCount >= 7 ? " (FOB-in-a-Box)" : "";
+                var msg = $"[ISO 6346] HLTB U {SerialNumber:D6}-{checkDigit} [{typeStr}] | Doors: {doorStr} | Cargo: {OccupiedFullBayCount}/{MaxFullSlots} Full Slots{label}";
+                player.SendMessage(msg, ChatMessageType.Broadcast);
+            }
+            BroadcastState();
+        }
+
+        public static int ComputeIso6346CheckDigit(string owner, char category, uint serial)
+        {
+            if (serial > 999999)
+                throw new ArgumentException($"Invalid ISO 6346 serial number (must be 0-999999): {serial}");
+
+            var cleanedOwner = owner?.Trim().ToUpperInvariant() ?? "";
+            string code;
+            if (cleanedOwner.Length >= 4)
+                code = $"{cleanedOwner}{serial:D6}";
+            else
+                code = $"{cleanedOwner}{char.ToUpperInvariant(category)}{serial:D6}";
+            return ComputeIso6346CheckDigit(code);
+        }
+
+        public static int ComputeIso6346CheckDigit(string prefix, uint serial)
+        {
+            if (serial > 999999)
+                throw new ArgumentException($"Invalid ISO 6346 serial number (must be 0-999999): {serial}");
+
+            var cleaned = prefix?.Trim().ToUpperInvariant() ?? "";
+            return ComputeIso6346CheckDigit($"{cleaned}{serial:D6}");
+        }
+
+        public static int ComputeIso6346CheckDigit(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                throw new ArgumentException("ISO 6346 container string cannot be null or empty.");
+
+            var sb = new StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char ch = raw[i];
+
+                if (char.IsWhiteSpace(ch) || ch == '-')
+                    continue;
+
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+                {
+                    sb.Append(char.ToUpperInvariant(ch));
+                }
+                else
+                {
+                    throw new ArgumentException($"Invalid character in ISO 6346 string: '{(ch == '\0' ? "\\0" : ch.ToString())}'");
+                }
+            }
+
+            var cleaned = sb.ToString();
+
+            if (cleaned.Length != 10 && cleaned.Length != 11)
+                throw new ArgumentException($"Invalid ISO 6346 input length ({cleaned.Length}): '{raw}'");
+
+            var prefix = cleaned.Substring(0, 4);
+            var serial = cleaned.Substring(4, 6);
+
+            if (!prefix.All(ch => ch >= 'A' && ch <= 'Z'))
+                throw new ArgumentException($"Invalid ISO 6346 prefix: '{prefix}'");
+
+            if (!serial.All(ch => ch >= '0' && ch <= '9'))
+                throw new ArgumentException($"Invalid ISO 6346 serial: '{serial}'");
+
+            if (cleaned.Length == 11 && (cleaned[10] < '0' || cleaned[10] > '9'))
+                throw new ArgumentException($"Invalid ISO 6346 check digit: '{cleaned[10]}'");
+
+            int sum = 0;
+            for (int i = 0; i < 10; i++)
+            {
+                char ch = cleaned[i];
+                int val;
+                if (ch >= '0' && ch <= '9')
+                {
+                    val = ch - '0';
+                }
+                else
+                {
+                    if (!LetterWeights.TryGetValue(ch, out val))
+                        throw new ArgumentException($"Invalid letter in ISO 6346: '{ch}'");
+                }
+
+                sum += val * (1 << i);
+            }
+
+            int remainder = sum % 11;
+            return remainder % 10;
+        }
+
+        public static PalletSize DeterminePalletSize(uint wcid) => wcid switch
+        {
+            4000002 => PalletSize.Full, // RadarStation
+            4000010 => PalletSize.Full, // FluxPod
+            4000011 => PalletSize.Full, // SolarPanels
+            4000012 => PalletSize.Full, // PowerGenerator
+            4000014 => PalletSize.Full, // MissileTurret
+            4000013 => PalletSize.Half, // BatteryUnit
+            4000015 => PalletSize.Half, // GroundRadar
+            4000016 => PalletSize.Half, // MortarTurret
+            4000017 => PalletSize.Half, // LaserTurret
+            _ => PalletSize.None
+        };
+
+        public bool TryLoadWcid(int slotIndex, uint wcid, PalletSize palletSize, byte subSlot = 0, bool ignoreDoorState = false)
+        {
+            if (!ignoreDoorState && DoorProgress < 0.8f)
+                return false;
+
+            if (slotIndex < 0 || slotIndex >= Slots.Count)
+                return false;
+
+            var slot = Slots[slotIndex];
+
+            if (palletSize == PalletSize.Full)
+            {
+                if (slot.Occupied || slot.OccupiedSubSlots != 0)
+                    return false;
+
+                slot.Occupied = true;
+                slot.OccupiedWcids[0] = wcid;
+                slot.OccupiedWcids[1] = 0;
+                slot.OccupiedPalletSize = PalletSize.Full;
+                slot.OccupiedSubSlots = 0x03;
+                return true;
+            }
+            else if (palletSize == PalletSize.Half)
+            {
+                int sub = subSlot & 1;
+                byte mask = (byte)(1 << sub);
+                if ((slot.OccupiedSubSlots & mask) != 0 || (slot.OccupiedPalletSize == PalletSize.Full))
+                    return false;
+
+                slot.OccupiedSubSlots |= mask;
+                slot.OccupiedWcids[sub] = wcid;
+                slot.OccupiedPalletSize = PalletSize.Half;
+                if (slot.OccupiedSubSlots == 0x03)
+                    slot.Occupied = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        public bool TryLoadWcid(int slotIndex, uint wcid, byte subSlot = 0, bool ignoreDoorState = false)
+        {
+            var pallet = DeterminePalletSize(wcid);
+            if (pallet == PalletSize.None) return false;
+            return TryLoadWcid(slotIndex, wcid, pallet, subSlot, ignoreDoorState);
+        }
+
+        public bool TryPackDeployable(uint deployableGuid)
+        {
+            if (DoorProgress < 0.8f)
+                return false;
+
+            var radar = AirDefenseManager.Stations.FirstOrDefault(s => s.Guid.Full == deployableGuid);
+            if (radar != null)
+            {
+                var (rx, ry, rz) = radar.Location != null ? Vehicle.ToGlobal(radar.Location) : (0.0, 0.0, 0.0);
+                var rPos = new Vector3((float)rx, (float)ry, (float)rz);
+                if (Vector3.Distance(Position, rPos) > 15.0f)
+                    return false;
+
+                for (int i = 0; i < Slots.Count; i++)
+                {
+                    var slot = Slots[i];
+                    if (!slot.Occupied && slot.OccupiedSubSlots == 0)
+                    {
+                        slot.Occupied = true;
+                        slot.OccupiedWcids[0] = 4000002;
+                        slot.OccupiedWcids[1] = 0;
+                        slot.OccupiedPalletSize = PalletSize.Full;
+                        slot.OccupiedSubSlots = 0x03;
+
+                        AirDefenseManager.UnregisterStation(deployableGuid);
+                        radar.Destroy();
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            var dep = DeployableManager.GetDeployable(deployableGuid);
+            if (dep != null)
+            {
+                var (dx, dy, dz) = dep.Location != null ? Vehicle.ToGlobal(dep.Location) : (0.0, 0.0, 0.0);
+                var dPos = new Vector3((float)dx, (float)dy, (float)dz);
+                if (Vector3.Distance(Position, dPos) > 15.0f)
+                    return false;
+
+                var pallet = dep.Pallet;
+                if (pallet == PalletSize.Full)
+                {
+                    for (int i = 0; i < Slots.Count; i++)
+                    {
+                        var slot = Slots[i];
+                        if (!slot.Occupied && slot.OccupiedSubSlots == 0)
+                        {
+                            slot.Occupied = true;
+                            slot.OccupiedWcids[0] = dep.Wcid;
+                            slot.OccupiedWcids[1] = 0;
+                            slot.OccupiedPalletSize = PalletSize.Full;
+                            slot.OccupiedSubSlots = 0x03;
+
+                            dep.Destroy();
+                            return true;
+                        }
+                    }
+                }
+                else if (pallet == PalletSize.Half)
+                {
+                    for (int i = 0; i < Slots.Count; i++)
+                    {
+                        var slot = Slots[i];
+                        if (slot.OccupiedPalletSize == PalletSize.Half && slot.OccupiedSubSlots != 0x03)
+                        {
+                            byte sub = (byte)((slot.OccupiedSubSlots & 0x01) == 0 ? 0 : 1);
+                            slot.OccupiedSubSlots |= (byte)(1 << sub);
+                            slot.OccupiedWcids[sub] = dep.Wcid;
+                            if (slot.OccupiedSubSlots == 0x03)
+                                slot.Occupied = true;
+
+                            dep.Destroy();
+                            return true;
+                        }
+                    }
+
+                    for (int i = 0; i < Slots.Count; i++)
+                    {
+                        var slot = Slots[i];
+                        if (!slot.Occupied && slot.OccupiedSubSlots == 0)
+                        {
+                            slot.OccupiedPalletSize = PalletSize.Half;
+                            slot.OccupiedSubSlots = 0x01;
+                            slot.OccupiedWcids[0] = dep.Wcid;
+                            slot.OccupiedWcids[1] = 0;
+
+                            dep.Destroy();
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        public bool TryUnpackSlot(int slotIndex, out uint wcid, sbyte subSlot = -1)
+        {
+            wcid = 0;
+            if (DoorProgress < 0.8f)
+                return false;
+
+            if (slotIndex < 0 || slotIndex >= Slots.Count)
+                return false;
+
+            var slot = Slots[slotIndex];
+            if (!slot.Occupied && slot.OccupiedSubSlots == 0)
+                return false;
+
+            if (slot.OccupiedPalletSize == PalletSize.Full)
+            {
+                wcid = slot.OccupiedWcids[0];
+                slot.Occupied = false;
+                slot.OccupiedWcids[0] = 0;
+                slot.OccupiedWcids[1] = 0;
+                slot.OccupiedPalletSize = PalletSize.None;
+                slot.OccupiedSubSlots = 0;
+                return true;
+            }
+            else if (slot.OccupiedPalletSize == PalletSize.Half)
+            {
+                int targetSub;
+                if (subSlot == 0 || subSlot == 1)
+                {
+                    targetSub = subSlot;
+                    if ((slot.OccupiedSubSlots & (1 << targetSub)) == 0)
+                        return false;
+                }
+                else
+                {
+                    targetSub = (slot.OccupiedSubSlots & 0x01) != 0 ? 0 : 1;
+                    if ((slot.OccupiedSubSlots & (1 << targetSub)) == 0)
+                        return false;
+                }
+
+                wcid = slot.OccupiedWcids[targetSub];
+                slot.OccupiedWcids[targetSub] = 0;
+                slot.OccupiedSubSlots &= (byte)~(1 << targetSub);
+                slot.Occupied = false;
+                if (slot.OccupiedSubSlots == 0)
+                {
+                    slot.OccupiedPalletSize = PalletSize.None;
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        public bool TryUnpackSlot(int slotIndex, out WorldObject spawned, sbyte subSlot = -1)
+        {
+            spawned = null;
+            if (!TryUnpackSlot(slotIndex, out uint wcid, subSlot))
+                return false;
+
+            var (spawnPos, _) = ComputeUnpackSpawnLocation();
+            var player = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+
+            if (wcid == 4000002) // RadarStation
+            {
+                var weenie = RadarStation.BuildWeenie(null, player);
+                ObjectGuid guid;
+                try { guid = GuidManager.NewDynamicGuid(); }
+                catch (NullReferenceException) { guid = new ObjectGuid(0x75000000u | ((uint)new Random().Next(0x00010000, 0x000FFFFF))); }
+
+                var station = new RadarStation(weenie, guid, null, player)
+                {
+                    Location = spawnPos
+                };
+                station.EnterWorld();
+                AirDefenseManager.RegisterStation(station);
+                spawned = station;
+                return true;
+            }
+            else
+            {
+                var dep = DeployableManager.SpawnDeployable(wcid, spawnPos, player);
+                spawned = dep;
+                return dep != null;
+            }
+        }
+
+        public int UnpackAll(out List<uint> unpackedWcids)
+        {
+            unpackedWcids = new List<uint>();
+            if (DoorProgress < 0.8f)
+                return 0;
+
+            foreach (var slot in Slots)
+            {
+                if (slot.Occupied || slot.OccupiedSubSlots != 0)
+                {
+                    if (slot.OccupiedPalletSize == PalletSize.Full)
+                    {
+                        if (slot.OccupiedWcids[0] != 0)
+                            unpackedWcids.Add(slot.OccupiedWcids[0]);
+
+                        slot.Occupied = false;
+                        slot.OccupiedWcids[0] = 0;
+                        slot.OccupiedWcids[1] = 0;
+                        slot.OccupiedPalletSize = PalletSize.None;
+                        slot.OccupiedSubSlots = 0;
+                    }
+                    else if (slot.OccupiedPalletSize == PalletSize.Half)
+                    {
+                        for (int i = 0; i < 2; i++)
+                        {
+                            if ((slot.OccupiedSubSlots & (1 << i)) != 0 && slot.OccupiedWcids[i] != 0)
+                            {
+                                unpackedWcids.Add(slot.OccupiedWcids[i]);
+                                slot.OccupiedWcids[i] = 0;
+                            }
+                        }
+
+                        slot.Occupied = false;
+                        slot.OccupiedPalletSize = PalletSize.None;
+                        slot.OccupiedSubSlots = 0;
+                    }
+                }
+            }
+
+            return unpackedWcids.Count;
+        }
+
+        public int UnpackAll(out List<WorldObject> spawnedList)
+        {
+            spawnedList = new List<WorldObject>();
+            if (DoorProgress < 0.8f)
+                return 0;
+
+            for (int i = 0; i < Slots.Count; i++)
+            {
+                while (Slots[i].Occupied || Slots[i].OccupiedSubSlots != 0)
+                {
+                    if (TryUnpackSlot(i, out WorldObject obj) && obj != null)
+                        spawnedList.Add(obj);
+                    else
+                        break;
+                }
+            }
+
+            return spawnedList.Count;
+        }
+
+        private (Position pos, float heading) ComputeUnpackSpawnLocation()
+        {
+            float halfExtL = ExternalDimensions.Y / 2f;
+            float localX = 0f;
+            float localY = -halfExtL - RampLength - 1.5f;
+
+            float heading = HeadingRad;
+            float spawnX = Position.X + localX * (float)Math.Cos(heading) - localY * (float)Math.Sin(heading);
+            float spawnY = Position.Y + localX * (float)Math.Sin(heading) + localY * (float)Math.Cos(heading);
+
+            var gz = VehicleTerrain.Ground(spawnX, spawnY);
+            float spawnZ = !double.IsNaN(gz) ? (float)gz : Position.Z;
+
+            var pos = Vehicle.ToPosition(spawnX, spawnY, spawnZ, Location?.Rotation ?? Quaternion.Identity);
+            return (pos, heading);
+        }
+
+        public BridgeSupport ProbeWalkableSupport(float worldX, float worldY, float worldZ)
+        {
+            float dx = worldX - Position.X;
+            float dy = worldY - Position.Y;
+            float cosH = (float)Math.Cos(-HeadingRad);
+            float sinH = (float)Math.Sin(-HeadingRad);
+
+            float localX = dx * cosH - dy * sinH;
+            float localY = dx * sinH + dy * cosH;
+
+            float halfExtW = ExternalDimensions.X / 2f;
+            float halfExtL = ExternalDimensions.Y / 2f;
+            float halfIntW = InternalDimensions.X / 2f;
+            float halfIntL = InternalDimensions.Y / 2f;
+
+            // 1. Roof Support
+            if (Math.Abs(localX) <= halfExtW && Math.Abs(localY) <= halfExtL)
+            {
+                float deckZ = Position.Z + RoofZ;
+                if (Math.Abs(worldZ - deckZ) <= 0.5f)
+                {
+                    return new BridgeSupport
+                    {
+                        Found = true,
+                        DeckZ = deckZ,
+                        Nx = 0,
+                        Ny = 0,
+                        Nz = 1.0,
+                    };
+                }
+            }
+
+            // 2. Interior Floor Support
+            if (DoorProgress > 0.05f)
+            {
+                if (Math.Abs(localX) <= halfIntW && Math.Abs(localY) <= halfIntL)
+                {
+                    float deckZ = Position.Z + FloorZ;
+                    if (Math.Abs(worldZ - deckZ) <= 0.5f)
+                    {
+                        return new BridgeSupport
+                        {
+                            Found = true,
+                            DeckZ = deckZ,
+                            Nx = 0,
+                            Ny = 0,
+                            Nz = 1.0,
+                        };
+                    }
+                }
+            }
+
+            // 3. Fold-Down Ramp Support
+            if (DoorProgress > 0.05f)
+            {
+                float rampStartY = -halfExtL;
+                float rampEndY = rampStartY - RampLength;
+                float halfDoorW = DoorOpeningDimensions.X / 2f;
+
+                if (Math.Abs(localX) <= halfDoorW && localY <= rampStartY && localY >= rampEndY)
+                {
+                    float t = (rampStartY - localY) / RampLength;
+                    float localDeckZ = FloorZ * (1.0f - t);
+                    float deckZ = Position.Z + localDeckZ;
+
+                    if (Math.Abs(worldZ - deckZ) <= 0.5f)
+                    {
+                        float sinTheta = FloorZ / RampLength;
+                        float theta = (float)Math.Asin(sinTheta);
+                        float cosTheta = (float)Math.Cos(theta);
+
+                        float nx = sinTheta * (float)Math.Sin(HeadingRad);
+                        float ny = -sinTheta * (float)Math.Cos(HeadingRad);
+                        float nz = cosTheta;
+
+                        return new BridgeSupport
+                        {
+                            Found = true,
+                            DeckZ = deckZ,
+                            Nx = nx,
+                            Ny = ny,
+                            Nz = nz,
+                        };
+                    }
+                }
+            }
+
+            return default;
+        }
+
+        public VehicleContainerStateMsg CreateContainerStateMsg()
+        {
+            var msg = new VehicleContainerStateMsg
+            {
+                ContainerGuid = Guid.Full,
+                ContainerKind = (uint)Kind,
+                DoorState = (byte)DoorState,
+                LiveryId = LiveryId,
+                MaxFullSlots = (byte)MaxFullSlots,
+                Flags = 1,
+                OwnerGuid = DeployerPlayerGuid,
+                Cell = Location?.Cell ?? 0,
+                Position = Position,
+                Heading = HeadingRad,
+                DoorProgress = DoorProgress,
+                SerialNumber = SerialNumber,
+            };
+
+            foreach (var s in Slots)
+            {
+                if (s.Occupied || s.OccupiedSubSlots != 0)
+                {
+                    if (s.OccupiedPalletSize == PalletSize.Full)
+                    {
+                        msg.Slots.Add(new ContainerSlotWire
+                        {
+                            SlotIndex = (byte)s.SlotIndex,
+                            PalletSize = (byte)PalletSize.Full,
+                            SubSlot = 0,
+                            Reserved = 0,
+                            CargoWcid = s.OccupiedWcids[0],
+                        });
+                    }
+                    else if (s.OccupiedPalletSize == PalletSize.Half)
+                    {
+                        for (int i = 0; i < 2; i++)
+                        {
+                            if ((s.OccupiedSubSlots & (1 << i)) != 0)
+                            {
+                                msg.Slots.Add(new ContainerSlotWire
+                                {
+                                    SlotIndex = (byte)s.SlotIndex,
+                                    PalletSize = (byte)PalletSize.Half,
+                                    SubSlot = (byte)i,
+                                    Reserved = 0,
+                                    CargoWcid = s.OccupiedWcids[i],
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            return msg;
+        }
+
+        public override void BroadcastState(float range = 600.0f)
+        {
+            if (Location == null) return;
+            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+            VehicleManager.BroadcastNear(Location, range, deployer, () => CreateContainerStateMsg());
+        }
+    }
+}

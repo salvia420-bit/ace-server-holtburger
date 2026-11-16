@@ -213,8 +213,8 @@ namespace ACE.Server.Vehicles
 
         public static readonly Vector3 FullPalletOffset = new Vector3(0.00f, -1.15f, 0.72f);
         private readonly object _cargoLock = new object();
-        public static readonly Vector3 Slot0HalfOffset = new Vector3(-0.60f, -1.15f, 0.72f);
-        public static readonly Vector3 Slot1HalfOffset = new Vector3(+0.60f, -1.15f, 0.72f);
+        public static readonly Vector3 Slot0HalfOffset = new Vector3(-0.3048f, -1.15f, 0.72f);
+        public static readonly Vector3 Slot1HalfOffset = new Vector3(+0.3048f, -1.15f, 0.72f);
 
         public bool LoadFullPallet(uint wcid)
         {

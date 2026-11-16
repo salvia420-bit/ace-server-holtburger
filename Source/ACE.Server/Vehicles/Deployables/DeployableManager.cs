@@ -134,6 +134,11 @@ namespace ACE.Server.Vehicles.Deployables
                 case LaserTurretDeployable.LaserTurretWeenieClassId:
                     deployable = new LaserTurretDeployable(LaserTurretDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
                     break;
+                case IsoContainerDeployable.Wcid20ft:
+                case IsoContainerDeployable.Wcid40ft:
+                case IsoContainerDeployable.Wcid40ftHC:
+                    deployable = new IsoContainerDeployable(IsoContainerDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
                 default:
                     return null;
             }

@@ -105,7 +105,7 @@ namespace ACE.Server.Vehicles.Deployables
                 },
                 PropertiesDID = new Dictionary<PropertyDataId, uint>
                 {
-                    [PropertyDataId.Setup] = 0x02000216,
+                    [PropertyDataId.Setup] = 0x0200026B, // invisible generator shell; the r10 client_portal.dat (iteration 2074) has no 0x02000216, so the stand-in had no physics and AddWorldObject failed. The client draws its own model.
                     [PropertyDataId.Icon] = 0x06003711,
                 },
                 PropertiesFloat = new Dictionary<PropertyFloat, double>

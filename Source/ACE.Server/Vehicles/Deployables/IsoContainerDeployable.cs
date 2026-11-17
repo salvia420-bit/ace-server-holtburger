@@ -883,7 +883,7 @@ namespace ACE.Server.Vehicles.Deployables
                 Flags = 1,
                 OwnerGuid = DeployerPlayerGuid,
                 Cell = Location?.Cell ?? 0,
-                Position = Position,
+                Position = Location != null ? Location.Pos : Position, // wire contract: landblock-local (vehicles.protocol.xml); the Position property is global
                 Heading = HeadingRad,
                 DoorProgress = DoorProgress,
                 SerialNumber = SerialNumber,

@@ -22,7 +22,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public float SweepAngleDeg { get; set; } = 0.0f;
         public bool TargetMonsters { get; set; } = false;
-        public override float PowerWatts => 500.0f;
+        public override float PowerWatts => (IsPacked || !IsActive || IsStowed) ? 0.0f : 500.0f;
 
         private double _scanTimer = 0.0;
         private readonly List<GroundContactWire> _latestContacts = new List<GroundContactWire>();

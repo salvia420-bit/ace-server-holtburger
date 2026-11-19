@@ -61,5 +61,13 @@ namespace ACE.Server.Network.GameAction.Actions
             if (VehicleWire.ReadC2S(VehicleWire.OpTrailerAction, message.Payload) is VehicleTrailerAction msg)
                 VehicleManager.HandleTrailerAction(session, msg);
         }
+
+        [GameAction(GameActionType.VehiclePalletJackAction)]
+        public static void HandlePalletJackAction(ClientMessage message, Session session)
+        {
+            if (!VehicleManager.Enabled) return;
+            if (VehicleWire.ReadC2S(VehicleWire.OpPalletJackAction, message.Payload) is VehiclePalletJackAction msg)
+                VehicleManager.HandlePalletJackAction(session, msg);
+        }
     }
 }

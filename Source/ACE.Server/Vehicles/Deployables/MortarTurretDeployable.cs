@@ -19,7 +19,7 @@ namespace ACE.Server.Vehicles.Deployables
         public const float StandbyPowerWatts = 800.0f;
         public const int BounceCount = 2; // Dual bounce invariant
 
-        public override float PowerWatts => StandbyPowerWatts;
+        public override float PowerWatts => (IsPacked || !IsActive || IsStowed) ? 0.0f : StandbyPowerWatts;
 
         private double _fireCooldownS = 0.0;
 

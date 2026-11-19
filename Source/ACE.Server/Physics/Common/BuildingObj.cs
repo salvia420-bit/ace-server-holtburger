@@ -14,7 +14,7 @@ namespace ACE.Server.Physics.Common
         public List<ShadowPart> ShadowList;
         public uint NumLeaves;
 
-        public uint LandblockID { get => CurCell.ID | 0xFFFF; }
+        public uint LandblockID { get => (CurCell.ID & 0xFFFF8000u) | 0x7FFFu; }
 
         public BuildingObj() : base()
         {

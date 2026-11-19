@@ -33,7 +33,7 @@ namespace ACE.Server.Vehicles
     {
         public const uint Tag = 0x31564248;
         /// <summary>The version every writer here emits, and the newest one read in full.</summary>
-        public const ushort Version = 6;
+        public const ushort Version = 7;
         /// <summary>The first version carrying the v2 fields.</summary>
         public const ushort V2 = 2;
         /// <summary>The first version carrying the v3 fields.</summary>
@@ -44,6 +44,8 @@ namespace ACE.Server.Vehicles
         public const ushort V5 = 5;
         /// <summary>The first version carrying the v6 fields.</summary>
         public const ushort V6 = 6;
+        /// <summary>The first version carrying the v7 fields.</summary>
+        public const ushort V7 = 7;
 
         // capability bits (ClientCapabilities.Flags / CapabilitiesAck.Granted)
         public const uint CapObserve = 0x1;
@@ -58,6 +60,7 @@ namespace ACE.Server.Vehicles
         public const uint OpCargo = 0x0909;
         public const uint OpContainerAction = 0x090E;
         public const uint OpTrailerAction = 0x090F;
+        public const uint OpPalletJackAction = 0x0910;
 
         // S2C game events
         public const uint OpCapabilitiesAck = 0x0900;
@@ -72,6 +75,7 @@ namespace ACE.Server.Vehicles
         public const uint OpGroundContacts = 0x090D;
         public const uint OpContainerState = 0x090E;
         public const uint OpTrailerState = 0x090F;
+        public const uint OpPalletJackState = 0x0910;
 
         public static class VehicleLocomotion
         {
@@ -134,6 +138,7 @@ namespace ACE.Server.Vehicles
                     OpCargo => VehicleCargo.ReadBody(r, version),
                     OpContainerAction => VehicleContainerAction.ReadBody(r, version),
                     OpTrailerAction => VehicleTrailerAction.ReadBody(r, version),
+                    OpPalletJackAction => VehiclePalletJackAction.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -182,6 +187,7 @@ namespace ACE.Server.Vehicles
                     OpGroundContacts => VehicleGroundContactsMsg.ReadBody(r, version),
                     OpContainerState => VehicleContainerStateMsg.ReadBody(r, version),
                     OpTrailerState => VehicleTrailerStateMsg.ReadBody(r, version),
+                    OpPalletJackState => VehiclePalletJackStateMsg.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -831,6 +837,10 @@ namespace ACE.Server.Vehicles
         TrailerHitched = 19,
         TrailerUnhitched = 20,
         TwistlockToggled = 21,
+        SideliftStarted = 22,
+        SideliftComplete = 23,
+        SideliftRefused = 24,
+        PalletJackEvent = 25,
     }
 
     public sealed class VehicleEventMsg : VehicleS2C
@@ -970,6 +980,8 @@ namespace ACE.Server.Vehicles
         IsoContainer40HC = 12,
         TrailerChassis20 = 13,
         TrailerChassis40 = 14,
+        TrailerSidelifter40 = 15,
+        PalletJack = 16,
     }
 
     public enum TrailerActionKind : byte
@@ -980,6 +992,69 @@ namespace ACE.Server.Vehicles
         ToggleTwistlock = 3,
         MountContainer = 4,
         UnmountContainer = 5,
+        DeployOutriggers = 6,
+        RetractOutriggers = 7,
+        SideliftOffload = 8,
+        SideliftLoad = 9,
+        StowPalletJack = 10,
+        DeployPalletJack = 11,
+        CancelSidelift = 12,
+        AutoOffload = 13,
+        AutoLoad = 14,
+    }
+
+    public enum SideliftPhase : byte
+    {
+        Idle = 0,
+        OutriggersDeploying = 1,
+        OutriggersPlanted = 2,
+        CranesPositioning = 3,
+        CranesLatched = 4,
+        Hoisting = 5,
+        Swinging = 6,
+        Lowering = 7,
+        Releasing = 8,
+        CranesStowing = 9,
+        OutriggersRetracting = 10,
+    }
+
+    public static class SideliftFlags
+    {
+        public const byte IsSidelifter = 0x01;
+        public const byte OutriggersPlanted = 0x02;
+        public const byte CranesActive = 0x04;
+        public const byte HasStowedPalletJack = 0x08;
+        public const byte IsLoadDirection = 0x10;
+    }
+
+    public enum PalletJackActionKind : byte
+    {
+        Grab = 1,
+        Release = 2,
+        UpdatePose = 3,
+        RaiseForks = 4,
+        LowerForks = 5,
+        PickGroundDeployable = 6,
+        DropToGround = 7,
+        PickContainerSlot = 8,
+        LoadContainerSlot = 9,
+        ToggleDeployableStow = 10,
+    }
+
+    public static class PalletJackFlags
+    {
+        public const byte Carrying = 0x01;
+        public const byte OnContainerRampOrFloor = 0x02;
+        public const byte Stowed = 0x04;
+    }
+
+    public static class DeployableOnlineFlags
+    {
+        public const byte Powered = 0x01;
+        public const byte InFluxRange = 0x02;
+        public const byte Active = 0x04;
+        public const byte Elevated = 0x08;
+        public const byte Stowed = 0x10;
     }
 
     public static class TrailerFlags
@@ -1393,6 +1468,16 @@ namespace ACE.Server.Vehicles
         public byte TrailerFlags;
         public ushort Reserved;
         public uint OwnerGuid;
+        // v7: sidelifter telemetry
+        public byte SideliftPhase;
+        public sbyte SideliftSide = 1;
+        public byte SideliftFlags;
+        public byte Reserved7;
+        public float SideliftProgress;
+        public float OutriggerProgress;
+        public float CraneSpanY = 5.9925f;
+        public uint StowedPalletJackGuid;
+        public uint TransferContainerGuid;
 
         public override uint Opcode => VehicleWire.OpTrailerState;
 
@@ -1411,22 +1496,150 @@ namespace ACE.Server.Vehicles
             w.Write(TrailerFlags);
             w.Write(Reserved);
             w.Write(OwnerGuid);
+            // v7
+            w.Write(SideliftPhase);
+            w.Write(SideliftSide);
+            w.Write(SideliftFlags);
+            w.Write(Reserved7);
+            w.Write(SideliftProgress);
+            w.Write(OutriggerProgress);
+            w.Write(CraneSpanY);
+            w.Write(StowedPalletJackGuid);
+            w.Write(TransferContainerGuid);
         }
 
-        internal static VehicleTrailerStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleTrailerStateMsg
+        internal static VehicleTrailerStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
         {
-            TrailerGuid = r.ReadUInt32(),
-            Kind = r.ReadUInt32(),
+            var m = new VehicleTrailerStateMsg
+            {
+                TrailerGuid = r.ReadUInt32(),
+                Kind = r.ReadUInt32(),
+                Cell = r.ReadUInt32(),
+                Position = VehicleWire.ReadVec3(r),
+                Heading = r.ReadSingle(),
+                Pitch = r.ReadSingle(),
+                Bank = r.ReadSingle(),
+                CoupledTractorGuid = r.ReadUInt32(),
+                MountedContainerGuid = r.ReadUInt32(),
+                ContainerSlot = r.ReadByte(),
+                TrailerFlags = r.ReadByte(),
+                Reserved = r.ReadUInt16(),
+                OwnerGuid = r.ReadUInt32(),
+                SideliftSide = 1,
+                CraneSpanY = 5.9925f,
+            };
+            if (version >= VehicleWire.V7)
+            {
+                m.SideliftPhase = r.ReadByte();
+                m.SideliftSide = r.ReadSByte();
+                m.SideliftFlags = r.ReadByte();
+                m.Reserved7 = r.ReadByte();
+                m.SideliftProgress = r.ReadSingle();
+                m.OutriggerProgress = r.ReadSingle();
+                m.CraneSpanY = r.ReadSingle();
+                m.StowedPalletJackGuid = r.ReadUInt32();
+                m.TransferContainerGuid = r.ReadUInt32();
+            }
+            return m;
+        }
+    }
+
+    public sealed class VehiclePalletJackAction : VehicleC2S
+    {
+        public uint PalletJackGuid;
+        public byte Action;
+        public byte SlotIndex;
+        public byte SubSlot;
+        public byte Flags;
+        public uint TargetGuid;
+        public uint Cell;
+        public Vector3 Position;
+        public float Heading;
+        public float TillerAngle;
+
+        public override uint Opcode => VehicleWire.OpPalletJackAction;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(PalletJackGuid);
+            w.Write(Action);
+            w.Write(SlotIndex);
+            w.Write(SubSlot);
+            w.Write(Flags);
+            w.Write(TargetGuid);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+            w.Write(Heading);
+            w.Write(TillerAngle);
+        }
+
+        internal static VehiclePalletJackAction ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehiclePalletJackAction
+        {
+            PalletJackGuid = r.ReadUInt32(),
+            Action = r.ReadByte(),
+            SlotIndex = r.ReadByte(),
+            SubSlot = r.ReadByte(),
+            Flags = r.ReadByte(),
+            TargetGuid = r.ReadUInt32(),
             Cell = r.ReadUInt32(),
             Position = VehicleWire.ReadVec3(r),
             Heading = r.ReadSingle(),
-            Pitch = r.ReadSingle(),
-            Bank = r.ReadSingle(),
-            CoupledTractorGuid = r.ReadUInt32(),
-            MountedContainerGuid = r.ReadUInt32(),
-            ContainerSlot = r.ReadByte(),
-            TrailerFlags = r.ReadByte(),
-            Reserved = r.ReadUInt16(),
+            TillerAngle = r.ReadSingle(),
+        };
+    }
+
+    public sealed class VehiclePalletJackStateMsg : VehicleS2C
+    {
+        public uint PalletJackGuid;
+        public uint OperatorGuid;
+        public uint StowedOnTrailerGuid;
+        public uint Cell;
+        public Vector3 Position;
+        public float Heading;
+        public float TillerAngle;
+        public float ForkHeightM;
+        public byte ForkState;
+        public byte CarriedPalletSize;
+        public byte Flags;
+        public byte Reserved;
+        public uint CarriedWcid;
+        public uint OwnerGuid;
+
+        public override uint Opcode => VehicleWire.OpPalletJackState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(PalletJackGuid);
+            w.Write(OperatorGuid);
+            w.Write(StowedOnTrailerGuid);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+            w.Write(Heading);
+            w.Write(TillerAngle);
+            w.Write(ForkHeightM);
+            w.Write(ForkState);
+            w.Write(CarriedPalletSize);
+            w.Write(Flags);
+            w.Write(Reserved);
+            w.Write(CarriedWcid);
+            w.Write(OwnerGuid);
+        }
+
+        internal static VehiclePalletJackStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehiclePalletJackStateMsg
+        {
+            PalletJackGuid = r.ReadUInt32(),
+            OperatorGuid = r.ReadUInt32(),
+            StowedOnTrailerGuid = r.ReadUInt32(),
+            Cell = r.ReadUInt32(),
+            Position = VehicleWire.ReadVec3(r),
+            Heading = r.ReadSingle(),
+            TillerAngle = r.ReadSingle(),
+            ForkHeightM = r.ReadSingle(),
+            ForkState = r.ReadByte(),
+            CarriedPalletSize = r.ReadByte(),
+            Flags = r.ReadByte(),
+            Reserved = r.ReadByte(),
+            CarriedWcid = r.ReadUInt32(),
             OwnerGuid = r.ReadUInt32(),
         };
     }

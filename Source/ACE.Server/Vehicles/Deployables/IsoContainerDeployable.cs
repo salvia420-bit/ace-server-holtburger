@@ -39,6 +39,7 @@ namespace ACE.Server.Vehicles.Deployables
         }
         public PalletSize OccupiedPalletSize { get; set; } = PalletSize.None;
         public byte OccupiedSubSlots { get; set; } = 0; // bit 0: SubSlot 0, bit 1: SubSlot 1
+        public PalletCargoState[] CargoStates { get; } = new PalletCargoState[2];
     }
 
     /// <summary>
@@ -150,16 +151,37 @@ namespace ACE.Server.Vehicles.Deployables
             if (MountedOnTrailerGuid != 0)
             {
                 var trailer = DeployableManager.GetDeployable(MountedOnTrailerGuid) as SemiTrailerDeployable;
-                if (trailer != null && trailer.CoupledTractorGuid != 0)
+                if (trailer != null)
                 {
-                    var tractor = VehicleManager.Get(trailer.CoupledTractorGuid);
-                    if (tractor != null && !tractor.IsDestroyed && (!tractor.IsParked || Math.Abs(tractor.State.Speed) > 0.25))
+                    if (trailer.IsSidelifter &&
+                        trailer.SideliftPhase != SideliftPhase.Idle &&
+                        trailer.SideliftPhase != SideliftPhase.OutriggersPlanted)
                     {
-                        reason = "Container doors cannot be opened while mounted on a moving trailer.";
+                        reason = "ISO 3874: Cannot operate container doors during active sidelifter transfer.";
                         return false;
+                    }
+                    if (trailer.CoupledTractorGuid != 0)
+                    {
+                        var tractor = VehicleManager.Get(trailer.CoupledTractorGuid);
+                        if (tractor != null && !tractor.IsDestroyed && (!tractor.IsParked || Math.Abs(tractor.State.Speed) > 0.25))
+                        {
+                            reason = "Container doors cannot be opened while mounted on a moving trailer.";
+                            return false;
+                        }
                     }
                 }
             }
+
+            foreach (var tr in DeployableManager.GetAll().OfType<SemiTrailerDeployable>())
+            {
+                if (!tr.IsDestroyed && tr.IsSidelifter && tr.TransferContainerGuid == Guid.Full &&
+                    tr.SideliftPhase != SideliftPhase.Idle && tr.SideliftPhase != SideliftPhase.OutriggersPlanted)
+                {
+                    reason = "ISO 3874: Cannot operate container doors during active sidelifter transfer.";
+                    return false;
+                }
+            }
+
             reason = null;
             return true;
         }
@@ -516,7 +538,10 @@ namespace ACE.Server.Vehicles.Deployables
             _ => PalletSize.None
         };
 
-        public bool TryLoadWcid(int slotIndex, uint wcid, PalletSize palletSize, byte subSlot = 0, bool ignoreDoorState = false)
+        public bool TryLoadWcid(int slotIndex, uint wcid, PalletSize palletSize, byte subSlot = 0, bool ignoreDoorState = false) =>
+            TryLoadWcid(slotIndex, wcid, palletSize, subSlot, ignoreDoorState, null);
+
+        public bool TryLoadWcid(int slotIndex, uint wcid, PalletSize palletSize, byte subSlot, bool ignoreDoorState, PalletCargoState? cargoState)
         {
             if (!ignoreDoorState && DoorProgress < 0.8f)
                 return false;
@@ -536,6 +561,8 @@ namespace ACE.Server.Vehicles.Deployables
                 slot.OccupiedWcids[1] = 0;
                 slot.OccupiedPalletSize = PalletSize.Full;
                 slot.OccupiedSubSlots = 0x03;
+                slot.CargoStates[0] = cargoState ?? default;
+                slot.CargoStates[1] = default;
                 return true;
             }
             else if (palletSize == PalletSize.Half)
@@ -547,6 +574,7 @@ namespace ACE.Server.Vehicles.Deployables
 
                 slot.OccupiedSubSlots |= mask;
                 slot.OccupiedWcids[sub] = wcid;
+                slot.CargoStates[sub] = cargoState ?? default;
                 slot.OccupiedPalletSize = PalletSize.Half;
                 if (slot.OccupiedSubSlots == 0x03)
                     slot.Occupied = true;
@@ -586,6 +614,8 @@ namespace ACE.Server.Vehicles.Deployables
                         slot.OccupiedWcids[1] = 0;
                         slot.OccupiedPalletSize = PalletSize.Full;
                         slot.OccupiedSubSlots = 0x03;
+                        slot.CargoStates[0] = default;
+                        slot.CargoStates[1] = default;
 
                         AirDefenseManager.UnregisterStation(deployableGuid);
                         radar.Destroy();
@@ -616,6 +646,8 @@ namespace ACE.Server.Vehicles.Deployables
                             slot.OccupiedWcids[1] = 0;
                             slot.OccupiedPalletSize = PalletSize.Full;
                             slot.OccupiedSubSlots = 0x03;
+                            slot.CargoStates[0] = dep.CaptureCargoState();
+                            slot.CargoStates[1] = default;
 
                             dep.Destroy();
                             return true;
@@ -632,6 +664,7 @@ namespace ACE.Server.Vehicles.Deployables
                             byte sub = (byte)((slot.OccupiedSubSlots & 0x01) == 0 ? 0 : 1);
                             slot.OccupiedSubSlots |= (byte)(1 << sub);
                             slot.OccupiedWcids[sub] = dep.Wcid;
+                            slot.CargoStates[sub] = dep.CaptureCargoState();
                             if (slot.OccupiedSubSlots == 0x03)
                                 slot.Occupied = true;
 
@@ -649,6 +682,8 @@ namespace ACE.Server.Vehicles.Deployables
                             slot.OccupiedSubSlots = 0x01;
                             slot.OccupiedWcids[0] = dep.Wcid;
                             slot.OccupiedWcids[1] = 0;
+                            slot.CargoStates[0] = dep.CaptureCargoState();
+                            slot.CargoStates[1] = default;
 
                             dep.Destroy();
                             return true;
@@ -660,9 +695,13 @@ namespace ACE.Server.Vehicles.Deployables
             return false;
         }
 
-        public bool TryUnpackSlot(int slotIndex, out uint wcid, sbyte subSlot = -1)
+        public bool TryUnpackSlot(int slotIndex, out uint wcid, sbyte subSlot = -1) =>
+            TryUnpackSlot(slotIndex, out wcid, out _, subSlot);
+
+        public bool TryUnpackSlot(int slotIndex, out uint wcid, out PalletCargoState cargoState, sbyte subSlot = -1)
         {
             wcid = 0;
+            cargoState = default;
             if (DoorProgress < 0.8f)
                 return false;
 
@@ -676,9 +715,12 @@ namespace ACE.Server.Vehicles.Deployables
             if (slot.OccupiedPalletSize == PalletSize.Full)
             {
                 wcid = slot.OccupiedWcids[0];
+                cargoState = slot.CargoStates[0];
                 slot.Occupied = false;
                 slot.OccupiedWcids[0] = 0;
                 slot.OccupiedWcids[1] = 0;
+                slot.CargoStates[0] = default;
+                slot.CargoStates[1] = default;
                 slot.OccupiedPalletSize = PalletSize.None;
                 slot.OccupiedSubSlots = 0;
                 return true;
@@ -700,7 +742,9 @@ namespace ACE.Server.Vehicles.Deployables
                 }
 
                 wcid = slot.OccupiedWcids[targetSub];
+                cargoState = slot.CargoStates[targetSub];
                 slot.OccupiedWcids[targetSub] = 0;
+                slot.CargoStates[targetSub] = default;
                 slot.OccupiedSubSlots &= (byte)~(1 << targetSub);
                 slot.Occupied = false;
                 if (slot.OccupiedSubSlots == 0)
@@ -716,7 +760,7 @@ namespace ACE.Server.Vehicles.Deployables
         public bool TryUnpackSlot(int slotIndex, out WorldObject spawned, sbyte subSlot = -1)
         {
             spawned = null;
-            if (!TryUnpackSlot(slotIndex, out uint wcid, subSlot))
+            if (!TryUnpackSlot(slotIndex, out uint wcid, out PalletCargoState cargoState, subSlot))
                 return false;
 
             var (spawnPos, _) = ComputeUnpackSpawnLocation();
@@ -741,6 +785,11 @@ namespace ACE.Server.Vehicles.Deployables
             else
             {
                 var dep = DeployableManager.SpawnDeployable(wcid, spawnPos, player);
+                if (dep != null && cargoState.HasState)
+                {
+                    dep.RestoreCargoState(cargoState);
+                    dep.BroadcastState();
+                }
                 spawned = dep;
                 return dep != null;
             }
@@ -764,6 +813,8 @@ namespace ACE.Server.Vehicles.Deployables
                         slot.Occupied = false;
                         slot.OccupiedWcids[0] = 0;
                         slot.OccupiedWcids[1] = 0;
+                        slot.CargoStates[0] = default;
+                        slot.CargoStates[1] = default;
                         slot.OccupiedPalletSize = PalletSize.None;
                         slot.OccupiedSubSlots = 0;
                     }
@@ -775,6 +826,7 @@ namespace ACE.Server.Vehicles.Deployables
                             {
                                 unpackedWcids.Add(slot.OccupiedWcids[i]);
                                 slot.OccupiedWcids[i] = 0;
+                                slot.CargoStates[i] = default;
                             }
                         }
 
@@ -829,8 +881,8 @@ namespace ACE.Server.Vehicles.Deployables
         {
             float dx = worldX - Position.X;
             float dy = worldY - Position.Y;
-            float cosH = (float)Math.Cos(-HeadingRad);
-            float sinH = (float)Math.Sin(-HeadingRad);
+            float cosH = (float)Math.Cos(HeadingRad);
+            float sinH = (float)Math.Sin(HeadingRad);
 
             float localX = dx * cosH - dy * sinH;
             float localY = dx * sinH + dy * cosH;
@@ -896,7 +948,7 @@ namespace ACE.Server.Vehicles.Deployables
                         float theta = (float)Math.Asin(sinTheta);
                         float cosTheta = (float)Math.Cos(theta);
 
-                        float nx = sinTheta * (float)Math.Sin(HeadingRad);
+                        float nx = -sinTheta * (float)Math.Sin(HeadingRad);
                         float ny = -sinTheta * (float)Math.Cos(HeadingRad);
                         float nz = cosTheta;
 
@@ -978,6 +1030,8 @@ namespace ACE.Server.Vehicles.Deployables
             VehicleManager.BroadcastNear(Location, range, deployer, () => CreateContainerStateMsg());
         }
 
+        protected override bool BroadcastDespawnOnDestroy => false;
+
         public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
         {
             if (IsDestroyed) return;
@@ -1006,6 +1060,12 @@ namespace ACE.Server.Vehicles.Deployables
                         trailer.BroadcastState();
                 }
                 MountedOnTrailerGuid = 0;
+            }
+
+            foreach (var tr in DeployableManager.GetAll().OfType<SemiTrailerDeployable>())
+            {
+                if (!tr.IsDestroyed && tr.IsSidelifter && tr.TransferContainerGuid == Guid.Full)
+                    tr.OnTransferContainerDestroyed(fromLandblockUnload);
             }
 
             if (!fromLandblockUnload && Location != null && PhysicsObj != null)

@@ -54,6 +54,11 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
+            if (IsPacked || !IsActive || IsStowed)
+            {
+                PowerWatts = 0f;
+                return;
+            }
             if (Grid != null)
             {
                 Grid.Center = Position;

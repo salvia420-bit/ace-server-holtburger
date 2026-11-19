@@ -716,7 +716,12 @@ namespace ACE.Server.Entity
                 if (!VehicleOnly || !Vehicles.VehicleStreaming.LandblockBudget)
                     RestoreDeferredGenerators();
 
-                if (!Permaload && HasNoKeepAliveObjects)
+                if (HasPlayers)
+                {
+                    lastActiveTime = thisHeartBeat;
+                    IsDormant = false;
+                }
+                else if (!Permaload && HasNoKeepAliveObjects)
                 {
                     if (lastActiveTime + dormantInterval < thisHeartBeat)
                     {
@@ -1189,7 +1194,10 @@ namespace ACE.Server.Entity
             Vehicles.WorldTickMonitor.NoteAdd(wo, vaT0, vaT1, vaT2, vaT3, System.Diagnostics.Stopwatch.GetTimestamp());
 
             if (wo is Player player)
+            {
                 player.SetFogColor(FogColor);
+                SetActive();
+            }
 
             if (wo is Corpse && wo.Level.HasValue)
             {
@@ -1392,6 +1400,8 @@ namespace ACE.Server.Entity
             }
             return null;
         }
+
+        public bool HasPlayers => players.Count > 0 || pendingAdditions.Values.Any(w => w is Player);
 
         /// <summary>
         /// Sets a landblock to active state, with the current time as the LastActiveTime

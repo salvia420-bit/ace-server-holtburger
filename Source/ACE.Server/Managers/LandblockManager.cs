@@ -1008,6 +1008,12 @@ namespace ACE.Server.Managers
             {
                 if (destructionQueue.TryTake(out Landblock landblock))
                 {
+                    if (!ServerManager.ShutdownInProgress && landblock.HasPlayers)
+                    {
+                        landblock.SetActive();
+                        continue;
+                    }
+
                     landblock.Unload();
 
                     bool unloadFailed = false;

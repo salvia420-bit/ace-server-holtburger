@@ -816,13 +816,14 @@ namespace ACE.Server.Vehicles
 
         [CommandHandler("trailer", AccessLevel.Developer, CommandHandlerFlag.RequiresWorld, 1,
             "Articulated semi-trailer chassis & container hauling commands.",
-            "spawn <20|40> [x y z]                        - spawn 20ft (4000030) or 40ft (4000031) chassis\n" +
+            "spawn <20|40|sidelifter> [x y z]             - spawn 20ft (4000030), 40ft (4000031), or sidelifter (4000032)\n" +
             "hitch [trailerGuid] [vehicleGuid]            - hitch trailer to semi-tractor fifth wheel\n" +
             "unhitch [vehicleGuid]                        - unhitch trailer and lower landing gear\n" +
             "mount <containerGuid> [front|rear|center] [trailerGuid] - mount ISO container onto trailer deck\n" +
             "unmount [trailerGuid]                        - unmount container onto ground\n" +
             "twistlock [trailerGuid]                      - toggle trailer twistlocks\n" +
-            "preset <rig20|rig40|rig40hc>                 - spawn complete coupled tractor + trailer + container rig\n" +
+            "sidelift <offload|load|outriggers|retract|auto|cancel> [left|right] [trailerGuid] - operate sidelifter\n" +
+            "preset <rig20|rig40|rig40hc|sidelifter20|sidelifter40|sidelifter40hc> - spawn complete coupled rig\n" +
             "list                                         - list active trailers\n" +
             "despawn [guid|all]                           - despawn trailer(s)")]
         public static void HandleTrailer(Session session, params string[] parameters)
@@ -830,7 +831,7 @@ namespace ACE.Server.Vehicles
             var player = session.Player;
             if (parameters.Length == 0)
             {
-                CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer spawn | hitch | unhitch | mount | unmount | twistlock | preset | list | despawn");
+                CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer spawn | hitch | unhitch | mount | unmount | twistlock | sidelift | preset | list | despawn");
                 return;
             }
 
@@ -840,7 +841,7 @@ namespace ACE.Server.Vehicles
                 {
                     if (parameters.Length < 2)
                     {
-                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer spawn <20|40> [x y z]");
+                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer spawn <20|40|sidelifter> [x y z]");
                         return;
                     }
 
@@ -848,11 +849,14 @@ namespace ACE.Server.Vehicles
                     var typeArg = parameters[1].ToLowerInvariant();
                     if (typeArg is "20" or "20ft" or "4000030") wcid = Deployables.SemiTrailerDeployable.WcidChassis20;
                     else if (typeArg is "40" or "40ft" or "4000031") wcid = Deployables.SemiTrailerDeployable.WcidChassis40;
+                    else if (typeArg is "sidelifter" or "sl" or "4000032") wcid = Deployables.SemiTrailerDeployable.WcidSidelifter40;
                     else uint.TryParse(parameters[1], out wcid);
 
-                    if (wcid != Deployables.SemiTrailerDeployable.WcidChassis20 && wcid != Deployables.SemiTrailerDeployable.WcidChassis40)
+                    if (wcid != Deployables.SemiTrailerDeployable.WcidChassis20 &&
+                        wcid != Deployables.SemiTrailerDeployable.WcidChassis40 &&
+                        wcid != Deployables.SemiTrailerDeployable.WcidSidelifter40)
                     {
-                        CommandHandlerHelper.WriteOutputInfo(session, "invalid trailer type (must be 20, 40, 4000030, or 4000031)");
+                        CommandHandlerHelper.WriteOutputInfo(session, "invalid trailer type (must be 20, 40, sidelifter, 4000030, 4000031, or 4000032)");
                         return;
                     }
 
@@ -938,6 +942,11 @@ namespace ACE.Server.Vehicles
 
                     var tGuid = tractor.HitchedTrailerGuid;
                     var trailer = Deployables.DeployableManager.GetDeployable(tGuid) as Deployables.SemiTrailerDeployable;
+                    if (trailer != null && trailer.IsSidelifter && trailer.SideliftPhase != SideliftPhase.Idle)
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "ISO 3874: Complete or retract sidelifter before unhitching.");
+                        return;
+                    }
                     VehicleManager.UnhitchTrailer(tractor, trailer, player, broadcastEvents: true);
                     CommandHandlerHelper.WriteOutputInfo(session, $"unhitched trailer 0x{tGuid:X8} from tractor 0x{tractor.Guid.Full:X8}");
                     return;
@@ -1086,23 +1095,89 @@ namespace ACE.Server.Vehicles
                     return;
                 }
 
-                case "preset":
+                case "sidelift":
                 {
-                    var presetName = parameters.Length > 1 ? parameters[1].ToLowerInvariant() : "rig40hc";
-                    if (presetName is not ("rig20" or "rig40" or "rig40hc"))
+                    if (parameters.Length < 2)
                     {
-                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer preset <rig20|rig40|rig40hc>");
+                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer sidelift <offload|load|outriggers|retract|auto|cancel> [left|right] [trailerGuid]");
                         return;
                     }
 
-                    byte liveryId = presetName == "rig20" ? (byte)1 : (byte)0;
-                    uint trailerWcid = presetName == "rig20"
-                        ? Deployables.SemiTrailerDeployable.WcidChassis20
-                        : Deployables.SemiTrailerDeployable.WcidChassis40;
+                    var mode = parameters[1].ToLowerInvariant();
+                    ushort flags = 0x02; // auto-detect side if omitted
+                    uint explicitTrailerGuid = 0;
+                    for (int i = 2; i < parameters.Length; i++)
+                    {
+                        var arg = parameters[i].ToLowerInvariant();
+                        if (arg is "left" or "l" or "-1") flags = 0x01;
+                        else if (arg is "right" or "r" or "+1" or "1") flags = 0x00;
+                        else if (TryParseGuid(parameters[i], out var g)) explicitTrailerGuid = g;
+                    }
+
+                    var (px, py, pz) = Vehicle.ToGlobal(player.Location);
+                    var trailer = explicitTrailerGuid != 0
+                        ? Deployables.DeployableManager.GetDeployable(explicitTrailerGuid) as Deployables.SemiTrailerDeployable
+                        : Deployables.DeployableManager.FindNearbyGlobal<Deployables.SemiTrailerDeployable>(new Vector3((float)px, (float)py, (float)pz), 25.0f);
+
+                    if (trailer == null)
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "no sidelifter trailer found nearby");
+                        return;
+                    }
+
+                    TrailerActionKind actionKind = mode switch
+                    {
+                        "offload" => TrailerActionKind.SideliftOffload,
+                        "load" => TrailerActionKind.SideliftLoad,
+                        "outriggers" or "deploy" => TrailerActionKind.DeployOutriggers,
+                        "retract" => TrailerActionKind.RetractOutriggers,
+                        "autooffload" => TrailerActionKind.AutoOffload,
+                        "autoload" => TrailerActionKind.AutoLoad,
+                        "auto" => trailer.MountedContainerGuid != 0 ? TrailerActionKind.AutoOffload : TrailerActionKind.AutoLoad,
+                        "cancel" => TrailerActionKind.CancelSidelift,
+                        _ => TrailerActionKind.None,
+                    };
+
+                    if (actionKind == TrailerActionKind.None)
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer sidelift <offload|load|outriggers|retract|auto|cancel> [left|right] [trailerGuid]");
+                        return;
+                    }
+
+                    var act = new VehicleTrailerAction
+                    {
+                        TrailerGuid = trailer.Guid.Full,
+                        VehicleGuid = trailer.CoupledTractorGuid,
+                        Action = (byte)actionKind,
+                        Flags = flags,
+                    };
+                    if (VehicleManager.HandleTrailerAction(player, act, out var err))
+                        CommandHandlerHelper.WriteOutputInfo(session, $"sidelifter 0x{trailer.Guid.Full:X8} {actionKind} started (phase: {trailer.SideliftPhase})");
+                    else
+                        CommandHandlerHelper.WriteOutputInfo(session, $"sidelift failed: {err}");
+                    return;
+                }
+
+                case "preset":
+                {
+                    var presetName = parameters.Length > 1 ? parameters[1].ToLowerInvariant() : "rig40hc";
+                    bool isSidelifterPreset = presetName is "sidelifter20" or "sidelifter40" or "sidelifter40hc";
+                    if (!isSidelifterPreset && presetName is not ("rig20" or "rig40" or "rig40hc"))
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer preset <rig20|rig40|rig40hc|sidelifter20|sidelifter40|sidelifter40hc>");
+                        return;
+                    }
+
+                    byte liveryId = (presetName == "rig20" || presetName == "sidelifter20") ? (byte)1 : (byte)0;
+                    uint trailerWcid = isSidelifterPreset
+                        ? Deployables.SemiTrailerDeployable.WcidSidelifter40
+                        : (presetName == "rig20"
+                            ? Deployables.SemiTrailerDeployable.WcidChassis20
+                            : Deployables.SemiTrailerDeployable.WcidChassis40);
                     uint containerWcid = presetName switch
                     {
-                        "rig20" => Deployables.IsoContainerDeployable.Wcid20ft,
-                        "rig40" => Deployables.IsoContainerDeployable.Wcid40ft,
+                        "rig20" or "sidelifter20" => Deployables.IsoContainerDeployable.Wcid20ft,
+                        "rig40" or "sidelifter40" => Deployables.IsoContainerDeployable.Wcid40ft,
                         _ => Deployables.IsoContainerDeployable.Wcid40ftHC,
                     };
 
@@ -1137,14 +1212,36 @@ namespace ACE.Server.Vehicles
                         CommandHandlerHelper.WriteOutputInfo(session, "preset failed to spawn ISO container");
                         return;
                     }
-                    if (presetName == "rig40hc")
+                    if (presetName is "rig40hc" or "sidelifter40hc")
                         container.LiveryId = 1; // Maritime Blue
+
+                    if (isSidelifterPreset)
+                    {
+                        container.TryLoadWcid(0, 4000010, subSlot: 0, ignoreDoorState: true); // Flux Pod
+                        container.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true); // Solar Panels
+                        container.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true); // Power Generator
+                        container.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true); // Battery Unit
+                        container.TryLoadWcid(3, 4000015, subSlot: 1, ignoreDoorState: true); // Ground Radar
+                        container.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true); // Missile Turret
+                        container.TryLoadWcid(5, 4000016, subSlot: 0, ignoreDoorState: true); // Mortar Turret
+                        container.TryLoadWcid(5, 4000017, subSlot: 1, ignoreDoorState: true); // Laser Turret
+                        container.TryLoadWcid(6, 4000002, subSlot: 0, ignoreDoorState: true); // Air Radar
+                    }
 
                     trailer.TryMountContainer(container, 0, out _);
                     VehicleManager.TryHitchTrailer(tractor, trailer, player, out _);
 
+                    string jackNote = "";
+                    if (isSidelifterPreset)
+                    {
+                        var jackPos = Vehicle.ToPosition(trX, trY, trZ, Vehicle.YawOnly(h));
+                        var jack = Deployables.DeployableManager.SpawnDeployable(Deployables.PalletJackDeployable.WcidPalletJack, jackPos, player, tractor) as Deployables.PalletJackDeployable;
+                        if (jack != null && trailer.TryStowPalletJack(jack, out _))
+                            jackNote = $" + stowed pallet jack 0x{jack.Guid.Full:X8}";
+                    }
+
                     CommandHandlerHelper.WriteOutputInfo(session,
-                        $"spawned {presetName}: tractor 0x{tractor.Guid.Full:X8} + trailer 0x{trailer.Guid.Full:X8} + container 0x{container.Guid.Full:X8}");
+                        $"spawned {presetName}: tractor 0x{tractor.Guid.Full:X8} + trailer 0x{trailer.Guid.Full:X8} + container 0x{container.Guid.Full:X8}{jackNote}");
                     return;
                 }
 
@@ -1192,7 +1289,160 @@ namespace ACE.Server.Vehicles
                 }
 
                 default:
-                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer spawn | hitch | unhitch | mount | unmount | twistlock | preset | list | despawn");
+                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @trailer spawn | hitch | unhitch | mount | unmount | twistlock | sidelift | preset | list | despawn");
+                    return;
+            }
+        }
+
+        [CommandHandler("palletjack", AccessLevel.Developer, CommandHandlerFlag.RequiresWorld, 1,
+            "ISO 3691-5 walk-behind pallet jack administration.",
+            "spawn [x y z]                      - spawn pallet jack 2.5m ahead\n" +
+            "stow [jackGuid] [trailerGuid]      - stow pallet jack onto sidelifter under-frame rack\n" +
+            "unstow [trailerGuid] [left|right]  - deploy stowed pallet jack from sidelifter rack\n" +
+            "list                               - list active pallet jacks\n" +
+            "despawn [guid|all]                 - despawn pallet jack(s)")]
+        public static void HandlePalletJack(Session session, params string[] parameters)
+        {
+            var player = session.Player;
+            if (parameters.Length == 0)
+            {
+                CommandHandlerHelper.WriteOutputInfo(session, "usage: @palletjack spawn | stow | unstow | list | despawn");
+                return;
+            }
+
+            switch (parameters[0].ToLowerInvariant())
+            {
+                case "spawn":
+                {
+                    Position spawnPos;
+                    double heading = player.Location != null ? VehicleManager.HeadingOf(player.Location.Rotation) : 0.0;
+                    if (parameters.Length >= 4 &&
+                        float.TryParse(parameters[1], out var sx) &&
+                        float.TryParse(parameters[2], out var sy) &&
+                        float.TryParse(parameters[3], out var sz))
+                    {
+                        spawnPos = Vehicle.ToPosition(sx, sy, sz, Vehicle.YawOnly(heading));
+                    }
+                    else
+                    {
+                        var (px, py, pz) = Vehicle.ToGlobal(player.Location);
+                        double fx = px + Math.Sin(heading) * 2.5;
+                        double fy = py + Math.Cos(heading) * 2.5;
+                        double gz = VehicleManager.SampleTrailerTerrainZ(fx, fy, pz);
+                        double fz = double.IsFinite(gz) ? gz : pz;
+                        spawnPos = Vehicle.ToPosition(fx, fy, fz, Vehicle.YawOnly(heading));
+                    }
+
+                    var jack = Deployables.DeployableManager.SpawnDeployable(Deployables.PalletJackDeployable.WcidPalletJack, spawnPos, player) as Deployables.PalletJackDeployable;
+                    if (jack != null)
+                        CommandHandlerHelper.WriteOutputInfo(session, $"spawned pallet jack 0x{jack.Guid.Full:X8} at {spawnPos.ToLOCString()}");
+                    else
+                        CommandHandlerHelper.WriteOutputInfo(session, "failed to spawn pallet jack");
+                    return;
+                }
+
+                case "stow":
+                {
+                    var (px, py, pz) = Vehicle.ToGlobal(player.Location);
+                    var pVec = new Vector3((float)px, (float)py, (float)pz);
+                    Deployables.PalletJackDeployable jack = null;
+                    Deployables.SemiTrailerDeployable trailer = null;
+
+                    if (parameters.Length > 1 && TryParseGuid(parameters[1], out var jGuid))
+                        jack = Deployables.DeployableManager.GetDeployable(jGuid) as Deployables.PalletJackDeployable;
+                    if (parameters.Length > 2 && TryParseGuid(parameters[2], out var tGuid))
+                        trailer = Deployables.DeployableManager.GetDeployable(tGuid) as Deployables.SemiTrailerDeployable;
+
+                    jack ??= Deployables.DeployableManager.FindNearbyGlobal<Deployables.PalletJackDeployable>(pVec, 15.0f);
+                    trailer ??= Deployables.DeployableManager.FindNearbyGlobal<Deployables.SemiTrailerDeployable>(pVec, 20.0f);
+
+                    if (jack == null || trailer == null)
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "pallet jack or sidelifter trailer not found nearby");
+                        return;
+                    }
+
+                    if (trailer.TryStowPalletJack(jack, out var err))
+                        CommandHandlerHelper.WriteOutputInfo(session, $"stowed pallet jack 0x{jack.Guid.Full:X8} on sidelifter 0x{trailer.Guid.Full:X8}");
+                    else
+                        CommandHandlerHelper.WriteOutputInfo(session, $"stow failed: {err}");
+                    return;
+                }
+
+                case "unstow":
+                {
+                    var (px, py, pz) = Vehicle.ToGlobal(player.Location);
+                    var pVec = new Vector3((float)px, (float)py, (float)pz);
+                    Deployables.SemiTrailerDeployable trailer = null;
+                    sbyte side = 1;
+                    for (int i = 1; i < parameters.Length; i++)
+                    {
+                        var arg = parameters[i].ToLowerInvariant();
+                        if (arg is "left" or "l") side = -1;
+                        else if (arg is "right" or "r") side = 1;
+                        else if (TryParseGuid(parameters[i], out var tGuid))
+                            trailer = Deployables.DeployableManager.GetDeployable(tGuid) as Deployables.SemiTrailerDeployable;
+                    }
+
+                    trailer ??= Deployables.DeployableManager.FindNearbyGlobal<Deployables.SemiTrailerDeployable>(pVec, 20.0f);
+                    if (trailer == null)
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "sidelifter trailer not found nearby");
+                        return;
+                    }
+
+                    if (trailer.TryDeployPalletJack(player, out var jack, out var err, side))
+                        CommandHandlerHelper.WriteOutputInfo(session, $"deployed pallet jack 0x{jack.Guid.Full:X8} from sidelifter 0x{trailer.Guid.Full:X8}");
+                    else
+                        CommandHandlerHelper.WriteOutputInfo(session, $"unstow failed: {err}");
+                    return;
+                }
+
+                case "list":
+                {
+                    var jacks = Deployables.DeployableManager.GetAll().OfType<Deployables.PalletJackDeployable>().ToList();
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine($"Pallet Jacks: {jacks.Count}");
+                    foreach (var j in jacks)
+                    {
+                        sb.AppendLine($"  0x{j.Guid.Full:X8} | Op: 0x{j.OperatorPlayerGuid:X8} | StowedOn: 0x{j.StowedOnTrailerGuid:X8} | Cargo: {j.CarriedWcid} ({j.CarriedPalletSize}) | Forks: {j.ForkHeightM:0.000}m");
+                    }
+                    CommandHandlerHelper.WriteOutputInfo(session, sb.ToString().TrimEnd());
+                    return;
+                }
+
+                case "despawn":
+                {
+                    if (parameters.Length > 1 && parameters[1].Equals("all", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var all = Deployables.DeployableManager.GetAll().OfType<Deployables.PalletJackDeployable>().ToList();
+                        foreach (var j in all)
+                            j.Destroy();
+                        CommandHandlerHelper.WriteOutputInfo(session, $"despawned {all.Count} pallet jack(s)");
+                        return;
+                    }
+
+                    if (parameters.Length < 2 || !TryParseGuid(parameters[1], out var guid))
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, "usage: @palletjack despawn <guid|all>");
+                        return;
+                    }
+
+                    var target = Deployables.DeployableManager.GetDeployable(guid) as Deployables.PalletJackDeployable;
+                    if (target != null)
+                    {
+                        target.Destroy();
+                        CommandHandlerHelper.WriteOutputInfo(session, $"despawned pallet jack 0x{guid:X8}");
+                    }
+                    else
+                    {
+                        CommandHandlerHelper.WriteOutputInfo(session, $"pallet jack 0x{guid:X8} not found");
+                    }
+                    return;
+                }
+
+                default:
+                    CommandHandlerHelper.WriteOutputInfo(session, "usage: @palletjack spawn | stow | unstow | list | despawn");
                     return;
             }
         }

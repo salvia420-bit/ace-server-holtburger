@@ -343,6 +343,47 @@ namespace ACE.Server.Tests.Vehicles
                         TrailerFlags = (byte)U(f, "TrailerFlags"),
                         Reserved = (ushort)U(f, "Reserved"),
                         OwnerGuid = U(f, "OwnerGuid"),
+                        SideliftPhase = f.TryGetProperty("SideliftPhase", out var slp) ? (byte)slp.GetUInt32() : (byte)0,
+                        SideliftSide = f.TryGetProperty("SideliftSide", out var sls) ? (sbyte)sls.GetInt32() : (sbyte)1,
+                        SideliftFlags = f.TryGetProperty("SideliftFlags", out var slf) ? (byte)slf.GetUInt32() : (byte)0,
+                        Reserved7 = f.TryGetProperty("Reserved7", out var r7) ? (byte)r7.GetUInt32() : (byte)0,
+                        SideliftProgress = f.TryGetProperty("SideliftProgress", out var slpr) ? (float)slpr.GetDouble() : 0f,
+                        OutriggerProgress = f.TryGetProperty("OutriggerProgress", out var outpr) ? (float)outpr.GetDouble() : 0f,
+                        CraneSpanY = f.TryGetProperty("CraneSpanY", out var csy) ? (float)csy.GetDouble() : 5.9925f,
+                        StowedPalletJackGuid = f.TryGetProperty("StowedPalletJackGuid", out var spjg) ? spjg.GetUInt32() : 0u,
+                        TransferContainerGuid = f.TryGetProperty("TransferContainerGuid", out var tcg) ? tcg.GetUInt32() : 0u,
+                    };
+                case "Vehicle_PalletJackAction":
+                    return new VehiclePalletJackAction
+                    {
+                        PalletJackGuid = U(f, "PalletJackGuid"),
+                        Action = (byte)U(f, "Action"),
+                        SlotIndex = (byte)U(f, "SlotIndex"),
+                        SubSlot = (byte)U(f, "SubSlot"),
+                        Flags = (byte)U(f, "Flags"),
+                        TargetGuid = U(f, "TargetGuid"),
+                        Cell = U(f, "Cell"),
+                        Position = V3(f, "Position"),
+                        Heading = F(f, "Heading"),
+                        TillerAngle = F(f, "TillerAngle"),
+                    };
+                case "Vehicle_PalletJackState":
+                    return new VehiclePalletJackStateMsg
+                    {
+                        PalletJackGuid = U(f, "PalletJackGuid"),
+                        OperatorGuid = U(f, "OperatorGuid"),
+                        StowedOnTrailerGuid = U(f, "StowedOnTrailerGuid"),
+                        Cell = U(f, "Cell"),
+                        Position = V3(f, "Position"),
+                        Heading = F(f, "Heading"),
+                        TillerAngle = F(f, "TillerAngle"),
+                        ForkHeightM = F(f, "ForkHeightM"),
+                        ForkState = (byte)U(f, "ForkState"),
+                        CarriedPalletSize = (byte)U(f, "CarriedPalletSize"),
+                        Flags = (byte)U(f, "Flags"),
+                        Reserved = (byte)U(f, "Reserved"),
+                        CarriedWcid = U(f, "CarriedWcid"),
+                        OwnerGuid = U(f, "OwnerGuid"),
                     };
                 default:
                     throw new InvalidOperationException(message);
@@ -586,6 +627,46 @@ namespace ACE.Server.Tests.Vehicles
                     Assert.AreEqual((byte)U(f, "TrailerFlags"), ts.TrailerFlags, $"{name}: TrailerFlags");
                     Assert.AreEqual((ushort)U(f, "Reserved"), ts.Reserved, $"{name}: Reserved");
                     Assert.AreEqual(U(f, "OwnerGuid"), ts.OwnerGuid, $"{name}: OwnerGuid");
+                    if (f.TryGetProperty("SideliftPhase", out var slp))
+                    {
+                        Assert.AreEqual((byte)slp.GetUInt32(), ts.SideliftPhase, $"{name}: SideliftPhase");
+                        Assert.AreEqual((sbyte)f.GetProperty("SideliftSide").GetInt32(), ts.SideliftSide, $"{name}: SideliftSide");
+                        Assert.AreEqual((byte)U(f, "SideliftFlags"), ts.SideliftFlags, $"{name}: SideliftFlags");
+                        Assert.AreEqual((byte)U(f, "Reserved7"), ts.Reserved7, $"{name}: Reserved7");
+                        Assert.AreEqual(F(f, "SideliftProgress"), ts.SideliftProgress, 0.001f, $"{name}: SideliftProgress");
+                        Assert.AreEqual(F(f, "OutriggerProgress"), ts.OutriggerProgress, 0.001f, $"{name}: OutriggerProgress");
+                        Assert.AreEqual(F(f, "CraneSpanY"), ts.CraneSpanY, 0.001f, $"{name}: CraneSpanY");
+                        Assert.AreEqual(U(f, "StowedPalletJackGuid"), ts.StowedPalletJackGuid, $"{name}: StowedPalletJackGuid");
+                        Assert.AreEqual(U(f, "TransferContainerGuid"), ts.TransferContainerGuid, $"{name}: TransferContainerGuid");
+                    }
+                    break;
+                case VehiclePalletJackAction pja:
+                    Assert.AreEqual(U(f, "PalletJackGuid"), pja.PalletJackGuid, $"{name}: PalletJackGuid");
+                    Assert.AreEqual((byte)U(f, "Action"), pja.Action, $"{name}: Action");
+                    Assert.AreEqual((byte)U(f, "SlotIndex"), pja.SlotIndex, $"{name}: SlotIndex");
+                    Assert.AreEqual((byte)U(f, "SubSlot"), pja.SubSlot, $"{name}: SubSlot");
+                    Assert.AreEqual((byte)U(f, "Flags"), pja.Flags, $"{name}: Flags");
+                    Assert.AreEqual(U(f, "TargetGuid"), pja.TargetGuid, $"{name}: TargetGuid");
+                    Assert.AreEqual(U(f, "Cell"), pja.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Position"), pja.Position, $"{name}: Position");
+                    Assert.AreEqual(F(f, "Heading"), pja.Heading, 0.001f, $"{name}: Heading");
+                    Assert.AreEqual(F(f, "TillerAngle"), pja.TillerAngle, 0.001f, $"{name}: TillerAngle");
+                    break;
+                case VehiclePalletJackStateMsg pjs:
+                    Assert.AreEqual(U(f, "PalletJackGuid"), pjs.PalletJackGuid, $"{name}: PalletJackGuid");
+                    Assert.AreEqual(U(f, "OperatorGuid"), pjs.OperatorGuid, $"{name}: OperatorGuid");
+                    Assert.AreEqual(U(f, "StowedOnTrailerGuid"), pjs.StowedOnTrailerGuid, $"{name}: StowedOnTrailerGuid");
+                    Assert.AreEqual(U(f, "Cell"), pjs.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Position"), pjs.Position, $"{name}: Position");
+                    Assert.AreEqual(F(f, "Heading"), pjs.Heading, 0.001f, $"{name}: Heading");
+                    Assert.AreEqual(F(f, "TillerAngle"), pjs.TillerAngle, 0.001f, $"{name}: TillerAngle");
+                    Assert.AreEqual(F(f, "ForkHeightM"), pjs.ForkHeightM, 0.001f, $"{name}: ForkHeightM");
+                    Assert.AreEqual((byte)U(f, "ForkState"), pjs.ForkState, $"{name}: ForkState");
+                    Assert.AreEqual((byte)U(f, "CarriedPalletSize"), pjs.CarriedPalletSize, $"{name}: CarriedPalletSize");
+                    Assert.AreEqual((byte)U(f, "Flags"), pjs.Flags, $"{name}: Flags");
+                    Assert.AreEqual((byte)U(f, "Reserved"), pjs.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(U(f, "CarriedWcid"), pjs.CarriedWcid, $"{name}: CarriedWcid");
+                    Assert.AreEqual(U(f, "OwnerGuid"), pjs.OwnerGuid, $"{name}: OwnerGuid");
                     break;
             }
         }
@@ -1012,9 +1093,9 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void Hbv1V6FieldsAndEnums()
         {
+            Assert.IsTrue(VehicleWire.Version >= VehicleWire.V6, nameof(VehicleWire.Version));
             foreach (var (expected, actual, label) in new (uint, uint, string)[]
             {
-                (6u, VehicleWire.Version, nameof(VehicleWire.Version)),
                 (6u, VehicleWire.V6, nameof(VehicleWire.V6)),
                 (0x090Fu, VehicleWire.OpTrailerAction, nameof(VehicleWire.OpTrailerAction)),
                 (0x090Fu, VehicleWire.OpTrailerState, nameof(VehicleWire.OpTrailerState)),
@@ -1068,7 +1149,7 @@ namespace ACE.Server.Tests.Vehicles
             Assert.AreEqual((ushort)0, ta.Flags);
 
             var tsBytes = Hex(Fixture("vehicle_trailer_state").GetProperty("hex").GetString());
-            Assert.AreEqual(60, tsBytes.Length);
+            Assert.AreEqual(84, tsBytes.Length);
             var ts = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, tsBytes);
             Assert.IsNotNull(ts);
             Assert.AreEqual(1342177500u, ts.TrailerGuid);
@@ -1109,7 +1190,107 @@ namespace ACE.Server.Tests.Vehicles
         }
 
         [TestMethod]
-        public void Hbv1V7FutureVersionExtraBytes()
+        public void Hbv1V7FieldsAndEnums()
+        {
+            foreach (var (expected, actual, label) in new (uint, uint, string)[]
+            {
+                (7u, VehicleWire.Version, nameof(VehicleWire.Version)),
+                (7u, VehicleWire.V7, nameof(VehicleWire.V7)),
+                (0x0910u, VehicleWire.OpPalletJackAction, nameof(VehicleWire.OpPalletJackAction)),
+                (0x0910u, VehicleWire.OpPalletJackState, nameof(VehicleWire.OpPalletJackState)),
+                (15u, (uint)DeployableKind.TrailerSidelifter40, nameof(DeployableKind.TrailerSidelifter40)),
+                (16u, (uint)DeployableKind.PalletJack, nameof(DeployableKind.PalletJack)),
+                (22u, (uint)VehicleEventKind.SideliftStarted, nameof(VehicleEventKind.SideliftStarted)),
+                (23u, (uint)VehicleEventKind.SideliftComplete, nameof(VehicleEventKind.SideliftComplete)),
+                (24u, (uint)VehicleEventKind.SideliftRefused, nameof(VehicleEventKind.SideliftRefused)),
+                (25u, (uint)VehicleEventKind.PalletJackEvent, nameof(VehicleEventKind.PalletJackEvent)),
+                (6u, (byte)TrailerActionKind.DeployOutriggers, nameof(TrailerActionKind.DeployOutriggers)),
+                (7u, (byte)TrailerActionKind.RetractOutriggers, nameof(TrailerActionKind.RetractOutriggers)),
+                (8u, (byte)TrailerActionKind.SideliftOffload, nameof(TrailerActionKind.SideliftOffload)),
+                (9u, (byte)TrailerActionKind.SideliftLoad, nameof(TrailerActionKind.SideliftLoad)),
+                (10u, (byte)TrailerActionKind.StowPalletJack, nameof(TrailerActionKind.StowPalletJack)),
+                (11u, (byte)TrailerActionKind.DeployPalletJack, nameof(TrailerActionKind.DeployPalletJack)),
+                (12u, (byte)TrailerActionKind.CancelSidelift, nameof(TrailerActionKind.CancelSidelift)),
+                (13u, (byte)TrailerActionKind.AutoOffload, nameof(TrailerActionKind.AutoOffload)),
+                (14u, (byte)TrailerActionKind.AutoLoad, nameof(TrailerActionKind.AutoLoad)),
+                (0u, (byte)SideliftPhase.Idle, nameof(SideliftPhase.Idle)),
+                (6u, (byte)SideliftPhase.Swinging, nameof(SideliftPhase.Swinging)),
+                (10u, (byte)SideliftPhase.OutriggersRetracting, nameof(SideliftPhase.OutriggersRetracting)),
+                (1u, (byte)PalletJackActionKind.Grab, nameof(PalletJackActionKind.Grab)),
+                (10u, (byte)PalletJackActionKind.ToggleDeployableStow, nameof(PalletJackActionKind.ToggleDeployableStow)),
+                (0x01u, SideliftFlags.IsSidelifter, nameof(SideliftFlags.IsSidelifter)),
+                (0x02u, SideliftFlags.OutriggersPlanted, nameof(SideliftFlags.OutriggersPlanted)),
+                (0x04u, SideliftFlags.CranesActive, nameof(SideliftFlags.CranesActive)),
+                (0x08u, SideliftFlags.HasStowedPalletJack, nameof(SideliftFlags.HasStowedPalletJack)),
+                (0x10u, SideliftFlags.IsLoadDirection, nameof(SideliftFlags.IsLoadDirection)),
+                (0x01u, PalletJackFlags.Carrying, nameof(PalletJackFlags.Carrying)),
+                (0x02u, PalletJackFlags.OnContainerRampOrFloor, nameof(PalletJackFlags.OnContainerRampOrFloor)),
+                (0x04u, PalletJackFlags.Stowed, nameof(PalletJackFlags.Stowed)),
+                (0x10u, DeployableOnlineFlags.Stowed, nameof(DeployableOnlineFlags.Stowed)),
+            })
+                Assert.AreEqual(expected, actual, label);
+
+            var slBytes = Hex(Fixture("vehicle_trailer_state_sidelifter").GetProperty("hex").GetString());
+            Assert.AreEqual(84, slBytes.Length);
+            var sl = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, slBytes);
+            Assert.IsNotNull(sl);
+            Assert.AreEqual((uint)DeployableKind.TrailerSidelifter40, sl.Kind);
+            Assert.AreEqual((byte)SideliftPhase.Swinging, sl.SideliftPhase);
+            Assert.AreEqual((sbyte)-1, sl.SideliftSide);
+            Assert.AreEqual((byte)15, sl.SideliftFlags);
+            Assert.AreEqual(0.5f, sl.SideliftProgress, 1e-4f);
+            Assert.AreEqual(1.0f, sl.OutriggerProgress, 1e-4f);
+            Assert.AreEqual(2.9265f, sl.CraneSpanY, 1e-4f);
+            Assert.AreEqual(1342177600u, sl.StowedPalletJackGuid);
+            Assert.AreEqual(1342177400u, sl.TransferContainerGuid);
+
+            var pjaBytes = Hex(Fixture("vehicle_pallet_jack_action").GetProperty("hex").GetString());
+            Assert.AreEqual(44, pjaBytes.Length);
+            var pja = (VehiclePalletJackAction)Read("C2S", VehicleWire.OpPalletJackAction, pjaBytes);
+            Assert.IsNotNull(pja);
+            Assert.AreEqual(1342177600u, pja.PalletJackGuid);
+            Assert.AreEqual((byte)PalletJackActionKind.UpdatePose, pja.Action);
+            Assert.AreEqual((byte)18, pja.SlotIndex);
+            Assert.AreEqual((byte)1, pja.SubSlot);
+            Assert.AreEqual((byte)1, pja.Flags);
+            Assert.AreEqual(1342177400u, pja.TargetGuid);
+
+            var pjsBytes = Hex(Fixture("vehicle_pallet_jack_state").GetProperty("hex").GetString());
+            Assert.AreEqual(60, pjsBytes.Length);
+            var pjs = (VehiclePalletJackStateMsg)Read("S2C", VehicleWire.OpPalletJackState, pjsBytes);
+            Assert.IsNotNull(pjs);
+            Assert.AreEqual(1342177600u, pjs.PalletJackGuid);
+            Assert.AreEqual(1342177281u, pjs.OperatorGuid);
+            Assert.AreEqual(0u, pjs.StowedOnTrailerGuid);
+            Assert.AreEqual(0.200f, pjs.ForkHeightM, 1e-4f);
+            Assert.AreEqual((byte)2, pjs.ForkState);
+            Assert.AreEqual((byte)PalletSize.Full, pjs.CarriedPalletSize);
+            Assert.AreEqual((byte)(PalletJackFlags.Carrying | PalletJackFlags.OnContainerRampOrFloor), pjs.Flags);
+            Assert.AreEqual(4000010u, pjs.CarriedWcid);
+        }
+
+        [TestMethod]
+        public void Hbv1V6PayloadsDefaultTheV7Fields()
+        {
+            var fx = Fixture("vehicle_trailer_state_v6");
+            var v6Bytes = Hex(fx.GetProperty("hex").GetString());
+            Assert.AreEqual(60, v6Bytes.Length);
+            var ts = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, v6Bytes);
+            Assert.IsNotNull(ts);
+            Assert.AreEqual((byte)0, ts.SideliftPhase);
+            Assert.AreEqual((sbyte)1, ts.SideliftSide);
+            Assert.AreEqual((byte)0, ts.SideliftFlags);
+            Assert.AreEqual((byte)0, ts.Reserved7);
+            Assert.AreEqual(0f, ts.SideliftProgress);
+            Assert.AreEqual(0f, ts.OutriggerProgress);
+            Assert.AreEqual(5.9925f, ts.CraneSpanY, 1e-4f);
+            Assert.AreEqual(0u, ts.StowedPalletJackGuid);
+            Assert.AreEqual(0u, ts.TransferContainerGuid);
+            Assert.AreEqual(fx.GetProperty("repack_hex").GetString(), Hex(VehicleWire.Pack(ts)));
+        }
+
+        [TestMethod]
+        public void Hbv1V8FutureVersionExtraBytes()
         {
             var fx = Fixture("future_version_extra_bytes");
             var bytes = Hex(fx.GetProperty("hex").GetString());
@@ -1117,23 +1298,63 @@ namespace ACE.Server.Tests.Vehicles
             Assert.IsNotNull(s);
             Assert.AreEqual(fx.GetProperty("repack_hex").GetString(), Hex(VehicleWire.Pack(s)));
 
-            // Synthetic v7 VehicleTrailerAction with 4 trailing bytes
+            // Synthetic v8 VehicleTrailerAction with 4 trailing bytes
             var taBytes = Hex(Fixture("vehicle_trailer_action").GetProperty("hex").GetString());
-            var taV7 = taBytes.Concat(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }).ToArray();
-            BitConverter.GetBytes((ushort)7).CopyTo(taV7, 4);
-            var ta = (VehicleTrailerAction)Read("C2S", VehicleWire.OpTrailerAction, taV7);
+            var taV8 = taBytes.Concat(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }).ToArray();
+            BitConverter.GetBytes((ushort)8).CopyTo(taV8, 4);
+            var ta = (VehicleTrailerAction)Read("C2S", VehicleWire.OpTrailerAction, taV8);
             Assert.IsNotNull(ta);
             Assert.AreEqual(1342177500u, ta.TrailerGuid);
             Assert.AreEqual(taBytes.Length, VehicleWire.Pack(ta).Length);
 
-            // Synthetic v7 VehicleTrailerStateMsg with 4 trailing bytes
-            var tsBytes = Hex(Fixture("vehicle_trailer_state").GetProperty("hex").GetString());
-            var tsV7 = tsBytes.Concat(new byte[] { 0xCA, 0xFE, 0xBA, 0xBE }).ToArray();
-            BitConverter.GetBytes((ushort)7).CopyTo(tsV7, 4);
-            var ts = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, tsV7);
+            // Synthetic v8 VehicleTrailerStateMsg with 4 trailing bytes
+            var tsBytes = Hex(Fixture("vehicle_trailer_state_sidelifter").GetProperty("hex").GetString());
+            var tsV8 = tsBytes.Concat(new byte[] { 0xCA, 0xFE, 0xBA, 0xBE }).ToArray();
+            BitConverter.GetBytes((ushort)8).CopyTo(tsV8, 4);
+            var ts = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, tsV8);
             Assert.IsNotNull(ts);
-            Assert.AreEqual(1342177500u, ts.TrailerGuid);
+            Assert.AreEqual(1342177501u, ts.TrailerGuid);
             Assert.AreEqual(tsBytes.Length, VehicleWire.Pack(ts).Length);
+
+            // Synthetic v8 VehiclePalletJackAction & VehiclePalletJackStateMsg with 4 trailing bytes
+            var pjaBytes = Hex(Fixture("vehicle_pallet_jack_action").GetProperty("hex").GetString());
+            var pjaV8 = pjaBytes.Concat(new byte[] { 0x11, 0x22, 0x33, 0x44 }).ToArray();
+            BitConverter.GetBytes((ushort)8).CopyTo(pjaV8, 4);
+            var pja = (VehiclePalletJackAction)Read("C2S", VehicleWire.OpPalletJackAction, pjaV8);
+            Assert.IsNotNull(pja);
+            Assert.AreEqual(1342177600u, pja.PalletJackGuid);
+            Assert.AreEqual(pjaBytes.Length, VehicleWire.Pack(pja).Length);
+
+            var pjsBytes = Hex(Fixture("vehicle_pallet_jack_state").GetProperty("hex").GetString());
+            var pjsV8 = pjsBytes.Concat(new byte[] { 0xAA, 0xBB, 0xCC, 0xDD }).ToArray();
+            BitConverter.GetBytes((ushort)8).CopyTo(pjsV8, 4);
+            var pjs = (VehiclePalletJackStateMsg)Read("S2C", VehicleWire.OpPalletJackState, pjsV8);
+            Assert.IsNotNull(pjs);
+            Assert.AreEqual(1342177600u, pjs.PalletJackGuid);
+            Assert.AreEqual(pjsBytes.Length, VehicleWire.Pack(pjs).Length);
+        }
+
+        [TestMethod]
+        public void Hbv1TruncatedV7AndPalletJackRejected()
+        {
+            foreach (var (name, dir, op) in new[] {
+                ("vehicle_trailer_state_sidelifter", "S2C", VehicleWire.OpTrailerState),
+                ("vehicle_pallet_jack_action", "C2S", VehicleWire.OpPalletJackAction),
+                ("vehicle_pallet_jack_state", "S2C", VehicleWire.OpPalletJackState) })
+            {
+                var bytes = Hex(Fixture(name).GetProperty("hex").GetString());
+                foreach (var cut in new[] { bytes.Length - 1, bytes.Length - 4, 12, 8, 4 })
+                    Assert.IsNull(Read(dir, op, bytes.Take(cut).ToArray()), $"{name} cut {cut}");
+
+                var badTag = (byte[])bytes.Clone();
+                badTag[0] = 0x00;
+                Assert.IsNull(Read(dir, op, badTag), $"{name} bad tag");
+
+                var verZero = (byte[])bytes.Clone();
+                verZero[4] = 0x00;
+                verZero[5] = 0x00;
+                Assert.IsNull(Read(dir, op, verZero), $"{name} ver 0");
+            }
         }
 
         [TestMethod]

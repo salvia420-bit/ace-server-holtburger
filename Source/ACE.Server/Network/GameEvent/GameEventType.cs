@@ -121,5 +121,6 @@ namespace ACE.Server.Network.GameEvent
         VehicleGroundContacts                  = 0x090D,
         VehicleContainerState                  = 0x090E,
         VehicleTrailerState                    = 0x090F,
+        VehiclePalletJackState                 = 0x0910,
     }
 }

@@ -80,7 +80,7 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 foreach (var u in _units)
                 {
-                    if (u.IsPacked || !u.IsActive) continue;
+                    if (u.IsPacked || !u.IsActive || u.IsStowed) continue;
                     if (u.Kind == DeployableKind.SolarPanels || u.Kind == DeployableKind.PowerGenerator)
                         total += u.PowerWatts;
                 }
@@ -95,7 +95,7 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 foreach (var u in _units)
                 {
-                    if (u.IsPacked || !u.IsActive) continue;
+                    if (u.IsPacked || !u.IsActive || u.IsStowed) continue;
                     if (u.Kind == DeployableKind.GroundRadar) total += 500.0f;
                     else if (u.Kind == DeployableKind.MissileTurret) total += 1500.0f;
                     else if (u.Kind == DeployableKind.MortarTurret) total += 800.0f;
@@ -107,62 +107,105 @@ namespace ACE.Server.Vehicles.Deployables
 
         public float NetPowerBalanceWatts() => TotalGenerationWatts() - TotalConsumptionWatts();
 
+        private static bool IsPowerConsumer(DeployableKind kind) =>
+            kind == DeployableKind.GroundRadar ||
+            kind == DeployableKind.MissileTurret ||
+            kind == DeployableKind.MortarTurret ||
+            kind == DeployableKind.HeavyLaserTurret;
+
         public void Tick(float deltaSeconds)
         {
-            if (Pod != null && Pod.Location != null)
+            bool podActive = Pod == null || (!Pod.IsPacked && Pod.IsActive && !Pod.IsStowed);
+            if (podActive && Pod != null && Pod.Location != null)
                 Center = Pod.Position;
 
             float netWatts = NetPowerBalanceWatts();
             float netJoules = netWatts * deltaSeconds;
+            bool hasPower = podActive && netWatts >= 0.0f;
 
+            List<DeployableBase> changedUnits = null;
             lock (_lock)
             {
-                var batteries = _units.OfType<BatteryDeployable>().Where(b => !b.IsPacked && b.IsActive).ToList();
-                if (batteries.Count == 0) return;
+                var batteries = _units.OfType<BatteryDeployable>().Where(b => !b.IsPacked && b.IsActive && !b.IsStowed).ToList();
+                if (podActive && batteries.Count > 0)
+                {
+                    if (netJoules > 0)
+                    {
+                        float remainingCharge = netJoules;
+                        foreach (var b in batteries)
+                        {
+                            float space = b.EnergyCapacityJoules - b.CapacitorJoules;
+                            if (space > 0)
+                            {
+                                float toAdd = Math.Min(space, remainingCharge);
+                                b.Charge(toAdd);
+                                remainingCharge -= toAdd;
+                                if (remainingCharge <= 0) break;
+                            }
+                        }
+                    }
+                    else if (netJoules < 0)
+                    {
+                        float remainingDeficit = Math.Abs(netJoules);
+                        float totalAvailable = batteries.Sum(b => Math.Max(0f, b.CapacitorJoules));
+                        if (totalAvailable >= remainingDeficit && remainingDeficit > 0f)
+                            hasPower = true;
+                        foreach (var b in batteries)
+                        {
+                            if (b.CapacitorJoules > 0)
+                            {
+                                float toDraw = Math.Min(b.CapacitorJoules, remainingDeficit);
+                                b.CapacitorJoules -= toDraw;
+                                remainingDeficit -= toDraw;
+                                if (remainingDeficit <= 0) break;
+                            }
+                        }
+                    }
+                }
 
-                if (netJoules > 0)
+                foreach (var u in _units)
                 {
-                    // Distribute excess energy among batteries that have headroom
-                    float remainingCharge = netJoules;
-                    foreach (var b in batteries)
+                    if (u.IsPacked || !u.IsActive || u.IsStowed) continue;
+                    byte nextFlags = u.OnlineFlags;
+                    if (podActive)
+                        nextFlags |= DeployableOnlineFlags.InFluxRange;
+                    else
+                        nextFlags = (byte)(nextFlags & ~DeployableOnlineFlags.InFluxRange);
+
+                    if (IsPowerConsumer(u.Kind))
                     {
-                        float space = b.EnergyCapacityJoules - b.CapacitorJoules;
-                        if (space > 0)
-                        {
-                            float toAdd = Math.Min(space, remainingCharge);
-                            b.Charge(toAdd);
-                            remainingCharge -= toAdd;
-                            if (remainingCharge <= 0) break;
-                        }
+                        if (hasPower)
+                            nextFlags |= DeployableOnlineFlags.Powered;
+                        else
+                            nextFlags = (byte)(nextFlags & ~DeployableOnlineFlags.Powered);
+                    }
+
+                    if (nextFlags != u.OnlineFlags)
+                    {
+                        u.OnlineFlags = nextFlags;
+                        changedUnits ??= new List<DeployableBase>();
+                        changedUnits.Add(u);
                     }
                 }
-                else if (netJoules < 0)
-                {
-                    // Draw deficit from batteries that have stored energy
-                    float remainingDeficit = Math.Abs(netJoules);
-                    foreach (var b in batteries)
-                    {
-                        if (b.CapacitorJoules > 0)
-                        {
-                            float toDraw = Math.Min(b.CapacitorJoules, remainingDeficit);
-                            b.CapacitorJoules -= toDraw;
-                            remainingDeficit -= toDraw;
-                            if (remainingDeficit <= 0) break;
-                        }
-                    }
-                }
+            }
+
+            if (changedUnits != null)
+            {
+                foreach (var u in changedUnits)
+                    u.BroadcastState();
             }
         }
 
         public bool TryDischargeEnergy(float joules)
         {
+            if (Pod != null && (Pod.IsPacked || !Pod.IsActive || Pod.IsStowed)) return false;
             if (float.IsNaN(joules) || float.IsInfinity(joules) || joules < 0.0f) return false;
             if (joules == 0.0f) return true;
 
             lock (_lock)
             {
                 var batteries = _units.OfType<BatteryDeployable>()
-                    .Where(b => !b.IsPacked && b.IsActive && !float.IsNaN(b.CapacitorJoules) && !float.IsInfinity(b.CapacitorJoules) && b.CapacitorJoules > 0.0f)
+                    .Where(b => !b.IsPacked && b.IsActive && !b.IsStowed && !float.IsNaN(b.CapacitorJoules) && !float.IsInfinity(b.CapacitorJoules) && b.CapacitorJoules > 0.0f)
                     .ToList();
                 float totalAvailable = batteries.Sum(b => b.CapacitorJoules);
                 if (float.IsNaN(totalAvailable) || float.IsInfinity(totalAvailable) || totalAvailable < joules)

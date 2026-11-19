@@ -86,7 +86,10 @@ namespace ACE.Server.Vehicles.Deployables
             return best;
         }
 
-        public static T FindNearbyGlobal<T>(Vector3 globalPos, float maxRange) where T : DeployableBase
+        public static T FindNearbyGlobal<T>(Vector3 globalPos, float maxRange) where T : DeployableBase =>
+            FindNearbyGlobal<T>(globalPos, maxRange, includeInactive: false);
+
+        public static T FindNearbyGlobal<T>(Vector3 globalPos, float maxRange, bool includeInactive, Func<T, bool> predicate = null) where T : DeployableBase
         {
             float maxDistSq = maxRange * maxRange;
             T best = null;
@@ -94,7 +97,9 @@ namespace ACE.Server.Vehicles.Deployables
 
             foreach (var d in _deployables.Values.OfType<T>())
             {
-                if (d.IsDestroyed || d.IsPacked || !d.IsActive) continue;
+                if (d.IsDestroyed || d.IsPacked) continue;
+                if (!includeInactive && !d.IsActive) continue;
+                if (predicate != null && !predicate(d)) continue;
                 Vector3 dGlobal;
                 if (d is SemiTrailerDeployable st)
                 {
@@ -104,6 +109,10 @@ namespace ACE.Server.Vehicles.Deployables
                 else if (d is IsoContainerDeployable ic)
                 {
                     dGlobal = ic.Position;
+                }
+                else if (d is PalletJackDeployable pj)
+                {
+                    dGlobal = pj.GlobalPosition;
                 }
                 else if (d.Location != null)
                 {
@@ -125,6 +134,16 @@ namespace ACE.Server.Vehicles.Deployables
             return best;
         }
 
+        public static Func<WorldObject, bool> EnterWorldOverrideForTesting;
+
+        public static bool TryEnterWorld(WorldObject wo)
+        {
+            if (wo == null) return false;
+            if (EnterWorldOverrideForTesting != null)
+                return EnterWorldOverrideForTesting(wo);
+            return wo.EnterWorld();
+        }
+
         public static void Clear()
         {
             _deployables.Clear();
@@ -132,6 +151,7 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 _grids.Clear();
             }
+            EnterWorldOverrideForTesting = null;
         }
 
         public static DeployableBase SpawnDeployable(uint wcid, Position location, Player deployer = null, Vehicle parentVehicle = null)
@@ -180,7 +200,11 @@ namespace ACE.Server.Vehicles.Deployables
                     break;
                 case SemiTrailerDeployable.WcidChassis20:
                 case SemiTrailerDeployable.WcidChassis40:
+                case SemiTrailerDeployable.WcidSidelifter40:
                     deployable = new SemiTrailerDeployable(SemiTrailerDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case PalletJackDeployable.WcidPalletJack:
+                    deployable = new PalletJackDeployable(PalletJackDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
                     break;
                 default:
                     return null;
@@ -189,13 +213,18 @@ namespace ACE.Server.Vehicles.Deployables
             deployable.Location = location;
             if (deployable is SemiTrailerDeployable trailer)
                 trailer.SyncFromLocation();
-            deployable.EnterWorld();
+            else if (deployable is PalletJackDeployable jack)
+                jack.SyncFromLocation();
+            if (!TryEnterWorld(deployable))
+            {
+                try { GuidManager.RecycleDynamicGuid(guid); } catch (NullReferenceException) { }
+                return null;
+            }
             Register(deployable);
 
-            // If not a flux pod or trailer chassis, bind to enclosing microgrid if one exists
+            // Only bind powered/modular deployables to MicroGrids (never containers, trailers, or pallet jacks)
             if (deployable.Kind != DeployableKind.FluxPod &&
-                deployable.Kind != DeployableKind.TrailerChassis20 &&
-                deployable.Kind != DeployableKind.TrailerChassis40)
+                deployable.Pallet != PalletSize.None)
             {
                 lock (_gridLock)
                 {
@@ -253,10 +282,10 @@ namespace ACE.Server.Vehicles.Deployables
                     }
                 }
 
-                // Grid connection evaluation
+                // Grid connection evaluation (only active, unstowed palletized units)
                 if (deployable.Kind != DeployableKind.FluxPod &&
-                    deployable.Kind != DeployableKind.TrailerChassis20 &&
-                    deployable.Kind != DeployableKind.TrailerChassis40)
+                    deployable.Pallet != PalletSize.None &&
+                    !deployable.IsStowed)
                 {
                     if (deployable.Grid == null || !deployable.Grid.Contains(deployable.Position))
                     {
@@ -276,7 +305,21 @@ namespace ACE.Server.Vehicles.Deployables
 
                 deployable.Tick(elapsedSeconds);
 
-                if (broadcastState && !deployable.IsPacked && deployable.IsActive)
+                if (!deployable.IsPacked && deployable.IsActive && !deployable.IsStowed && deployable.Grid == null &&
+                    (deployable.Kind == DeployableKind.GroundRadar ||
+                     deployable.Kind == DeployableKind.MissileTurret ||
+                     deployable.Kind == DeployableKind.MortarTurret ||
+                     deployable.Kind == DeployableKind.HeavyLaserTurret))
+                {
+                    byte nextFlags = (byte)(deployable.OnlineFlags & ~(DeployableOnlineFlags.Powered | DeployableOnlineFlags.InFluxRange));
+                    if (nextFlags != deployable.OnlineFlags)
+                    {
+                        deployable.OnlineFlags = nextFlags;
+                        deployable.BroadcastState();
+                    }
+                }
+
+                if (broadcastState && !deployable.IsPacked && (deployable.IsActive || deployable.IsStowed))
                 {
                     deployable.BroadcastState();
                 }

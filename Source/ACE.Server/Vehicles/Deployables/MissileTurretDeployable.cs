@@ -22,11 +22,27 @@ namespace ACE.Server.Vehicles.Deployables
         public const ushort MaxAmmo = 4;
         public const float StandbyPowerWatts = 1500.0f;
 
-        public override float PowerWatts => StandbyPowerWatts;
+        public override float PowerWatts => (IsPacked || !IsActive || IsStowed) ? 0.0f : StandbyPowerWatts;
         public override ushort AmmoRemaining { get; set; } = MaxAmmo;
 
         public float ReloadTimerS { get; set; } = 0.0f;
         public bool IsReloading => ReloadTimerS > 0.0f;
+
+        public override PalletCargoState CaptureCargoState() => new PalletCargoState
+        {
+            HasState = true,
+            AmmoRemaining = AmmoRemaining,
+            FuelRemaining = FuelRemaining,
+            EnergyStoredJoules = EnergyStoredJoules,
+            ReloadTimerS = ReloadTimerS,
+        };
+
+        public override void RestoreCargoState(PalletCargoState state)
+        {
+            if (!state.HasState) return;
+            AmmoRemaining = Math.Min(MaxAmmo, state.AmmoRemaining);
+            ReloadTimerS = Math.Max(0.0f, state.ReloadTimerS);
+        }
 
         public MissileTurretDeployable(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle = null, Player deployer = null)
             : base(weenie, guid, parentVehicle, deployer)

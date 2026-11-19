@@ -21,7 +21,7 @@ namespace ACE.Server.Vehicles.Deployables
         public const float MaxRangeM = 850.0f;
         public const float EnergyCostJoules = 120000.0f; // 120 kJ
 
-        public override float PowerWatts => StandbyPowerWatts;
+        public override float PowerWatts => (IsPacked || !IsActive || IsStowed) ? 0.0f : StandbyPowerWatts;
 
         private double _fireCooldownS = 0.0;
 

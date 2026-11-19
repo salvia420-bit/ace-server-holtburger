@@ -65,15 +65,22 @@ namespace ACE.Server.Vehicles
 
         public const uint WcidChassis20 = 4000030;
         public const uint WcidChassis40 = 4000031;
+        public const uint WcidSidelifter40 = 4000032;
 
         public static readonly TrailerSpec Chassis20 = new TrailerSpec("20ft", 2.80, -1.895, 4.695, 1.32, 0.96);
         public static readonly TrailerSpec Chassis40 = new TrailerSpec("40ft", 5.35, -4.445, 9.795, 1.32, 0.96);
 
         public static TrailerSpec ResolveSpec(DeployableKind kind) =>
-            kind == DeployableKind.TrailerChassis40 ? Chassis40 : Chassis20;
+            (kind == DeployableKind.TrailerChassis40 || kind == DeployableKind.TrailerSidelifter40)
+                ? Chassis40
+                : Chassis20;
 
         public static TrailerSpec ResolveSpec(uint wcidOrKind) =>
-            (wcidOrKind == WcidChassis40 || wcidOrKind == (uint)DeployableKind.TrailerChassis40 || wcidOrKind == 40)
+            (wcidOrKind == WcidChassis40 ||
+             wcidOrKind == WcidSidelifter40 ||
+             wcidOrKind == (uint)DeployableKind.TrailerChassis40 ||
+             wcidOrKind == (uint)DeployableKind.TrailerSidelifter40 ||
+             wcidOrKind == 40)
                 ? Chassis40
                 : Chassis20;
 
@@ -82,7 +89,9 @@ namespace ACE.Server.Vehicles
             if (string.Equals(kind, "40ft", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(kind, "40", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(kind, "Chassis40ft", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(kind, "TrailerChassis40", StringComparison.OrdinalIgnoreCase))
+                string.Equals(kind, "TrailerChassis40", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(kind, "TrailerSidelifter40", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(kind, "sidelifter", StringComparison.OrdinalIgnoreCase))
             {
                 return Chassis40;
             }

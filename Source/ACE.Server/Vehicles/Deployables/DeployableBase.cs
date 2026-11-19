@@ -39,6 +39,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool IsPacked { get; set; } = false;
         public bool IsActive { get; set; } = true;
+        public bool IsStowed { get; set; } = false;
         internal LandblockId? PendingRelocateFromLandblock { get; set; }
 
         public Vector3 Position => Location != null
@@ -58,12 +59,21 @@ namespace ACE.Server.Vehicles.Deployables
 
         public VehicleDeployableStateMsg CreateStateMsg()
         {
+            byte wireOnlineFlags = 0;
+            if (!IsPacked)
+            {
+                if (IsStowed)
+                    wireOnlineFlags = DeployableOnlineFlags.Stowed;
+                else if (IsActive)
+                    wireOnlineFlags = OnlineFlags;
+            }
+
             return new VehicleDeployableStateMsg
             {
                 DeployableGuid = Guid.Full,
                 DeployableKind = (uint)Kind,
                 PalletSize = (byte)Pallet,
-                OnlineFlags = (byte)(IsActive && !IsPacked ? OnlineFlags : 0),
+                OnlineFlags = wireOnlineFlags,
                 AmmoRemaining = AmmoRemaining,
                 OwnerGuid = DeployerPlayerGuid,
                 ParentVehicle = ParentVehicleGuid,
@@ -80,6 +90,89 @@ namespace ACE.Server.Vehicles.Deployables
                 ElevationM = ElevationM,
             };
         }
+
+        public virtual PalletCargoState CaptureCargoState() => new PalletCargoState
+        {
+            HasState = true,
+            AmmoRemaining = AmmoRemaining,
+            FuelRemaining = FuelRemaining,
+            EnergyStoredJoules = EnergyStoredJoules,
+            ReloadTimerS = 0f,
+        };
+
+        public virtual void RestoreCargoState(PalletCargoState state)
+        {
+            if (!state.HasState) return;
+            AmmoRemaining = state.AmmoRemaining;
+            FuelRemaining = state.FuelRemaining;
+            EnergyStoredJoules = state.EnergyStoredJoules;
+        }
+
+        public virtual bool SetStowed(bool stowed, Player actor = null)
+        {
+            if (IsDestroyed || IsPacked || Pallet == PalletSize.None)
+                return false;
+
+            if (stowed)
+            {
+                IsStowed = true;
+                IsActive = false;
+                OnlineFlags = (byte)((OnlineFlags | DeployableOnlineFlags.Stowed) & ~(DeployableOnlineFlags.Powered | DeployableOnlineFlags.Active | DeployableOnlineFlags.Elevated));
+                PowerWatts = 0f;
+                ElevationM = 0f;
+                PitchRad = 0f;
+                YawRad = 0f;
+                RollRad = 0f;
+
+                if (Grid != null)
+                {
+                    if (this is FluxPodDeployable)
+                    {
+                        foreach (var u in Grid.Units)
+                        {
+                            if (u != this)
+                                Grid.Unregister(u);
+                        }
+                        DeployableManager.UnregisterGrid(Grid);
+                    }
+                    else
+                    {
+                        Grid.Unregister(this);
+                        Grid = null;
+                    }
+                }
+            }
+            else
+            {
+                IsStowed = false;
+                IsActive = true;
+                OnlineFlags = (byte)((OnlineFlags & ~DeployableOnlineFlags.Stowed) | DeployableOnlineFlags.Active);
+
+                if (this is FluxPodDeployable)
+                {
+                    if (Grid == null)
+                        Grid = new MicroGrid((FluxPodDeployable)this);
+                    Grid.Center = Position;
+                    DeployableManager.RegisterGrid(Grid);
+                }
+                else if (Grid == null)
+                {
+                    foreach (var g in DeployableManager.GetAllGrids())
+                    {
+                        if (g.Contains(Position))
+                        {
+                            g.Register(this);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            BroadcastState();
+            return true;
+        }
+
+        public bool ToggleStow(Player actor = null) => SetStowed(!IsStowed, actor);
 
         public virtual void BroadcastState(float range = 600.0f)
         {
@@ -132,8 +225,26 @@ namespace ACE.Server.Vehicles.Deployables
             };
         }
 
+        protected virtual bool BroadcastDespawnOnDestroy => true;
+
         public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
         {
+            if (BroadcastDespawnOnDestroy && !IsDestroyed && !fromLandblockUnload && Location != null && PhysicsObj != null)
+            {
+                var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+                var at = new Position(Location);
+                var guid = Guid.Full;
+                VehicleManager.BroadcastNear(at, 600.0f, deployer, () => new VehicleEventMsg
+                {
+                    Vehicle = guid,
+                    Kind = (uint)VehicleEventKind.Despawn,
+                    Step = 0,
+                    Subject = guid,
+                    Cell = at.Cell,
+                    Position = at.Pos,
+                    Value = 0f,
+                });
+            }
             DeployableManager.Unregister(Guid.Full);
             if (Grid != null)
             {

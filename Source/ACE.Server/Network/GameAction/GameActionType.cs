@@ -175,5 +175,6 @@ namespace ACE.Server.Network.GameAction
         VehicleCargo                         = 0x0909,
         VehicleContainerAction               = 0x090E,
         VehicleTrailerAction                 = 0x090F,
+        VehiclePalletJackAction              = 0x0910,
     }
 }

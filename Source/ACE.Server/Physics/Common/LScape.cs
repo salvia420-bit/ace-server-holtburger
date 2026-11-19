@@ -53,15 +53,15 @@ namespace ACE.Server.Physics.Common
         /// <param name="blockCellID">Any landblock + cell ID within the landblock</param>
         public static Landblock get_landblock(uint blockCellID)
         {
-            var landblockID = blockCellID | 0xFFFF;
-
             if (PhysicsEngine.Instance.Server)
             {
-                var lbid = new LandblockId(landblockID);
+                var lbid = new LandblockId(blockCellID & 0xFFFF8000u);
                 var lbmLandblock = LandblockManager.GetLandblock(lbid, false, false);
 
                 return lbmLandblock.PhysicsLandblock;
             }
+
+            var landblockID = (blockCellID & 0xFFFF8000u) | 0x7FFFu;
 
             // client implementation
             /*if (Landblocks == null || Landblocks.Count == 0)

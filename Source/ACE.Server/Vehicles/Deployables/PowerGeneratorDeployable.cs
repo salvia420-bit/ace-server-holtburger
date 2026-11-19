@@ -20,7 +20,22 @@ namespace ACE.Server.Vehicles.Deployables
 
         public double FuelSecondsRemaining { get; set; }
         public override float FuelRemaining => (float)FuelSecondsRemaining;
-        public override float PowerWatts => (FuelSecondsRemaining > 0.0 && !IsPacked && IsActive) ? OutputPowerWatts : 0.0f;
+        public override float PowerWatts => (FuelSecondsRemaining > 0.0 && !IsPacked && IsActive && !IsStowed) ? OutputPowerWatts : 0.0f;
+
+        public override PalletCargoState CaptureCargoState() => new PalletCargoState
+        {
+            HasState = true,
+            AmmoRemaining = AmmoRemaining,
+            FuelRemaining = (float)FuelSecondsRemaining,
+            EnergyStoredJoules = EnergyStoredJoules,
+            ReloadTimerS = 0f,
+        };
+
+        public override void RestoreCargoState(PalletCargoState state)
+        {
+            if (!state.HasState) return;
+            FuelSecondsRemaining = Math.Max(0.0, state.FuelRemaining);
+        }
 
         public PowerGeneratorDeployable(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle = null, Player deployer = null)
             : base(weenie, guid, parentVehicle, deployer)

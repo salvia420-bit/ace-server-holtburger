@@ -19,6 +19,21 @@ namespace ACE.Server.Vehicles.Deployables
         public override float EnergyStoredJoules => CapacitorJoules;
         public override float EnergyCapacityJoules => MaxCapacityJoules;
 
+        public override PalletCargoState CaptureCargoState() => new PalletCargoState
+        {
+            HasState = true,
+            AmmoRemaining = AmmoRemaining,
+            FuelRemaining = FuelRemaining,
+            EnergyStoredJoules = CapacitorJoules,
+            ReloadTimerS = 0f,
+        };
+
+        public override void RestoreCargoState(PalletCargoState state)
+        {
+            if (!state.HasState) return;
+            CapacitorJoules = Math.Clamp(state.EnergyStoredJoules, 0.0f, MaxCapacityJoules);
+        }
+
         public int StateOfChargeBars
         {
             get

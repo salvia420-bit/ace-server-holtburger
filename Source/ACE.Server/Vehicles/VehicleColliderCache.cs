@@ -44,16 +44,14 @@ namespace ACE.Server.Vehicles
             if (BridgeSupportOverride != null)
                 return BridgeSupportOverride(worldX, worldY, worldZ);
 
-            var lbX = (int)MathF.Floor(worldX / LbM);
-            var lbY = (int)MathF.Floor(worldY / LbM);
-            if (lbX < 0 || lbX >= 256 || lbY < 0 || lbY >= 256)
+            if (!float.IsFinite(worldX) || !float.IsFinite(worldY) || !float.IsFinite(worldZ))
                 return default;
 
             // Search current and adjacent landblocks within 100m cutoff
             var minDiff = double.MaxValue;
             BridgeSupport best = default;
 
-            // 1. Dynamic ISO Shipping Containers
+            // 1. Dynamic ISO Shipping Containers (Dereth & Dericost)
             foreach (var d in Deployables.DeployableManager.GetAll())
             {
                 if (d is Deployables.IsoContainerDeployable c && !c.IsPacked && c.IsActive)
@@ -77,51 +75,59 @@ namespace ACE.Server.Vehicles
                 }
             }
 
-            if (DatManager.CellDat != null)
+            if (DatManager.CellDat != null && !(worldY >= LandblockManager.OceanCorridorYMin && worldY < Vehicle.DericostYOffset))
             {
-                var minLbX = Math.Max(0, (int)MathF.Floor((worldX - 100.0f) / LbM));
-                var maxLbX = Math.Min(255, (int)MathF.Floor((worldX + 100.0f) / LbM));
-                var minLbY = Math.Max(0, (int)MathF.Floor((worldY - 100.0f) / LbM));
-                var maxLbY = Math.Min(255, (int)MathF.Floor((worldY + 100.0f) / LbM));
-
-                for (var cx = minLbX; cx <= maxLbX; cx++)
+                var continent = worldY >= (float)Vehicle.DericostYOffset ? 1u : 0u;
+                var yOffset = continent == 1u ? (float)Vehicle.DericostYOffset : 0.0f;
+                var localWorldY = worldY - yOffset;
+                var lbX = (int)MathF.Floor(worldX / LbM);
+                var lbY = (int)MathF.Floor(localWorldY / LbM);
+                if (lbX >= 0 && lbX < 255 && lbY >= 0 && lbY < 255)
                 {
-                    for (var cy = minLbY; cy <= maxLbY; cy++)
+                    var minLbX = Math.Max(0, (int)MathF.Floor((worldX - 100.0f) / LbM));
+                    var maxLbX = Math.Min(254, (int)MathF.Floor((worldX + 100.0f) / LbM));
+                    var minLbY = Math.Max(0, (int)MathF.Floor((localWorldY - 100.0f) / LbM));
+                    var maxLbY = Math.Min(254, (int)MathF.Floor((localWorldY + 100.0f) / LbM));
+
+                    for (var cx = minLbX; cx <= maxLbX; cx++)
                     {
-                        var lbId = new LandblockId((byte)cx, (byte)cy);
-                        var lb = LandblockManager.GetLandblock(lbId, false);
-                        var plb = lb?.PhysicsLandblock;
-                        if (plb?.Buildings == null) continue;
-
-                        foreach (var bld in plb.Buildings)
+                        for (var cy = minLbY; cy <= maxLbY; cy++)
                         {
-                            if (bld?.PartArray == null || bld.PartArray.Parts.Count == 0) continue;
+                            var lbId = new LandblockId(((uint)cx << 24) | ((uint)cy << 16) | (continent << 15));
+                            var lb = LandblockManager.GetLandblock(lbId, false);
+                            var plb = lb?.PhysicsLandblock;
+                            if (plb?.Buildings == null) continue;
 
-                            // World position of the building origin
-                            var bldWorldX = (float)bld.Position.LandblockX * LbM + bld.Position.Frame.Origin.X;
-                            var bldWorldY = (float)bld.Position.LandblockY * LbM + bld.Position.Frame.Origin.Y;
-                            var bldWorldZ = bld.Position.Frame.Origin.Z;
-
-                            var dx = worldX - bldWorldX;
-                            var dy = worldY - bldWorldY;
-                            if (dx * dx + dy * dy > 10000.0f) continue; // 100m cutoff
-
-                            var root = bld.PartArray.Parts[0].GfxObj?.PhysicsBSP?.RootNode;
-                            if (root == null) continue;
-
-                            // Transform world query point into building local model coordinate frame
-                            var dWorld = new Vector3(dx, dy, worldZ - bldWorldZ);
-                            var localPos = bld.Position.Frame.GlobalToLocalVec(dWorld);
-
-                            var bldWorldOrigin = new Vector3(bldWorldX, bldWorldY, bldWorldZ);
-                            var supp = ProbeBspWalkable(root, localPos, worldZ, bldWorldOrigin, bld.Position.Frame);
-                            if (supp.Found)
+                            foreach (var bld in plb.Buildings)
                             {
-                                var diff = Math.Abs(supp.DeckZ - worldZ);
-                                if (diff < minDiff)
+                                if (bld?.PartArray == null || bld.PartArray.Parts.Count == 0) continue;
+
+                                // World position of the building origin
+                                var bldWorldX = (float)bld.Position.LandblockX * LbM + bld.Position.Frame.Origin.X;
+                                var bldWorldY = yOffset + (float)bld.Position.LandblockY * LbM + bld.Position.Frame.Origin.Y;
+                                var bldWorldZ = bld.Position.Frame.Origin.Z;
+
+                                var dx = worldX - bldWorldX;
+                                var dy = worldY - bldWorldY;
+                                if (dx * dx + dy * dy > 10000.0f) continue; // 100m cutoff
+
+                                var root = bld.PartArray.Parts[0].GfxObj?.PhysicsBSP?.RootNode;
+                                if (root == null) continue;
+
+                                // Transform world query point into building local model coordinate frame
+                                var dWorld = new Vector3(dx, dy, worldZ - bldWorldZ);
+                                var localPos = bld.Position.Frame.GlobalToLocalVec(dWorld);
+
+                                var bldWorldOrigin = new Vector3(bldWorldX, bldWorldY, bldWorldZ);
+                                var supp = ProbeBspWalkable(root, localPos, worldZ, bldWorldOrigin, bld.Position.Frame);
+                                if (supp.Found)
                                 {
-                                    minDiff = diff;
-                                    best = supp;
+                                    var diff = Math.Abs(supp.DeckZ - worldZ);
+                                    if (diff < minDiff)
+                                    {
+                                        minDiff = diff;
+                                        best = supp;
+                                    }
                                 }
                             }
                         }
@@ -242,15 +248,20 @@ namespace ACE.Server.Vehicles
 
         public static TreeObstacle GetTreeObstacle(double worldX, double worldY, double speed, double heading, double chassisRadius = DefaultChassisRadius)
         {
-            if (DatManager.CellDat == null)
+            if (DatManager.CellDat == null || !double.IsFinite(worldX) || !double.IsFinite(worldY))
+                return default;
+            if (worldY >= LandblockManager.OceanCorridorYMin && worldY < Vehicle.DericostYOffset)
                 return default;
 
-            var lbX = (uint)Math.Floor(worldX / LbM);
-            var lbY = (uint)Math.Floor(worldY / LbM);
-            if (lbX >= 256 || lbY >= 256)
+            var continent = worldY >= Vehicle.DericostYOffset ? 1u : 0u;
+            var yOffset = continent == 1u ? Vehicle.DericostYOffset : 0.0;
+            var localWorldY = worldY - yOffset;
+            var lbX = (int)Math.Floor(worldX / LbM);
+            var lbY = (int)Math.Floor(localWorldY / LbM);
+            if (lbX < 0 || lbX >= 255 || lbY < 0 || lbY >= 255)
                 return default;
 
-            var lbId = new LandblockId((byte)lbX, (byte)lbY);
+            var lbId = new LandblockId(((uint)lbX << 24) | ((uint)lbY << 16) | (continent << 15));
             var lb = LandblockManager.GetLandblock(lbId, false);
             var plb = lb?.PhysicsLandblock;
             if (plb?.Scenery == null)
@@ -265,7 +276,7 @@ namespace ACE.Server.Vehicles
 
                 // Scenery tree origin in world coordinates
                 var treeWorldX = (double)sc.Position.LandblockX * LbM + sc.Position.Frame.Origin.X;
-                var treeWorldY = (double)sc.Position.LandblockY * LbM + sc.Position.Frame.Origin.Y;
+                var treeWorldY = yOffset + (double)sc.Position.LandblockY * LbM + sc.Position.Frame.Origin.Y;
 
                 var dx = worldX - treeWorldX;
                 var dy = worldY - treeWorldY;

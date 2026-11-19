@@ -33,6 +33,13 @@ namespace ACE.Server.Vehicles
         public float FordDepthMax;
         public uint CargoWcid;
 
+        // HBV1 v6: heavy tractor fifth-wheel & visual class
+        public float FifthWheelOffsetY;
+        public float FifthWheelOffsetZ;
+        public byte LiveryId;
+        public byte VehicleClass;
+        public ushort Reserved4;
+
         // client streaming while seated
         public float LeadSeconds = 6f;
         public uint ObjectRadius = 4;
@@ -457,7 +464,52 @@ namespace ACE.Server.Vehicles
             return p;
         }
 
-        public static VehicleProfile ByKey(string key)
+        public static VehicleProfile Semi379(byte liveryId = 0)
+        {
+            var clampedLivery = liveryId < 6 ? liveryId : (byte)0;
+            var p = new VehicleProfile
+            {
+                Key = "semi-379",
+                DisplayName = "Ironhorse 379",
+                Locomotion = 2, // Ground
+                StandInSetup = 0x0200026B,
+                StandInScale = 1.0f,
+                VMin = 0f,
+                VCruise = 22.0f,
+                VMax = 27.0f,
+                Accel = 4.8f,
+                Decel = 9.5f,
+                YawRate = 4.0f,
+                Wheelbase = 4.66f,
+                TrackWidth = 2.12f,
+                WheelRadius = 0.505f,
+                MaxSteerRad = Deg(38.0),
+                ReverseMax = -7.0f,
+                ClimbLimitCos = 0.788f,
+                FordDepthMax = 1.05f,
+                CargoWcid = 0,
+                FifthWheelOffsetY = -2.01f,
+                FifthWheelOffsetZ = 0.96f,
+                LiveryId = clampedLivery,
+                VehicleClass = 3,
+                Reserved4 = 0,
+                LeadSeconds = 6f,
+                ObjectRadius = 4,
+                SightRadius = 112.5f,
+                PreloadSeconds = 6f,
+                MaxLandblockLoadsPerSec = 4f,
+            };
+
+            // 2 Cab Seats (Day-Cab)
+            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(-0.52f, +0.28f, +1.72f) }); // Seat 0 Driver (Left)
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(+0.52f, +0.28f, +1.72f) }); // Seat 1 Passenger (Right)
+
+            return p;
+        }
+
+        public static VehicleProfile ByKey(string key) => ByKey(key, 0);
+
+        public static VehicleProfile ByKey(string key, byte liveryId)
         {
             switch ((key ?? "").ToLowerInvariant())
             {
@@ -470,6 +522,12 @@ namespace ACE.Server.Vehicles
                 case "willys":
                 case "willys-mb":
                     return JeepMb();
+                case "semi":
+                case "semi-379":
+                case "truck":
+                case "tractor":
+                case "379":
+                    return Semi379(liveryId);
                 default:
                     return null;
             }
@@ -504,6 +562,11 @@ namespace ACE.Server.Vehicles
                 ClimbLimitCos = ClimbLimitCos,
                 FordDepthMax = FordDepthMax,
                 CargoWcid = CargoWcid,
+                FifthWheelOffsetY = FifthWheelOffsetY,
+                FifthWheelOffsetZ = FifthWheelOffsetZ,
+                LiveryId = LiveryId,
+                VehicleClass = VehicleClass,
+                Reserved4 = Reserved4,
             };
         }
     }

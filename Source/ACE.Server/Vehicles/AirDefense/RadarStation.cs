@@ -108,7 +108,7 @@ namespace ACE.Server.Vehicles.AirDefense
             VehicleManager.BroadcastNear(Location, MaxRangeM, deployer, () => msg);
         }
 
-        public new void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
+        public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
         {
             AirDefenseManager.UnregisterStation(Guid.Full);
             base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);

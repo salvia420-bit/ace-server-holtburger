@@ -86,6 +86,45 @@ namespace ACE.Server.Vehicles.Deployables
             return best;
         }
 
+        public static T FindNearbyGlobal<T>(Vector3 globalPos, float maxRange) where T : DeployableBase
+        {
+            float maxDistSq = maxRange * maxRange;
+            T best = null;
+            float bestDistSq = maxDistSq;
+
+            foreach (var d in _deployables.Values.OfType<T>())
+            {
+                if (d.IsDestroyed || d.IsPacked || !d.IsActive) continue;
+                Vector3 dGlobal;
+                if (d is SemiTrailerDeployable st)
+                {
+                    var (gx, gy, gz) = st.GetGlobalPose();
+                    dGlobal = new Vector3((float)gx, (float)gy, (float)gz);
+                }
+                else if (d is IsoContainerDeployable ic)
+                {
+                    dGlobal = ic.Position;
+                }
+                else if (d.Location != null)
+                {
+                    var (gx, gy, gz) = Vehicle.ToGlobal(d.Location);
+                    dGlobal = new Vector3((float)gx, (float)gy, (float)gz);
+                }
+                else
+                {
+                    continue;
+                }
+
+                float distSq = Vector3.DistanceSquared(globalPos, dGlobal);
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    best = d;
+                }
+            }
+            return best;
+        }
+
         public static void Clear()
         {
             _deployables.Clear();
@@ -139,16 +178,24 @@ namespace ACE.Server.Vehicles.Deployables
                 case IsoContainerDeployable.Wcid40ftHC:
                     deployable = new IsoContainerDeployable(IsoContainerDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer);
                     break;
+                case SemiTrailerDeployable.WcidChassis20:
+                case SemiTrailerDeployable.WcidChassis40:
+                    deployable = new SemiTrailerDeployable(SemiTrailerDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
                 default:
                     return null;
             }
 
             deployable.Location = location;
+            if (deployable is SemiTrailerDeployable trailer)
+                trailer.SyncFromLocation();
             deployable.EnterWorld();
             Register(deployable);
 
-            // If not a flux pod, bind to enclosing microgrid if one exists
-            if (deployable.Kind != DeployableKind.FluxPod)
+            // If not a flux pod or trailer chassis, bind to enclosing microgrid if one exists
+            if (deployable.Kind != DeployableKind.FluxPod &&
+                deployable.Kind != DeployableKind.TrailerChassis20 &&
+                deployable.Kind != DeployableKind.TrailerChassis40)
             {
                 lock (_gridLock)
                 {
@@ -194,8 +241,22 @@ namespace ACE.Server.Vehicles.Deployables
                     continue;
                 }
 
+                // Defensive unhitch check if a coupled tractor disappeared
+                if (deployable is SemiTrailerDeployable st && st.CoupledTractorGuid != 0)
+                {
+                    var tractor = VehicleManager.Get(st.CoupledTractorGuid);
+                    if (tractor == null || tractor.IsDestroyed || tractor.HitchedTrailerGuid != st.Guid.Full)
+                    {
+                        st.CoupledTractorGuid = 0;
+                        st.LandingGearRetracted = false;
+                        st.BrakeLights = false;
+                    }
+                }
+
                 // Grid connection evaluation
-                if (deployable.Kind != DeployableKind.FluxPod)
+                if (deployable.Kind != DeployableKind.FluxPod &&
+                    deployable.Kind != DeployableKind.TrailerChassis20 &&
+                    deployable.Kind != DeployableKind.TrailerChassis40)
                 {
                     if (deployable.Grid == null || !deployable.Grid.Contains(deployable.Position))
                     {

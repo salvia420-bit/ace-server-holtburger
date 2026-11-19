@@ -16,6 +16,8 @@ namespace ACE.Server.Vehicles
         public byte SurfaceFamily;
         public byte GroundFlags;
         public short WheelSpinQ16;
+        public double TowMassMul;
+        public double LastMuLat;
 
         public static GroundState FromFlightState(in FlightState s) => new GroundState
         {
@@ -37,6 +39,7 @@ namespace ACE.Server.Vehicles
         public bool Handbrake;  // mechanical handbrake (0x20)
         public bool Horn;       // sparton horn (0x40)
         public bool Headlights; // headlights (0x80)
+        public double TowMassMul;
 
         public static GroundInput FromFrame(in VehicleInputFrame f)
         {
@@ -110,6 +113,7 @@ namespace ACE.Server.Vehicles
         public double TreeGlanceThreshold;
         public double TreeGlanceScrub;
         public double TreeYawNudge;
+        public double TowMassMul = 1.0;
 
         public static GroundParams FromProfile(VehicleProfile p) => new GroundParams
         {
@@ -214,6 +218,16 @@ namespace ACE.Server.Vehicles
             }
 
             // 4. Longitudinal Drive / Brake / Coast
+            static bool PosMul(double v) => double.IsFinite(v) && v > 0.0;
+            var roadScale = (p.VMaxRoad > 0.0 ? p.VMaxRoad : 29.0) / 29.0;
+            var towMassMul = PosMul(s.TowMassMul)
+                ? s.TowMassMul
+                : (PosMul(u.TowMassMul)
+                    ? u.TowMassMul
+                    : (PosMul(p.TowMassMul) ? p.TowMassMul : 1.0));
+            var effVMax = surf.VMax * roadScale * towMassMul;
+            var effAccel = p.LaunchAccel * towMassMul;
+
             var spd = s.Speed;
             if (u.Handbrake)
             {
@@ -225,11 +239,11 @@ namespace ACE.Server.Vehicles
             }
             else if (u.Throttle > 0.0)
             {
-                var vTarget = Math.Pow(u.Throttle, 1.0 / 1.8) * surf.VMax;
+                var vTarget = Math.Pow(u.Throttle, 1.0 / 1.8) * effVMax;
                 if (spd < vTarget)
                 {
-                    var taper = Math.Sqrt(Math.Max(0.0, u.Throttle - Math.Pow(Math.Max(0.0, spd) / surf.VMax, 1.8)));
-                    var aDrive = p.LaunchAccel * surf.Mu * taper;
+                    var taper = Math.Sqrt(Math.Max(0.0, u.Throttle - Math.Pow(Math.Max(0.0, spd) / effVMax, 1.8)));
+                    var aDrive = effAccel * surf.Mu * taper;
                     if (u.Boost && spd <= p.LowRangeSpeedCap)
                         aDrive *= p.LowRangeTorqueMul;
                     spd += (aDrive + gParallel) * dt;
@@ -240,7 +254,7 @@ namespace ACE.Server.Vehicles
                     var drag = (p.CoastLinear + p.CoastQuad * Math.Abs(spd)) * dt;
                     spd = Math.Max(vTarget, spd - drag + gParallel * dt);
                 }
-                if (spd > surf.VMax * 1.15) spd = surf.VMax * 1.15;
+                if (spd > effVMax * 1.15) spd = effVMax * 1.15;
             }
             else if (u.Throttle < 0.0)
             {
@@ -252,7 +266,7 @@ namespace ACE.Server.Vehicles
                 else
                 {
                     var taper = Math.Sqrt(Math.Max(0.0, 1.0 - Math.Pow(Math.Abs(spd) / Math.Abs(p.VReverseMax), 1.8)));
-                    var aRev = p.LaunchAccel * surf.Mu * taper * Math.Abs(u.Throttle);
+                    var aRev = effAccel * surf.Mu * taper * Math.Abs(u.Throttle);
                     if (u.Boost && Math.Abs(spd) <= p.LowRangeSpeedCap)
                         aRev *= p.LowRangeTorqueMul;
                     spd = Math.Max(p.VReverseMax, spd - (aRev - gParallel) * dt);
@@ -269,7 +283,7 @@ namespace ACE.Server.Vehicles
                     {
                         spd -= Math.Sign(spd) * drag;
                         spd += gParallel * dt;
-                        if (spd > surf.VMax * 1.15) spd = surf.VMax * 1.15;
+                        if (spd > effVMax * 1.15) spd = effVMax * 1.15;
                         if (spd < p.VReverseMax) spd = p.VReverseMax;
                     }
                 }
@@ -284,6 +298,7 @@ namespace ACE.Server.Vehicles
 
             // 5. Yaw integration (bicycle model)
             var muLat = surf.MuLat > 0 ? surf.MuLat : 1.0;
+            s.LastMuLat = muLat;
             var yawRate = (s.Speed * Math.Tan(s.SteerAngle) / p.Wheelbase) * muLat;
             s.Heading = WrapHeading(s.Heading + yawRate * dt);
 

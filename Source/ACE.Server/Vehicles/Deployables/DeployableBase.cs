@@ -39,6 +39,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool IsPacked { get; set; } = false;
         public bool IsActive { get; set; } = true;
+        internal LandblockId? PendingRelocateFromLandblock { get; set; }
 
         public Vector3 Position => Location != null
             ? new Vector3((float)Location.Pos.X, (float)Location.Pos.Y, (float)Location.Pos.Z)
@@ -131,7 +132,7 @@ namespace ACE.Server.Vehicles.Deployables
             };
         }
 
-        public new virtual void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
+        public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
         {
             DeployableManager.Unregister(Guid.Full);
             if (Grid != null)

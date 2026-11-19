@@ -125,6 +125,8 @@ namespace ACE.Server.Vehicles
 
         public static void StepVehicleForTesting(Vehicle v, Player pilot) => StepVehicle(v, pilot);
 
+        public static Action<WorldObject, LandblockId, LandblockId> AuxLandblockChangedObserverForTesting;
+
         public static bool IsSeated(Player player) => player != null && seated.ContainsKey(player.Guid.Full);
 
         public static Vehicle VehicleOf(Player player) =>
@@ -345,6 +347,19 @@ namespace ACE.Server.Vehicles
             {
                 v.KeepAliveUtc = DateTime.UtcNow;
                 v.CurrentLandblock?.SetActive(true);
+                if (v.HitchedTrailerGuid != 0)
+                {
+                    var tr = Deployables.DeployableManager.GetDeployable(v.HitchedTrailerGuid) as Deployables.SemiTrailerDeployable;
+                    if (tr != null)
+                    {
+                        tr.CurrentLandblock?.SetActive(true);
+                        if (tr.MountedContainerGuid != 0)
+                        {
+                            var mc = Deployables.DeployableManager.GetDeployable(tr.MountedContainerGuid) as Deployables.IsoContainerDeployable;
+                            mc?.CurrentLandblock?.SetActive(true);
+                        }
+                    }
+                }
             }
 
             // the landing rearm: parked RearmSeconds with anything spent → guns, rails and bomb stations full again
@@ -420,8 +435,64 @@ namespace ACE.Server.Vehicles
                 v.LastStepSubstituted = substituted;
                 if (substituted && v.Input.Started) v.Costs.Corrections++;
 
+                var trailer = v.HitchedTrailerGuid != 0
+                    ? Deployables.DeployableManager.GetDeployable(v.HitchedTrailerGuid) as Deployables.SemiTrailerDeployable
+                    : null;
+                if (v.HitchedTrailerGuid != 0 && (trailer == null || trailer.IsDestroyed || trailer.IsPacked))
+                {
+                    v.HitchedTrailerGuid = 0;
+                    v.TrailerHeading = 0f;
+                    v.TrailerPitch = 0f;
+                    v.TrailerFlags = 0;
+                    v.TrailerState = default;
+                    trailer = null;
+                }
+
+                v.GroundState.TowMassMul = trailer == null
+                    ? TrailerKinematics.TowMassBobtail
+                    : (trailer.MountedContainerGuid != 0 ? TrailerKinematics.TowMassLoaded : TrailerKinematics.TowMassEmptyChassis);
+
                 GroundModel.Step(ref v.GroundState, in gu, v.GroundParams, VehicleTerrain.Sample, Dt);
                 v.State = v.GroundState.ToFlightState();
+
+                if (trailer != null)
+                {
+                    trailer.BrakeLights = (v.GroundState.GroundFlags & 0x02) != 0;
+                    var spec = trailer.Spec;
+                    var muLat = v.GroundState.LastMuLat > 0.0 ? v.GroundState.LastMuLat : 1.0;
+                    TrailerKinematics.StepCoupled(
+                        in v.GroundState,
+                        ref v.TrailerState,
+                        v.Profile.FifthWheelOffsetY,
+                        v.Profile.FifthWheelOffsetZ,
+                        v.GroundParams.Wheelbase,
+                        muLat,
+                        in spec,
+                        SampleTrailerTerrainZ,
+                        Dt);
+
+                    trailer.SetWorldPose(v.TrailerState.X, v.TrailerState.Y, v.TrailerState.Z, v.TrailerState.Heading, v.TrailerState.Pitch, v.TrailerState.Bank);
+
+                    if (trailer.MountedContainerGuid != 0)
+                    {
+                        var container = Deployables.DeployableManager.GetDeployable(trailer.MountedContainerGuid) as Deployables.IsoContainerDeployable;
+                        if (container == null || container.IsDestroyed || container.IsPacked)
+                        {
+                            trailer.MountedContainerGuid = 0;
+                            trailer.ContainerSlot = 0;
+                            trailer.ContainerExplicitCenter = false;
+                            trailer.TwistlockLocked = false;
+                        }
+                        else
+                        {
+                            trailer.SyncMountedContainerPose(container);
+                        }
+                    }
+
+                    v.TrailerHeading = (float)v.TrailerState.Heading;
+                    v.TrailerPitch = (float)v.TrailerState.Pitch;
+                    v.TrailerFlags = trailer.ComputeTrailerFlags();
+                }
             }
             else
             {
@@ -502,6 +573,20 @@ namespace ACE.Server.Vehicles
         {
             var t0 = Stopwatch.GetTimestamp();
             MoveWorldObject(v, v.VehiclePosition());
+            if (v.HitchedTrailerGuid != 0)
+            {
+                var trailer = Deployables.DeployableManager.GetDeployable(v.HitchedTrailerGuid) as Deployables.SemiTrailerDeployable;
+                if (trailer != null && !trailer.IsDestroyed)
+                {
+                    MoveAuxWorldObject(trailer, trailer.Location, v);
+                    if (trailer.MountedContainerGuid != 0)
+                    {
+                        var container = Deployables.DeployableManager.GetDeployable(trailer.MountedContainerGuid) as Deployables.IsoContainerDeployable;
+                        if (container != null && !container.IsDestroyed)
+                            MoveAuxWorldObject(container, container.Location, v);
+                    }
+                }
+            }
             var t1 = Stopwatch.GetTimestamp();
             for (var i = 0; i < v.SeatOccupants.Length; i++)
             {
@@ -527,6 +612,65 @@ namespace ACE.Server.Vehicles
             v.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
             if (pos.Landblock != prevLb)
                 Relocate(v, v);
+        }
+
+        public static void MoveAuxWorldObject(WorldObject wo, Position pos, Vehicle tractor)
+        {
+            if (wo == null || wo.IsDestroyed || pos == null) return;
+
+            LandblockId prevLbId;
+            bool hasPrevLb;
+            if (wo.CurrentLandblock != null)
+            {
+                prevLbId = wo.CurrentLandblock.Id;
+                hasPrevLb = true;
+            }
+            else if (wo is Deployables.DeployableBase dep && dep.PendingRelocateFromLandblock.HasValue)
+            {
+                prevLbId = dep.PendingRelocateFromLandblock.Value;
+                hasPrevLb = true;
+            }
+            else if (wo.Location != null)
+            {
+                prevLbId = wo.Location.LandblockId;
+                hasPrevLb = true;
+            }
+            else
+            {
+                prevLbId = default;
+                hasPrevLb = false;
+            }
+
+            var lbChanged = !hasPrevLb || prevLbId != pos.LandblockId;
+            if (lbChanged)
+                AuxLandblockChangedObserverForTesting?.Invoke(wo, prevLbId, pos.LandblockId);
+
+            if (lbChanged && tractor != null && tractor.PhysicsObj != null && wo.PhysicsObj != null)
+                EnsureLoaded(pos, tractor);
+
+            wo.Location = pos;
+            if (wo.PhysicsObj != null)
+                wo.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
+
+            if (lbChanged && wo.PhysicsObj != null)
+            {
+                if (tractor != null && tractor.PhysicsObj != null)
+                    Relocate(wo, tractor);
+                else
+                    LandblockManager.RelocateObjectForPhysics(wo, true);
+            }
+
+            if (wo is Deployables.DeployableBase depClear)
+                depClear.PendingRelocateFromLandblock = null;
+        }
+
+        public static double SampleTrailerTerrainZ(double x, double y, double refZ)
+        {
+            var groundZ = VehicleTerrain.Ground(x, y);
+            var bridge = VehicleColliderCache.GetBridgeSupport((float)x, (float)y, (float)refZ);
+            if (bridge.Found)
+                return bridge.DeckZ;
+            return groundZ;
         }
 
         /// <summary>
@@ -1070,7 +1214,8 @@ namespace ACE.Server.Vehicles
 
             // Outside boarding
             if (IsSeated(player)) { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy); return; }
-            if (player.Location.DistanceTo(v.Location) > BoardDistance)
+            var maxBoardDist = v.Profile.VehicleClass == 3 ? 16.0 : BoardDistance;
+            if (player.Location.DistanceTo(v.Location) > maxBoardDist)
             { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.TooFar); return; }
 
             v.SeatOccupants[targetSeat] = player.Guid.Full;
@@ -1254,9 +1399,15 @@ namespace ACE.Server.Vehicles
             var container = Deployables.DeployableManager.GetDeployable(msg.Container) as Deployables.IsoContainerDeployable;
             if (container == null || !container.IsActive || container.IsPacked) return false;
 
-            // Player proximity check (<= 15.0m to container threshold/origin)
-            var pPos = player.Location != null ? new Vector3((float)player.Location.Pos.X, (float)player.Location.Pos.Y, (float)player.Location.Pos.Z) : Vector3.Zero;
+            // Player proximity check (<= 15.0m to container origin in global AC coordinates)
+            if (player.Location == null) return false;
+            var (px, py, pz) = Vehicle.ToGlobal(player.Location);
+            var pPos = new Vector3((float)px, (float)py, (float)pz);
             if (Vector3.Distance(pPos, container.Position) > 15.0f)
+                return false;
+
+            // Block opening doors or cargo operations while mounted on a moving trailer
+            if (msg.Action != 2 && !container.CanOperateDoors(out _))
                 return false;
 
             switch (msg.Action)
@@ -1285,6 +1436,435 @@ namespace ACE.Server.Vehicles
 
             container.BroadcastState();
             return true;
+        }
+
+        public static void HandleTrailerAction(Session session, VehicleTrailerAction msg)
+        {
+            var player = session?.Player;
+            if (player == null) return;
+            if (!HandleTrailerAction(player, msg, out var error) && !string.IsNullOrEmpty(error))
+                session.Network?.EnqueueSend(new GameMessageSystemChat(error, ChatMessageType.Broadcast));
+        }
+
+        public static bool HandleTrailerAction(Player player, VehicleTrailerAction msg) =>
+            HandleTrailerAction(player, msg, out _);
+
+        public static bool HandleTrailerAction(Player player, VehicleTrailerAction msg, out string error)
+        {
+            error = null;
+            if (!Enabled) { error = "vehicles_enabled is off."; return false; }
+            if (player == null || msg == null) { error = "Invalid trailer action."; return false; }
+
+            var pGlobal = player.Location != null ? Vehicle.ToGlobal(player.Location) : (0.0, 0.0, 0.0);
+
+            bool PlayerCanReach(Vehicle tractor, Deployables.SemiTrailerDeployable tr)
+            {
+                if (tractor != null && VehicleOf(player) == tractor)
+                    return true;
+                if (player.Location == null)
+                    return false;
+                if (tractor != null)
+                {
+                    var dSq = (pGlobal.Item1 - tractor.State.X) * (pGlobal.Item1 - tractor.State.X)
+                            + (pGlobal.Item2 - tractor.State.Y) * (pGlobal.Item2 - tractor.State.Y)
+                            + (pGlobal.Item3 - tractor.State.Z) * (pGlobal.Item3 - tractor.State.Z);
+                    if (dSq <= 15.0 * 15.0)
+                        return true;
+                }
+                if (tr != null)
+                {
+                    var (tx, ty, tz) = tr.GetGlobalPose();
+                    var dSq = (pGlobal.Item1 - tx) * (pGlobal.Item1 - tx)
+                            + (pGlobal.Item2 - ty) * (pGlobal.Item2 - ty)
+                            + (pGlobal.Item3 - tz) * (pGlobal.Item3 - tz);
+                    if (dSq <= 15.0 * 15.0)
+                        return true;
+                    var (kx, ky, kz) = tr.GetKingpinGlobalPose();
+                    var kSq = (pGlobal.Item1 - kx) * (pGlobal.Item1 - kx)
+                            + (pGlobal.Item2 - ky) * (pGlobal.Item2 - ky)
+                            + (pGlobal.Item3 - kz) * (pGlobal.Item3 - kz);
+                    if (kSq <= 15.0 * 15.0)
+                        return true;
+                }
+                return false;
+            }
+
+            switch ((TrailerActionKind)msg.Action)
+            {
+                case TrailerActionKind.Hitch:
+                {
+                    var v = msg.VehicleGuid != 0 ? Get(msg.VehicleGuid) : VehicleOf(player);
+                    if (v == null && player.Location != null)
+                    {
+                        double bestDistSq = 15.0 * 15.0;
+                        foreach (var cand in All)
+                        {
+                            if (cand.IsDestroyed || cand.Profile.Locomotion != VehicleLocomotion.Ground || cand.Profile.FifthWheelOffsetY == 0f)
+                                continue;
+                            var dSq = (pGlobal.Item1 - cand.State.X) * (pGlobal.Item1 - cand.State.X)
+                                    + (pGlobal.Item2 - cand.State.Y) * (pGlobal.Item2 - cand.State.Y)
+                                    + (pGlobal.Item3 - cand.State.Z) * (pGlobal.Item3 - cand.State.Z);
+                            if (dSq <= bestDistSq)
+                            {
+                                bestDistSq = dSq;
+                                v = cand;
+                            }
+                        }
+                    }
+                    if (v == null || v.IsDestroyed) { error = "No tractor found."; return false; }
+                    if (v.Profile.Locomotion != VehicleLocomotion.Ground || v.Profile.FifthWheelOffsetY == 0f)
+                    {
+                        error = "Vehicle is not equipped with a fifth-wheel hitch.";
+                        return false;
+                    }
+                    if (v.HitchedTrailerGuid != 0)
+                    {
+                        error = "Tractor is already hitched to a trailer.";
+                        return false;
+                    }
+
+                    var trailer = msg.TrailerGuid != 0
+                        ? Deployables.DeployableManager.GetDeployable(msg.TrailerGuid) as Deployables.SemiTrailerDeployable
+                        : null;
+                    if (trailer == null && msg.TrailerGuid == 0)
+                    {
+                        var fw = TrailerKinematics.ComputeFifthWheelPose(v.GroundState, v.Profile.FifthWheelOffsetY, v.Profile.FifthWheelOffsetZ);
+                        double bestKpSq = 3.5 * 3.5;
+                        foreach (var cand in Deployables.DeployableManager.GetAll().OfType<Deployables.SemiTrailerDeployable>())
+                        {
+                            if (cand.IsDestroyed || cand.IsPacked || !cand.IsActive || cand.CoupledTractorGuid != 0)
+                                continue;
+                            var kp = cand.GetKingpinGlobalPose();
+                            var dSq = (fw.x - kp.x) * (fw.x - kp.x) + (fw.y - kp.y) * (fw.y - kp.y) + (fw.z - kp.z) * (fw.z - kp.z);
+                            if (dSq <= bestKpSq)
+                            {
+                                bestKpSq = dSq;
+                                trailer = cand;
+                            }
+                        }
+                    }
+                    if (trailer == null || trailer.IsDestroyed || trailer.IsPacked || !trailer.IsActive)
+                    {
+                        error = "No trailer in hitch range (<= 3.5 m).";
+                        return false;
+                    }
+                    if (!PlayerCanReach(v, trailer))
+                    {
+                        error = "Too far from tractor/trailer.";
+                        return false;
+                    }
+                    return TryHitchTrailer(v, trailer, player, out error);
+                }
+
+                case TrailerActionKind.Unhitch:
+                {
+                    var v = msg.VehicleGuid != 0 ? Get(msg.VehicleGuid) : VehicleOf(player);
+                    Deployables.SemiTrailerDeployable trailer = null;
+                    if (v == null && msg.TrailerGuid != 0)
+                    {
+                        trailer = Deployables.DeployableManager.GetDeployable(msg.TrailerGuid) as Deployables.SemiTrailerDeployable;
+                        if (trailer != null && trailer.CoupledTractorGuid != 0)
+                            v = Get(trailer.CoupledTractorGuid);
+                    }
+                    if (v == null || v.IsDestroyed || v.HitchedTrailerGuid == 0)
+                    {
+                        error = "Tractor is not hitched to a trailer.";
+                        return false;
+                    }
+                    trailer ??= Deployables.DeployableManager.GetDeployable(v.HitchedTrailerGuid) as Deployables.SemiTrailerDeployable;
+                    if (!PlayerCanReach(v, trailer))
+                    {
+                        error = "Too far from tractor/trailer.";
+                        return false;
+                    }
+                    UnhitchTrailer(v, trailer, player, broadcastEvents: true);
+                    return true;
+                }
+
+                case TrailerActionKind.ToggleTwistlock:
+                {
+                    var v = msg.VehicleGuid != 0 ? Get(msg.VehicleGuid) : VehicleOf(player);
+                    var trailerGuid = msg.TrailerGuid != 0 ? msg.TrailerGuid : (v?.HitchedTrailerGuid ?? 0);
+                    var trailer = trailerGuid != 0
+                        ? Deployables.DeployableManager.GetDeployable(trailerGuid) as Deployables.SemiTrailerDeployable
+                        : null;
+                    if (trailer == null || trailer.IsDestroyed || trailer.IsPacked || !trailer.IsActive)
+                    {
+                        error = "Trailer not found.";
+                        return false;
+                    }
+                    var coupled = trailer.CoupledTractorGuid != 0 ? Get(trailer.CoupledTractorGuid) : null;
+                    if (!PlayerCanReach(coupled, trailer))
+                    {
+                        error = "Too far from trailer.";
+                        return false;
+                    }
+                    if (coupled != null && !coupled.IsDestroyed && !coupled.IsParked && Math.Abs(coupled.State.Speed) > 0.25)
+                    {
+                        error = "Cannot toggle twistlocks while moving.";
+                        return false;
+                    }
+
+                    trailer.TwistlockLocked = !trailer.TwistlockLocked;
+                    if (coupled != null && coupled.HitchedTrailerGuid == trailer.Guid.Full)
+                    {
+                        coupled.TrailerFlags = trailer.ComputeTrailerFlags();
+                        coupled.PilotStateAcc = 1.0;
+                        coupled.ObserverStateAcc = 1.0;
+                        BroadcastEvent(coupled, VehicleEventKind.TwistlockToggled, player.Guid.Full, trailer.TwistlockLocked ? 1f : 0f, alsoTo: player, aux: trailer.Guid.Full);
+                    }
+                    trailer.BroadcastState();
+                    return true;
+                }
+
+                case TrailerActionKind.MountContainer:
+                {
+                    var v = msg.VehicleGuid != 0 ? Get(msg.VehicleGuid) : VehicleOf(player);
+                    var trailerGuid = msg.TrailerGuid != 0 ? msg.TrailerGuid : (v?.HitchedTrailerGuid ?? 0);
+                    var trailer = trailerGuid != 0
+                        ? Deployables.DeployableManager.GetDeployable(trailerGuid) as Deployables.SemiTrailerDeployable
+                        : null;
+                    if (trailer == null || trailer.IsDestroyed || trailer.IsPacked || !trailer.IsActive)
+                    {
+                        error = "Trailer not found.";
+                        return false;
+                    }
+                    var container = Deployables.DeployableManager.GetDeployable(msg.ContainerGuid) as Deployables.IsoContainerDeployable;
+                    if (container == null || container.IsDestroyed || container.IsPacked || !container.IsActive)
+                    {
+                        error = "Container not found.";
+                        return false;
+                    }
+                    var coupled = trailer.CoupledTractorGuid != 0 ? Get(trailer.CoupledTractorGuid) : null;
+                    if (!PlayerCanReach(coupled, trailer))
+                    {
+                        error = "Too far from trailer.";
+                        return false;
+                    }
+                    if (coupled != null && !coupled.IsDestroyed && !coupled.IsParked && Math.Abs(coupled.State.Speed) > 0.25)
+                    {
+                        error = "Cannot mount container while moving.";
+                        return false;
+                    }
+
+                    var (tx, ty, tz) = trailer.GetGlobalPose();
+                    var cPos = container.Position;
+                    var distSq = (tx - cPos.X) * (tx - cPos.X) + (ty - cPos.Y) * (ty - cPos.Y) + (tz - cPos.Z) * (tz - cPos.Z);
+                    if (distSq > 15.0 * 15.0)
+                    {
+                        error = "Container is too far from trailer (<= 15 m).";
+                        return false;
+                    }
+
+                    if (!trailer.TryMountContainer(container, msg.Slot, out error))
+                        return false;
+
+                    MoveAuxWorldObject(container, container.Location, coupled);
+                    if (coupled != null && coupled.HitchedTrailerGuid == trailer.Guid.Full)
+                    {
+                        coupled.TrailerFlags = trailer.ComputeTrailerFlags();
+                        coupled.GroundState.TowMassMul = TrailerKinematics.TowMassLoaded;
+                        coupled.PilotStateAcc = 1.0;
+                        coupled.ObserverStateAcc = 1.0;
+                    }
+                    return true;
+                }
+
+                case TrailerActionKind.UnmountContainer:
+                {
+                    var v = msg.VehicleGuid != 0 ? Get(msg.VehicleGuid) : VehicleOf(player);
+                    var trailerGuid = msg.TrailerGuid != 0 ? msg.TrailerGuid : (v?.HitchedTrailerGuid ?? 0);
+                    var trailer = trailerGuid != 0
+                        ? Deployables.DeployableManager.GetDeployable(trailerGuid) as Deployables.SemiTrailerDeployable
+                        : null;
+                    if (trailer == null || trailer.IsDestroyed || trailer.IsPacked || !trailer.IsActive)
+                    {
+                        error = "Trailer not found.";
+                        return false;
+                    }
+                    var coupled = trailer.CoupledTractorGuid != 0 ? Get(trailer.CoupledTractorGuid) : null;
+                    if (!PlayerCanReach(coupled, trailer))
+                    {
+                        error = "Too far from trailer.";
+                        return false;
+                    }
+                    if (coupled != null && !coupled.IsDestroyed && !coupled.IsParked && Math.Abs(coupled.State.Speed) > 0.25)
+                    {
+                        error = "Cannot unmount container while moving.";
+                        return false;
+                    }
+
+                    var mountedGuid = trailer.MountedContainerGuid;
+                    var container = mountedGuid != 0
+                        ? Deployables.DeployableManager.GetDeployable(mountedGuid) as Deployables.IsoContainerDeployable
+                        : null;
+
+                    if (!trailer.UnmountContainer(out error, snapToGround: true))
+                        return false;
+
+                    if (container != null && !container.IsDestroyed)
+                        MoveAuxWorldObject(container, container.Location, coupled);
+                    if (coupled != null && coupled.HitchedTrailerGuid == trailer.Guid.Full)
+                    {
+                        coupled.TrailerFlags = trailer.ComputeTrailerFlags();
+                        coupled.GroundState.TowMassMul = TrailerKinematics.TowMassEmptyChassis;
+                        coupled.PilotStateAcc = 1.0;
+                        coupled.ObserverStateAcc = 1.0;
+                    }
+                    return true;
+                }
+
+                default:
+                    error = $"Unknown trailer action {msg.Action}.";
+                    return false;
+            }
+        }
+
+        public static bool TryHitchTrailer(Vehicle tractor, Deployables.SemiTrailerDeployable trailer, Player actor, out string error)
+        {
+            error = null;
+            if (tractor == null || tractor.IsDestroyed) { error = "Tractor unavailable."; return false; }
+            if (tractor.Profile.Locomotion != VehicleLocomotion.Ground || tractor.Profile.FifthWheelOffsetY == 0f)
+            {
+                error = "Vehicle has no fifth-wheel hitch.";
+                return false;
+            }
+            if (tractor.HitchedTrailerGuid != 0)
+            {
+                error = "Tractor is already hitched.";
+                return false;
+            }
+            if (trailer == null || trailer.IsDestroyed || trailer.IsPacked || !trailer.IsActive)
+            {
+                error = "Trailer unavailable.";
+                return false;
+            }
+            if (trailer.CoupledTractorGuid != 0)
+            {
+                error = "Trailer is already coupled to another tractor.";
+                return false;
+            }
+
+            var fw = TrailerKinematics.ComputeFifthWheelPose(tractor.GroundState, tractor.Profile.FifthWheelOffsetY, tractor.Profile.FifthWheelOffsetZ);
+            var kp = trailer.GetKingpinGlobalPose();
+            var dx = fw.x - kp.x;
+            var dy = fw.y - kp.y;
+            var dz = fw.z - kp.z;
+            var dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist > 3.5)
+            {
+                error = $"Trailer kingpin is {dist:0.00} m from fifth wheel (must be <= 3.50 m).";
+                return false;
+            }
+
+            var angleDiff = Math.Abs(TrailerKinematics.WrapPi(tractor.GroundState.Heading - trailer.HeadingRad));
+            if (angleDiff > (60.0 * Math.PI / 180.0) + 1e-6)
+            {
+                error = $"Trailer alignment offset {angleDiff * 180.0 / Math.PI:0.0} deg exceeds 60 deg limit.";
+                return false;
+            }
+
+            tractor.HitchedTrailerGuid = trailer.Guid.Full;
+            trailer.CoupledTractorGuid = tractor.Guid.Full;
+            trailer.LandingGearRetracted = true;
+            trailer.BrakeLights = (tractor.GroundState.GroundFlags & 0x02) != 0;
+
+            var spec = trailer.Spec;
+            var muLat = tractor.GroundState.LastMuLat > 0.0 ? tractor.GroundState.LastMuLat : 1.0;
+            tractor.TrailerState = new TrailerKinematicState { Heading = trailer.HeadingRad };
+            TrailerKinematics.StepCoupled(
+                in tractor.GroundState,
+                ref tractor.TrailerState,
+                tractor.Profile.FifthWheelOffsetY,
+                tractor.Profile.FifthWheelOffsetZ,
+                tractor.GroundParams.Wheelbase,
+                muLat,
+                in spec,
+                SampleTrailerTerrainZ,
+                0.0,
+                explicitYawRate: 0.0);
+
+            trailer.SetWorldPose(tractor.TrailerState.X, tractor.TrailerState.Y, tractor.TrailerState.Z,
+                tractor.TrailerState.Heading, tractor.TrailerState.Pitch, tractor.TrailerState.Bank);
+            MoveAuxWorldObject(trailer, trailer.Location, tractor);
+
+            if (trailer.MountedContainerGuid != 0)
+            {
+                var container = Deployables.DeployableManager.GetDeployable(trailer.MountedContainerGuid) as Deployables.IsoContainerDeployable;
+                if (container != null && !container.IsDestroyed)
+                {
+                    trailer.SyncMountedContainerPose(container);
+                    MoveAuxWorldObject(container, container.Location, tractor);
+                }
+            }
+
+            tractor.TrailerHeading = (float)tractor.TrailerState.Heading;
+            tractor.TrailerPitch = (float)tractor.TrailerState.Pitch;
+            tractor.TrailerFlags = trailer.ComputeTrailerFlags();
+            tractor.GroundState.TowMassMul = trailer.MountedContainerGuid != 0
+                ? TrailerKinematics.TowMassLoaded
+                : TrailerKinematics.TowMassEmptyChassis;
+            tractor.PlacedIdle = false;
+            tractor.PilotStateAcc = 1.0;
+            tractor.ObserverStateAcc = 1.0;
+
+            trailer.BroadcastState();
+            BroadcastEvent(tractor, VehicleEventKind.TrailerHitched, actor?.Guid.Full ?? tractor.Pilot,
+                (float)tractor.TrailerState.ArticulationRad, alsoTo: actor, aux: trailer.Guid.Full);
+            return true;
+        }
+
+        public static void UnhitchTrailer(Vehicle tractor, Deployables.SemiTrailerDeployable trailer, Player actor = null, bool broadcastEvents = true)
+        {
+            if (tractor == null) return;
+
+            var trailerGuid = tractor.HitchedTrailerGuid;
+            trailer ??= trailerGuid != 0
+                ? Deployables.DeployableManager.GetDeployable(trailerGuid) as Deployables.SemiTrailerDeployable
+                : null;
+
+            tractor.HitchedTrailerGuid = 0;
+            tractor.TrailerHeading = 0f;
+            tractor.TrailerPitch = 0f;
+            tractor.TrailerFlags = 0;
+            tractor.TrailerState = default;
+            tractor.GroundState.TowMassMul = TrailerKinematics.TowMassBobtail;
+            tractor.PlacedIdle = false;
+
+            if (trailer != null && !trailer.IsDestroyed)
+            {
+                trailer.CoupledTractorGuid = 0;
+                trailer.LandingGearRetracted = false;
+                trailer.BrakeLights = false;
+
+                var (tx, ty, tz) = trailer.GetGlobalPose();
+                var gz = SampleTrailerTerrainZ(tx, ty, tz);
+                var targetZ = !double.IsNaN(gz) ? gz : Math.Max(0.0, tz);
+                trailer.SetWorldPose(tx, ty, targetZ, trailer.HeadingRad, trailer.PitchRadD, trailer.BankRad);
+                MoveAuxWorldObject(trailer, trailer.Location, tractor);
+
+                if (trailer.MountedContainerGuid != 0)
+                {
+                    var container = Deployables.DeployableManager.GetDeployable(trailer.MountedContainerGuid) as Deployables.IsoContainerDeployable;
+                    if (container != null && !container.IsDestroyed)
+                    {
+                        trailer.SyncMountedContainerPose(container);
+                        MoveAuxWorldObject(container, container.Location, tractor);
+                        if (broadcastEvents) container.BroadcastState();
+                    }
+                }
+
+                if (broadcastEvents)
+                    trailer.BroadcastState();
+            }
+
+            if (broadcastEvents)
+            {
+                tractor.PilotStateAcc = 1.0;
+                tractor.ObserverStateAcc = 1.0;
+                BroadcastEvent(tractor, VehicleEventKind.TrailerUnhitched, actor?.Guid.Full ?? tractor.Pilot, 0f,
+                    alsoTo: actor, aux: trailer?.Guid.Full ?? trailerGuid);
+            }
         }
 
         public static void HandleRetailUse(Player player, Vehicle v)
@@ -1587,7 +2167,7 @@ namespace ACE.Server.Vehicles
 
         // ================================================================ spawn / despawn
 
-        public static Vehicle Spawn(Player by, VehicleProfile profile, out string error)
+        public static Vehicle Spawn(Player by, VehicleProfile profile, out string error, double spawnDist = 6.0)
         {
             error = null;
             if (!Enabled) { error = "vehicles_enabled is off (@modifybool vehicles_enabled true)"; return null; }
@@ -1596,8 +2176,8 @@ namespace ACE.Server.Vehicles
             var (px, py, _) = Vehicle.ToGlobal(by.Location);
             var heading = HeadingOf(by.Location.Rotation);
             // 6 m ahead: clear of the caller, inside the 8 m boarding range
-            var gx = px + 6.0 * Math.Sin(heading);
-            var gy = py + 6.0 * Math.Cos(heading);
+            var gx = px + spawnDist * Math.Sin(heading);
+            var gy = py + spawnDist * Math.Cos(heading);
             var gz = VehicleTerrain.Ground(gx, gy);
             if (double.IsNaN(gz)) { error = "no terrain there"; return null; }
 
@@ -1635,6 +2215,11 @@ namespace ACE.Server.Vehicles
         {
             if (!vehicles.Remove(v.Guid.Full))
                 return;
+            if (v.HitchedTrailerGuid != 0)
+            {
+                var trailer = Deployables.DeployableManager.GetDeployable(v.HitchedTrailerGuid) as Deployables.SemiTrailerDeployable;
+                UnhitchTrailer(v, trailer, null, broadcastEvents: v.PhysicsObj != null);
+            }
             for (var i = 0; i < v.SeatOccupants.Length; i++)
             {
                 var occ = v.SeatOccupants[i] != 0 ? PlayerManager.GetOnlinePlayer(v.SeatOccupants[i]) : null;

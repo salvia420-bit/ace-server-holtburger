@@ -109,7 +109,7 @@ namespace ACE.Server.Vehicles
                 FireMissile(v, pilot);
             if (armed && (buttons & VehicleInputFrame.ButtonBomb) != 0 && (prev & VehicleInputFrame.ButtonBomb) == 0)
                 ReleaseBomb(v, pilot);
-            if (InfiniteAmmo)
+            if ((v.GunIdx.Length > 0 || v.RailIdx.Length > 0 || v.BombIdx.Length > 0) && InfiniteAmmo)
                 v.TopUp();
         }
 

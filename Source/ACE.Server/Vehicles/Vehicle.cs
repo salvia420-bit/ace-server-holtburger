@@ -211,6 +211,13 @@ namespace ACE.Server.Vehicles
         public uint CargoSlot0Wcid { get; set; } = 0;
         public uint CargoSlot1Wcid { get; set; } = 0;
 
+        // HBV1 v6: articulated trailer coupling
+        public uint HitchedTrailerGuid { get; set; }
+        public float TrailerHeading { get; set; }
+        public float TrailerPitch { get; set; }
+        public byte TrailerFlags { get; set; }
+        public TrailerKinematicState TrailerState;
+
         public static readonly Vector3 FullPalletOffset = new Vector3(0.00f, -1.15f, 0.72f);
         private readonly object _cargoLock = new object();
         public static readonly Vector3 Slot0HalfOffset = new Vector3(-0.3048f, -1.15f, 0.72f);
@@ -656,6 +663,13 @@ namespace ACE.Server.Vehicles
                 msg.CargoSlot0Wcid = CargoSlot0Wcid;
                 msg.CargoSlot1Wcid = CargoSlot1Wcid;
             }
+            // v6: articulated trailer telemetry
+            msg.HitchedTrailerGuid = HitchedTrailerGuid;
+            msg.TrailerHeading = TrailerHeading;
+            msg.TrailerPitch = TrailerPitch;
+            msg.TrailerFlags = TrailerFlags;
+            msg.Reserved4 = 0;
+            msg.Reserved5 = 0;
             return msg;
         }
 
@@ -666,8 +680,16 @@ namespace ACE.Server.Vehicles
                 VehicleManager.HandleRetailUse(player, this);
         }
 
-        public new void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
+        public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
         {
+            if (HitchedTrailerGuid != 0)
+            {
+                var trailer = Deployables.DeployableManager.GetDeployable(HitchedTrailerGuid) as Deployables.SemiTrailerDeployable;
+                if (trailer != null && !trailer.IsDestroyed && trailer.CoupledTractorGuid == Guid.Full)
+                    VehicleManager.UnhitchTrailer(this, trailer, null, broadcastEvents: !fromLandblockUnload && PhysicsObj != null);
+                else
+                    HitchedTrailerGuid = 0;
+            }
             if (DeployedRadar != null && !DeployedRadar.IsDestroyed)
             {
                 AirDefense.AirDefenseManager.UnregisterStation(DeployedRadar.Guid.Full);

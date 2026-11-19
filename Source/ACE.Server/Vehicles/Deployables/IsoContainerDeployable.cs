@@ -100,6 +100,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public ContainerDoorState DoorState { get; private set; } = ContainerDoorState.Closed;
         public float DoorProgress { get; private set; } = 0.0f;
+        public uint MountedOnTrailerGuid { get; set; }
 
         public List<PinwheelBaySlot> Slots { get; } = new List<PinwheelBaySlot>();
         public int OccupiedFullBayCount => Slots.Count(s => s.Occupied || s.OccupiedSubSlots != 0);
@@ -129,6 +130,38 @@ namespace ACE.Server.Vehicles.Deployables
                 return Heading;
             }
             set => _customHeadingRad = value;
+        }
+
+        public void SetWorldPose(double gx, double gy, double gz, double heading, double pitch = 0.0, double bank = 0.0)
+        {
+            _customPosition = null;
+            _customHeadingRad = null;
+            var wrappedH = GroundModel.WrapHeading(heading);
+            PitchRad = (float)pitch;
+            YawRad = (float)wrappedH;
+            RollRad = (float)bank;
+            if (Location != null && !PendingRelocateFromLandblock.HasValue)
+                PendingRelocateFromLandblock = Location.LandblockId;
+            Location = Vehicle.ToPosition(gx, gy, gz, Vehicle.Orientation(wrappedH, pitch, bank));
+        }
+
+        public bool CanOperateDoors(out string reason)
+        {
+            if (MountedOnTrailerGuid != 0)
+            {
+                var trailer = DeployableManager.GetDeployable(MountedOnTrailerGuid) as SemiTrailerDeployable;
+                if (trailer != null && trailer.CoupledTractorGuid != 0)
+                {
+                    var tractor = VehicleManager.Get(trailer.CoupledTractorGuid);
+                    if (tractor != null && !tractor.IsDestroyed && (!tractor.IsParked || Math.Abs(tractor.State.Speed) > 0.25))
+                    {
+                        reason = "Container doors cannot be opened while mounted on a moving trailer.";
+                        return false;
+                    }
+                }
+            }
+            reason = null;
+            return true;
         }
 
         public IsoContainerDeployable(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle = null, Player deployer = null)
@@ -293,6 +326,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void OpenDoors()
         {
+            if (!CanOperateDoors(out _)) return;
             if (DoorState == ContainerDoorState.Open) return;
             DoorState = ContainerDoorState.Opening;
         }
@@ -305,6 +339,9 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void ToggleDoors()
         {
+            if ((DoorState == ContainerDoorState.Closed || DoorState == ContainerDoorState.Closing) && !CanOperateDoors(out _))
+                return;
+
             switch (DoorState)
             {
                 case ContainerDoorState.Closed:
@@ -358,6 +395,13 @@ namespace ACE.Server.Vehicles.Deployables
 
         public override void ActOnUse(WorldObject activator)
         {
+            if ((DoorState == ContainerDoorState.Closed || DoorState == ContainerDoorState.Closing) && !CanOperateDoors(out var reason))
+            {
+                if (activator is Player p)
+                    p.SendMessage(reason, ChatMessageType.Broadcast);
+                return;
+            }
+
             ToggleDoors();
             if (activator is Player player)
             {
@@ -932,6 +976,56 @@ namespace ACE.Server.Vehicles.Deployables
             if (Location == null) return;
             var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
             VehicleManager.BroadcastNear(Location, range, deployer, () => CreateContainerStateMsg());
+        }
+
+        public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
+        {
+            if (IsDestroyed) return;
+
+            if (MountedOnTrailerGuid != 0)
+            {
+                var trailer = DeployableManager.GetDeployable(MountedOnTrailerGuid) as SemiTrailerDeployable;
+                if (trailer != null && trailer.MountedContainerGuid == Guid.Full)
+                {
+                    trailer.MountedContainerGuid = 0;
+                    trailer.ContainerSlot = 0;
+                    trailer.ContainerExplicitCenter = false;
+                    trailer.TwistlockLocked = false;
+                    if (trailer.CoupledTractorGuid != 0)
+                    {
+                        var tractor = VehicleManager.Get(trailer.CoupledTractorGuid);
+                        if (tractor != null && tractor.HitchedTrailerGuid == trailer.Guid.Full)
+                        {
+                            tractor.GroundState.TowMassMul = TrailerKinematics.TowMassEmptyChassis;
+                            tractor.TrailerFlags = trailer.ComputeTrailerFlags();
+                            tractor.PilotStateAcc = 1.0;
+                            tractor.ObserverStateAcc = 1.0;
+                        }
+                    }
+                    if (!fromLandblockUnload)
+                        trailer.BroadcastState();
+                }
+                MountedOnTrailerGuid = 0;
+            }
+
+            if (!fromLandblockUnload && Location != null && PhysicsObj != null)
+            {
+                var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+                var at = new Position(Location);
+                var guid = Guid.Full;
+                VehicleManager.BroadcastNear(at, 600.0f, deployer, () => new VehicleEventMsg
+                {
+                    Vehicle = guid,
+                    Kind = (uint)VehicleEventKind.Despawn,
+                    Step = 0,
+                    Subject = guid,
+                    Cell = at.Cell,
+                    Position = at.Pos,
+                    Value = 0f,
+                });
+            }
+
+            base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
         }
     }
 }

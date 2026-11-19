@@ -33,7 +33,7 @@ namespace ACE.Server.Vehicles
     {
         public const uint Tag = 0x31564248;
         /// <summary>The version every writer here emits, and the newest one read in full.</summary>
-        public const ushort Version = 5;
+        public const ushort Version = 6;
         /// <summary>The first version carrying the v2 fields.</summary>
         public const ushort V2 = 2;
         /// <summary>The first version carrying the v3 fields.</summary>
@@ -42,6 +42,8 @@ namespace ACE.Server.Vehicles
         public const ushort V4 = 4;
         /// <summary>The first version carrying the v5 fields.</summary>
         public const ushort V5 = 5;
+        /// <summary>The first version carrying the v6 fields.</summary>
+        public const ushort V6 = 6;
 
         // capability bits (ClientCapabilities.Flags / CapabilitiesAck.Granted)
         public const uint CapObserve = 0x1;
@@ -55,6 +57,7 @@ namespace ACE.Server.Vehicles
         public const uint OpInput = 0x0905;
         public const uint OpCargo = 0x0909;
         public const uint OpContainerAction = 0x090E;
+        public const uint OpTrailerAction = 0x090F;
 
         // S2C game events
         public const uint OpCapabilitiesAck = 0x0900;
@@ -68,6 +71,7 @@ namespace ACE.Server.Vehicles
         public const uint OpDeployableFire = 0x090C;
         public const uint OpGroundContacts = 0x090D;
         public const uint OpContainerState = 0x090E;
+        public const uint OpTrailerState = 0x090F;
 
         public static class VehicleLocomotion
         {
@@ -129,6 +133,7 @@ namespace ACE.Server.Vehicles
                     OpInput => ReadInput(r),
                     OpCargo => VehicleCargo.ReadBody(r, version),
                     OpContainerAction => VehicleContainerAction.ReadBody(r, version),
+                    OpTrailerAction => VehicleTrailerAction.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -176,6 +181,7 @@ namespace ACE.Server.Vehicles
                     OpDeployableFire => VehicleDeployableFireMsg.ReadBody(r, version),
                     OpGroundContacts => VehicleGroundContactsMsg.ReadBody(r, version),
                     OpContainerState => VehicleContainerStateMsg.ReadBody(r, version),
+                    OpTrailerState => VehicleTrailerStateMsg.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -496,6 +502,12 @@ namespace ACE.Server.Vehicles
         public float ClimbLimitCos;
         public float FordDepthMax;
         public uint CargoWcid;
+        // v6: heavy tractor fifth-wheel & livery
+        public float FifthWheelOffsetY;
+        public float FifthWheelOffsetZ;
+        public byte LiveryId;
+        public byte VehicleClass;
+        public ushort Reserved4;
 
         public override uint Opcode => VehicleWire.OpProfile;
 
@@ -550,6 +562,12 @@ namespace ACE.Server.Vehicles
             w.Write(ClimbLimitCos);
             w.Write(FordDepthMax);
             w.Write(CargoWcid);
+            // v6
+            w.Write(FifthWheelOffsetY);
+            w.Write(FifthWheelOffsetZ);
+            w.Write(LiveryId);
+            w.Write(VehicleClass);
+            w.Write(Reserved4);
         }
 
         internal static VehicleProfileMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
@@ -608,6 +626,14 @@ namespace ACE.Server.Vehicles
                 p.FordDepthMax = r.ReadSingle();
                 p.CargoWcid = r.ReadUInt32();
             }
+            if (version >= VehicleWire.V6)
+            {
+                p.FifthWheelOffsetY = r.ReadSingle();
+                p.FifthWheelOffsetZ = r.ReadSingle();
+                p.LiveryId = r.ReadByte();
+                p.VehicleClass = r.ReadByte();
+                p.Reserved4 = r.ReadUInt16();
+            }
             return p;
         }
     }
@@ -659,6 +685,13 @@ namespace ACE.Server.Vehicles
         public byte Reserved3;
         public uint CargoSlot0Wcid;
         public uint CargoSlot1Wcid;
+        // v6: articulated trailer telemetry
+        public uint HitchedTrailerGuid;
+        public float TrailerHeading;
+        public float TrailerPitch;
+        public byte TrailerFlags;
+        public byte Reserved4;
+        public ushort Reserved5;
 
         public override uint Opcode => VehicleWire.OpState;
 
@@ -682,6 +715,13 @@ namespace ACE.Server.Vehicles
             w.Write(Reserved3);
             w.Write(CargoSlot0Wcid);
             w.Write(CargoSlot1Wcid);
+            // v6
+            w.Write(HitchedTrailerGuid);
+            w.Write(TrailerHeading);
+            w.Write(TrailerPitch);
+            w.Write(TrailerFlags);
+            w.Write(Reserved4);
+            w.Write(Reserved5);
         }
 
         internal static VehicleStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version)
@@ -713,6 +753,15 @@ namespace ACE.Server.Vehicles
                 s.Reserved3 = r.ReadByte();
                 s.CargoSlot0Wcid = r.ReadUInt32();
                 s.CargoSlot1Wcid = r.ReadUInt32();
+            }
+            if (version >= VehicleWire.V6)
+            {
+                s.HitchedTrailerGuid = r.ReadUInt32();
+                s.TrailerHeading = r.ReadSingle();
+                s.TrailerPitch = r.ReadSingle();
+                s.TrailerFlags = r.ReadByte();
+                s.Reserved4 = r.ReadByte();
+                s.Reserved5 = r.ReadUInt16();
             }
             return s;
         }
@@ -779,6 +828,9 @@ namespace ACE.Server.Vehicles
         CargoPacked = 16,
         RamHit = 17,
         RadarAlert = 18,
+        TrailerHitched = 19,
+        TrailerUnhitched = 20,
+        TwistlockToggled = 21,
     }
 
     public sealed class VehicleEventMsg : VehicleS2C
@@ -916,6 +968,26 @@ namespace ACE.Server.Vehicles
         IsoContainer20 = 10,
         IsoContainer40 = 11,
         IsoContainer40HC = 12,
+        TrailerChassis20 = 13,
+        TrailerChassis40 = 14,
+    }
+
+    public enum TrailerActionKind : byte
+    {
+        None = 0,
+        Hitch = 1,
+        Unhitch = 2,
+        ToggleTwistlock = 3,
+        MountContainer = 4,
+        UnmountContainer = 5,
+    }
+
+    public static class TrailerFlags
+    {
+        public const byte Coupled = 0x01;
+        public const byte TwistlocksLocked = 0x02;
+        public const byte GearRetracted = 0x04;
+        public const byte BrakeLights = 0x08;
     }
 
     public enum PalletSize : byte
@@ -1272,5 +1344,90 @@ namespace ACE.Server.Vehicles
                 m.Slots.Add(ContainerSlotWire.Read(r));
             return m;
         }
+    }
+
+    public sealed class VehicleTrailerAction : VehicleC2S
+    {
+        public uint TrailerGuid;
+        public uint VehicleGuid;
+        public uint ContainerGuid;
+        public byte Action;
+        public byte Slot;
+        public ushort Flags;
+
+        public override uint Opcode => VehicleWire.OpTrailerAction;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(TrailerGuid);
+            w.Write(VehicleGuid);
+            w.Write(ContainerGuid);
+            w.Write(Action);
+            w.Write(Slot);
+            w.Write(Flags);
+        }
+
+        internal static VehicleTrailerAction ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleTrailerAction
+        {
+            TrailerGuid = r.ReadUInt32(),
+            VehicleGuid = r.ReadUInt32(),
+            ContainerGuid = r.ReadUInt32(),
+            Action = r.ReadByte(),
+            Slot = r.ReadByte(),
+            Flags = r.ReadUInt16(),
+        };
+    }
+
+    public sealed class VehicleTrailerStateMsg : VehicleS2C
+    {
+        public uint TrailerGuid;
+        public uint Kind;
+        public uint Cell;
+        public Vector3 Position;
+        public float Heading;
+        public float Pitch;
+        public float Bank;
+        public uint CoupledTractorGuid;
+        public uint MountedContainerGuid;
+        public byte ContainerSlot;
+        public byte TrailerFlags;
+        public ushort Reserved;
+        public uint OwnerGuid;
+
+        public override uint Opcode => VehicleWire.OpTrailerState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(TrailerGuid);
+            w.Write(Kind);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+            w.Write(Heading);
+            w.Write(Pitch);
+            w.Write(Bank);
+            w.Write(CoupledTractorGuid);
+            w.Write(MountedContainerGuid);
+            w.Write(ContainerSlot);
+            w.Write(TrailerFlags);
+            w.Write(Reserved);
+            w.Write(OwnerGuid);
+        }
+
+        internal static VehicleTrailerStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new VehicleTrailerStateMsg
+        {
+            TrailerGuid = r.ReadUInt32(),
+            Kind = r.ReadUInt32(),
+            Cell = r.ReadUInt32(),
+            Position = VehicleWire.ReadVec3(r),
+            Heading = r.ReadSingle(),
+            Pitch = r.ReadSingle(),
+            Bank = r.ReadSingle(),
+            CoupledTractorGuid = r.ReadUInt32(),
+            MountedContainerGuid = r.ReadUInt32(),
+            ContainerSlot = r.ReadByte(),
+            TrailerFlags = r.ReadByte(),
+            Reserved = r.ReadUInt16(),
+            OwnerGuid = r.ReadUInt32(),
+        };
     }
 }

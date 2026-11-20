@@ -188,7 +188,7 @@ namespace ACE.Server.Physics.Animation
                 return TransitionState.Collided;
 
             var checkPos = new Position(SpherePath.CheckPos);
-            if ((checkPos.ObjCellID & 0xFFFF) < 0x100)
+            if ((checkPos.ObjCellID & 0x7FFF) < 0x100)
                 LandDefs.AdjustToOutside(checkPos);
 
             if (checkPos.ObjCellID != 0)

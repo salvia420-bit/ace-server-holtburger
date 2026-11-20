@@ -194,13 +194,24 @@ namespace ACE.Server.Entity
 
             Id = id;
 
-            CellLandblock = DatManager.CellDat.ReadFromDat<CellLandblock>(Id.Raw | 0xFFFF);
-            LandblockInfo = DatManager.CellDat.ReadFromDat<LandblockInfo>((uint)Id.Landblock << 16 | 0xFFFE);
+            var isDericost = id.Continent == 1;
+            if (isDericost && Vehicles.VehicleTerrain.TryGetDericostCellLandblock(id.LandblockX, id.LandblockY, out var deriCl))
+            {
+                CellLandblock = deriCl;
+                LandblockInfo = null;
+                lastActiveTime = DateTime.UtcNow;
+                PhysicsLandblock = new Physics.Common.Landblock(deriCl, isDericost: true);
+            }
+            else
+            {
+                CellLandblock = DatManager.CellDat.ReadFromDat<CellLandblock>(Id.Raw | 0xFFFF);
+                LandblockInfo = isDericost ? null : DatManager.CellDat.ReadFromDat<LandblockInfo>((uint)Id.Landblock << 16 | 0xFFFE);
 
-            lastActiveTime = DateTime.UtcNow;
+                lastActiveTime = DateTime.UtcNow;
 
-            var cellLandblock = DBObj.GetCellLandblock(Id.Raw | 0xFFFF);
-            PhysicsLandblock = new Physics.Common.Landblock(cellLandblock);
+                var cellLandblock = DBObj.GetCellLandblock(Id.Raw | 0xFFFF);
+                PhysicsLandblock = new Physics.Common.Landblock(cellLandblock, isDericost);
+            }
         }
 
         public void Init(bool reload = false)
@@ -222,6 +233,13 @@ namespace ACE.Server.Entity
 
         private void BringUp()
         {
+            if (Id.Continent == 1)
+            {
+                CreateWorldObjectsCompleted = true;
+                PhysicsLandblock.SortObjects();
+                return;
+            }
+
             CreateWorldObjects();
 
             SpawnDynamicShardObjects();

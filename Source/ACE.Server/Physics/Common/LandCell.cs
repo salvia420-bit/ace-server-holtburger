@@ -83,6 +83,8 @@ namespace ACE.Server.Physics.Common
         {
             if (cellArray.AddedOutside) return;
 
+            var continentBit = position.ObjCellID & 0x8000u;
+
             if (numSphere != 0)
             {
                 foreach (var sphere in spheres)
@@ -102,8 +104,8 @@ namespace ACE.Server.Physics.Common
                     var lcoord = LandDefs.gid_to_lcoord(cellPoint);
                     if (lcoord != null)
                     {
-                        add_outside_cell(cellArray, lcoord.Value);
-                        check_add_cell_boundary(cellArray, point, lcoord.Value, minRad, maxRad);
+                        add_outside_cell(cellArray, lcoord.Value, continentBit);
+                        check_add_cell_boundary(cellArray, point, lcoord.Value, minRad, maxRad, continentBit);
                     }
                 }
             }
@@ -113,7 +115,7 @@ namespace ACE.Server.Physics.Common
 
                 var lcoord = LandDefs.gid_to_lcoord(position.ObjCellID);
                 if (lcoord != null)
-                    add_outside_cell(cellArray, lcoord.Value);
+                    add_outside_cell(cellArray, lcoord.Value, continentBit);
             }
         }
 
@@ -148,8 +150,8 @@ namespace ACE.Server.Physics.Common
 
                 var lcoord = _lcoord.Value;
 
-                var lx = (int)(((loc.ObjCellID & 0xFFFF) - 1) / 8);
-                var ly = (int)(((loc.ObjCellID & 0xFFFF) - 1) % 8);
+                var lx = (int)(((loc.ObjCellID & 0x7FFF) - 1) / 8);
+                var ly = (int)(((loc.ObjCellID & 0x7FFF) - 1) % 8);
 
                 for (var j = 0; j < numParts; j++)
                 {
@@ -192,7 +194,7 @@ namespace ACE.Server.Physics.Common
                     var ui = (uint)i;
                     var uj = (uint)j;
 
-                    var cellID = (((uj >> 3) | 32 * (ui & 0xFFFFFFF8)) << 16) | ((uj & 7) + 8 * (ui & 7) + 1);
+                    var cellID = (((uj >> 3) | 32 * (ui & 0xFFFFFFF8)) << 16) | ((uj & 7) + 8 * (ui & 7) + 1) | (id & 0x8000u);
 
                     // FIXME!
                     if (id >> 16 != cellID >> 16)
@@ -205,54 +207,54 @@ namespace ACE.Server.Physics.Common
             }
         }
 
-        public static void add_outside_cell(CellArray cellArray, float _x, float _y)
+        public static void add_outside_cell(CellArray cellArray, float _x, float _y, uint continentBit = 0)
         {
             var x = (uint)_x;
             var y = (uint)_y;
 
             if (x >= 0 && y >= 0 && x < 2040 && y < 2040)
             {
-                var cellID = (((y >> 3) | 32 * (x & 0xFFFFFFF8)) << 16) | ((y & 7) + 8 * (x & 7) + 1);
+                var cellID = (((y >> 3) | 32 * (x & 0xFFFFFFF8)) << 16) | ((y & 7) + 8 * (x & 7) + 1) | (continentBit & 0x8000u);
                 var landCell = Get(cellID);
                 if (landCell != null)
                     cellArray.add_cell(cellID, landCell);
             }
         }
 
-        public static void add_outside_cell(CellArray cellArray, Vector2 lcoord)
+        public static void add_outside_cell(CellArray cellArray, Vector2 lcoord, uint continentBit = 0)
         {
-            add_outside_cell(cellArray, lcoord.X, lcoord.Y);
+            add_outside_cell(cellArray, lcoord.X, lcoord.Y, continentBit);
         }
 
         /// <summary>
         /// Checks if this sphere exceeds the boundaries of the cell
         /// if it does, adds the neighboring cells to cellArray
         /// </summary>
-        public static void check_add_cell_boundary(CellArray cellArray, Vector2 point, Vector2 lcoord, float minRad, float maxRad)
+        public static void check_add_cell_boundary(CellArray cellArray, Vector2 point, Vector2 lcoord, float minRad, float maxRad, uint continentBit = 0)
         {
             float x = lcoord.X, y = lcoord.Y;
 
             if (point.X > maxRad)
             {
-                add_outside_cell(cellArray, x + 1, y);
+                add_outside_cell(cellArray, x + 1, y, continentBit);
                 if (point.Y > maxRad)
-                    add_outside_cell(cellArray, x + 1, y + 1);
+                    add_outside_cell(cellArray, x + 1, y + 1, continentBit);
                 if (point.Y < minRad)
-                    add_outside_cell(cellArray, x + 1, y - 1);
+                    add_outside_cell(cellArray, x + 1, y - 1, continentBit);
             }
             if (point.X < minRad)
             {
-                add_outside_cell(cellArray, x - 1, y);
+                add_outside_cell(cellArray, x - 1, y, continentBit);
                 if (point.Y > maxRad)
-                    add_outside_cell(cellArray, x - 1, y + 1);
+                    add_outside_cell(cellArray, x - 1, y + 1, continentBit);
                 if (point.Y < minRad)
-                    add_outside_cell(cellArray, x - 1, y - 1);
+                    add_outside_cell(cellArray, x - 1, y - 1, continentBit);
             }
             if (point.Y > maxRad)
-                add_outside_cell(cellArray, x, y + 1);
+                add_outside_cell(cellArray, x, y + 1, continentBit);
 
             if (point.Y < minRad)
-                add_outside_cell(cellArray, x, y - 1);
+                add_outside_cell(cellArray, x, y - 1, continentBit);
         }
 
         public bool find_terrain_poly(Vector3 origin, ref Polygon walkable)

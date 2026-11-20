@@ -216,7 +216,7 @@ namespace ACE.Server.Physics.Common
         public uint GetCell(uint blockCellID)
         {
             // is originating cell indoor or outdoor?
-            if ((blockCellID & 0xFFFF) >= 0x100)
+            if ((blockCellID & 0x7FFF) >= 0x100)
                 return GetIndoorCell(blockCellID);
             else
                 return GetOutdoorCell(blockCellID);
@@ -229,7 +229,7 @@ namespace ACE.Server.Physics.Common
 
             var cellID = (uint)(cellX * LandDefs.BlockSide + cellY + 1);
 
-            var newBlockCellID = blockCellID & 0xFFFF0000 | cellID;
+            var newBlockCellID = (blockCellID & 0xFFFF8000u) | cellID;
 
             //return LScape.get_landcell(blockCellID);
             return newBlockCellID;

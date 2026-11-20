@@ -53,7 +53,7 @@ namespace ACE.Server.Physics.Common
         /// <param name="blockCellID">Any landblock + cell ID within the landblock</param>
         public static Landblock get_landblock(uint blockCellID)
         {
-            if (PhysicsEngine.Instance.Server)
+            if (PhysicsEngine.Instance != null && PhysicsEngine.Instance.Server)
             {
                 var lbid = new LandblockId(blockCellID & 0xFFFF8000u);
                 var lbmLandblock = LandblockManager.GetLandblock(lbid, false, false);
@@ -104,7 +104,7 @@ namespace ACE.Server.Physics.Common
 
         public static bool unload_landblock(uint landblockID)
         {
-            if (PhysicsEngine.Instance.Server)
+            if (PhysicsEngine.Instance != null && PhysicsEngine.Instance.Server)
             {
                 // todo: Instead of ACE.Server.Entity.Landblock.Unload() calling this function, it should be calling PhysicsLandblock.Unload()
                 // todo: which would then call AdjustCell.AdjustCells.Remove()

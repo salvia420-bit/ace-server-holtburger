@@ -13,6 +13,7 @@ namespace ACE.Server.Physics.Common
     public class LandblockStruct
     {
         public uint ID;
+        public bool IsDericost { get; protected set; }
         //public Vector3 VertexLighting;    // RGBColor
         public LandDefs.Direction TransDir;
         public int SideVertexCount;
@@ -78,9 +79,10 @@ namespace ACE.Server.Physics.Common
             Init();
         }
 
-        public LandblockStruct(CellLandblock landblock)
+        public LandblockStruct(CellLandblock landblock, bool isDericost = false)
         {
             Init();
+            IsDericost = isDericost;
             Height = landblock.Height;
             Terrain = landblock.Terrain;
             // originally called from LScape.update_block()
@@ -249,6 +251,8 @@ namespace ACE.Server.Physics.Common
                     }
 
                     var cellID = (uint)LandDefs.lcoord_to_gid(lcoordX, lcoordY);
+                    if (IsDericost)
+                        cellID |= 0x8000u;
                     var landCell = LandCells[x * SideCellCount + y];
                     landCell.ID = cellID;
                     landCell.Pos.ObjCellID = cellID;
@@ -400,7 +404,7 @@ namespace ACE.Server.Physics.Common
             {
                 ConstructPolygons(landblockID);
 
-                if (!PhysicsEngine.Instance.Server)
+                if (PhysicsEngine.Instance != null && !PhysicsEngine.Instance.Server)
                     ConstructUVs(landblockID);      // client mode only
             }
 
@@ -654,7 +658,7 @@ namespace ACE.Server.Physics.Common
 
         public float calc_water_depth(uint blockCellID, Vector3 point)
         {
-            var cellID = ((int)blockCellID & 0xFFFF) - 1;
+            var cellID = ((int)blockCellID & 0x7FFF) - 1;
 
             var cellX = cellID / 8;
             var cellY = cellID % 8;

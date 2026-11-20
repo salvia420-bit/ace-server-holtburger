@@ -40,8 +40,8 @@ namespace ACE.Server.Physics.Common
             Init();
         }
 
-        public Landblock(CellLandblock landblock)
-            : base(landblock)
+        public Landblock(CellLandblock landblock, bool isDericost = false)
+            : base(landblock, isDericost)
         {
             Init();
 
@@ -144,7 +144,7 @@ namespace ACE.Server.Physics.Common
             var cellX = (int)point.X / 24;
             var cellY = (int)point.Y / 24;
 
-            var blockCellID = (ID & 0xFFFF0000) | (uint)(cellX * 8 + cellY) + 1;
+            var blockCellID = (ID & 0xFFFF0000) | (IsDericost ? 0x8000u : 0u) | (uint)(cellX * 8 + cellY) + 1;
             return (LandCell)LScape.get_landcell((uint)blockCellID);
         }
 

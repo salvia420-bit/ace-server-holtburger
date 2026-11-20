@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Numerics;
+using System.Text.Json;
 
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
@@ -28,8 +30,162 @@ namespace ACE.Server.Vehicles
 
         static readonly ConcurrentDictionary<uint, LandblockGrid> grids = new ConcurrentDictionary<uint, LandblockGrid>();
         static float[] landHeightTable;
+        static readonly object dericostLock = new object();
+        static bool dericostAttempted;
+        static byte[] dericostHeights;
+        static byte[] dericostTypes;
+        static float[] dericostHeightTable;
+        const int DericostVerts = 255 * 8 + 1; // 2041
 
         public static int CachedLandblocks => grids.Count;
+
+        static string FindDericostDir()
+        {
+            var candidates = new[]
+            {
+                System.Environment.GetEnvironmentVariable("HB_DERICOST_DIR"),
+                System.Environment.GetEnvironmentVariable("HOLTBURGER_DIST") is string hd && !string.IsNullOrEmpty(hd) ? Path.Combine(hd, "dericost") : null,
+                "/workspace/wb/hb-serve/dist/current/dericost",
+            };
+            foreach (var c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(Path.Combine(c, "dericost_height.u8")))
+                    return c;
+            }
+            var dir = AppContext.BaseDirectory;
+            for (int i = 0; i < 8 && !string.IsNullOrEmpty(dir); i++)
+            {
+                var p1 = Path.Combine(dir, "external", "holtburger", "dist", "dericost");
+                if (File.Exists(Path.Combine(p1, "dericost_height.u8"))) return p1;
+                var p2 = Path.Combine(dir, "hb-serve", "dist", "current", "dericost");
+                if (File.Exists(Path.Combine(p2, "dericost_height.u8"))) return p2;
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+            return null;
+        }
+
+        static void EnsureDericostLoaded()
+        {
+            if (dericostAttempted) return;
+            lock (dericostLock)
+            {
+                if (dericostAttempted) return;
+                dericostAttempted = true;
+                try
+                {
+                    var dir = FindDericostDir();
+                    if (dir == null) return;
+                    var hPath = Path.Combine(dir, "dericost_height.u8");
+                    var hBytes = File.ReadAllBytes(hPath);
+                    if (hBytes.Length != DericostVerts * DericostVerts) return;
+
+                    byte[] tBytes = null;
+                    var tPath = Path.Combine(dir, "dericost_types.u8");
+                    if (File.Exists(tPath))
+                    {
+                        var tb = File.ReadAllBytes(tPath);
+                        if (tb.Length == DericostVerts * DericostVerts)
+                            tBytes = tb;
+                    }
+
+                    float[] table = null;
+                    var mPath = Path.Combine(dir, "dericost_meta.json");
+                    if (File.Exists(mPath))
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllBytes(mPath));
+                        if (doc.RootElement.TryGetProperty("landHeightTable", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                        {
+                            table = new float[256];
+                            int idx = 0;
+                            foreach (var el in arr.EnumerateArray())
+                            {
+                                if (idx < 256 && el.TryGetSingle(out var fv))
+                                    table[idx++] = fv;
+                            }
+                        }
+                    }
+
+                    dericostHeights = hBytes;
+                    dericostTypes = tBytes;
+                    dericostHeightTable = table;
+                }
+                catch (Exception)
+                {
+                    dericostHeights = null;
+                    dericostTypes = null;
+                }
+            }
+        }
+
+        public static void SetDericostGridsForTesting(byte[] heightU8, byte[] typesU8 = null, float[] heightTable = null)
+        {
+            lock (dericostLock)
+            {
+                dericostAttempted = true;
+                dericostHeights = heightU8;
+                dericostTypes = typesU8;
+                dericostHeightTable = heightTable;
+                grids.Clear();
+            }
+        }
+
+        public static void ClearCache()
+        {
+            grids.Clear();
+        }
+
+        public static bool TryGetDericostCellLandblock(int lbX, int lbY, out CellLandblock cellLandblock)
+        {
+            cellLandblock = null;
+            if (lbX < 0 || lbX >= 255 || lbY < 0 || lbY >= 255)
+                return false;
+            EnsureDericostLoaded();
+            var hBytes = dericostHeights;
+            if (hBytes == null || hBytes.Length != DericostVerts * DericostVerts)
+                return false;
+            var tBytes = dericostTypes;
+
+            var cl = new CellLandblock();
+            using (var ms = new MemoryStream(256))
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write(((uint)lbX << 24) | ((uint)lbY << 16) | 0xFFFFu);
+                bw.Write(0u); // HasObjects = false
+                for (var col = 0; col <= 8; col++)
+                {
+                    var cx = lbX * 8 + col;
+                    for (var row = 0; row <= 8; row++)
+                    {
+                        var cy = lbY * 8 + row;
+                        var gIdx = cy * DericostVerts + cx;
+                        ushort tVal = 0;
+                        if (tBytes != null && tBytes.Length == DericostVerts * DericostVerts)
+                        {
+                            var t = tBytes[gIdx];
+                            var code = t & 0x1F;
+                            var road = (t >> 5) & 0x03;
+                            tVal = (ushort)((code << 2) | road);
+                        }
+                        bw.Write(tVal);
+                    }
+                }
+                for (var col = 0; col <= 8; col++)
+                {
+                    var cx = lbX * 8 + col;
+                    for (var row = 0; row <= 8; row++)
+                    {
+                        var cy = lbY * 8 + row;
+                        bw.Write(hBytes[cy * DericostVerts + cx]);
+                    }
+                }
+                bw.Write((byte)0); // 4-byte align
+                ms.Position = 0;
+                using var br = new BinaryReader(ms);
+                cl.Unpack(br);
+            }
+            cellLandblock = cl;
+            return true;
+        }
 
         public static readonly byte[] TerrainTypeToSurfaceFamily = new byte[32]
         {
@@ -67,11 +223,13 @@ namespace ACE.Server.Vehicles
             1,  // 31 DesolateLands -> Dirt
         };
 
-        static float[] HeightTable()
+        static float[] HeightTable(uint continent = 0)
         {
-            if (landHeightTable == null)
+            if (continent == 1 && dericostHeightTable != null)
+                return dericostHeightTable;
+            if (landHeightTable == null && DatManager.PortalDat?.RegionDesc?.LandDefs?.LandHeightTable != null)
                 landHeightTable = DatManager.PortalDat.RegionDesc.LandDefs.LandHeightTable.ToArray();
-            return landHeightTable;
+            return landHeightTable ?? dericostHeightTable;
         }
 
         public static LandblockGrid GetGrid(int lbX, int lbY) => GetGrid(lbX, lbY, 0);
@@ -84,10 +242,31 @@ namespace ACE.Server.Vehicles
             LandblockGrid grid = null;
             try
             {
+                if (continent == 1)
+                {
+                    if (TryGetDericostCellLandblock(lbX, lbY, out var deriCl))
+                    {
+                        var table = HeightTable(1);
+                        if (table != null)
+                        {
+                            var heights = new float[81];
+                            var terrain = new ushort[81];
+                            for (var i = 0; i < 81; i++)
+                            {
+                                heights[i] = table[deriCl.Height[i]];
+                                terrain[i] = deriCl.Terrain[i];
+                            }
+                            grid = new LandblockGrid { Heights = heights, Terrain = terrain };
+                        }
+                    }
+                    grids[key] = grid;
+                    return grid;
+                }
+
                 var cl = DatManager.CellDat.ReadFromDat<CellLandblock>(key | 0xFFFF);
                 if (cl?.Height != null && cl.Height.Count >= 81)
                 {
-                    var table = HeightTable();
+                    var table = HeightTable(0);
                     var heights = new float[81];
                     for (var i = 0; i < 81; i++)
                         heights[i] = table[cl.Height[i]];

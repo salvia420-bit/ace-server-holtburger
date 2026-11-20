@@ -339,7 +339,7 @@ namespace ACE.Server.Physics.Common
 
             var visibleCell = GetVisible(position.ObjCellID);
 
-            if ((position.ObjCellID & 0xFFFF) >= 0x100)
+            if ((position.ObjCellID & 0x7FFF) >= 0x100)
             {
                 if (path != null)
                     path.HitsInteriorCell = true;
@@ -375,7 +375,7 @@ namespace ACE.Server.Physics.Common
                         if (cell.point_in_cell(localPoint))
                         {
                             currCell = cell;
-                            if ((cell.ID & 0xFFFF) >= 0x100)
+                            if ((cell.ID & 0x7FFF) >= 0x100)
                             {
                                 if (path != null) path.HitsInteriorCell = true;
                                 return;     // break?
@@ -384,7 +384,7 @@ namespace ACE.Server.Physics.Common
                     }
                 }
             }
-            if (!cellArray.LoadCells && (position.ObjCellID & 0xFFFF) >= 0x100)
+            if (!cellArray.LoadCells && (position.ObjCellID & 0x7FFF) >= 0x100)
             {
                 var cells = cellArray.Cells.Values.ToList();
                 foreach (var cell in cells)
@@ -583,7 +583,7 @@ namespace ACE.Server.Physics.Common
         {
             if (ID == cell.ID) return true;
 
-            if ((ID & 0xFFFF) >= 0x100)
+            if ((ID & 0x7FFF) >= 0x100)
             {
                 if (!(this is EnvCell envCell))
                 {
@@ -592,7 +592,7 @@ namespace ACE.Server.Physics.Common
                 }
                 return envCell.IsVisibleIndoors(cell);
             }
-            else if ((cell.ID & 0xFFFF) >= 0x100)
+            else if ((cell.ID & 0x7FFF) >= 0x100)
             {
                 if (!(cell is EnvCell envCell))
                 {

@@ -231,9 +231,9 @@ namespace ACE.Server.Physics
 
         public ObjCell AdjustPosition(Position position, Vector3 low_pt, bool dontCreateCells, bool searchCells)
         {
-            var cellID = position.ObjCellID & 0xFFFF;
+            var cellID = position.ObjCellID & 0x7FFF;
 
-            if ((cellID < 1 || cellID > 0x40) && (cellID < 0x100 || cellID > 0xFFFD) && cellID != 0xFFFF)
+            if ((cellID < 1 || cellID > 0x40) && (cellID < 0x100 || cellID > 0x7FFD) && (position.ObjCellID & 0xFFFF) != 0xFFFF)
                 return null;
 
             if (cellID < 0x100)
@@ -544,7 +544,7 @@ namespace ACE.Server.Physics
 
         public double GetAutonomyBlipDistance()
         {
-            if ((Position.ObjCellID & 0xFFFF) < 0x100) return 100.0f;
+            if ((Position.ObjCellID & 0x7FFF) < 0x100) return 100.0f;
 
             return IsPlayer ? 25.0f : 20.0f;
         }
@@ -569,7 +569,7 @@ namespace ACE.Server.Physics
 
         public double GetMaxConstraintDistance()
         {
-            return (Position.ObjCellID & 0xFFFF) < 0x100 ? 50.0f : 20.0f;
+            return (Position.ObjCellID & 0x7FFF) < 0x100 ? 50.0f : 20.0f;
         }
 
         public PhysicsObj GetObjectA(uint objectID)
@@ -619,7 +619,7 @@ namespace ACE.Server.Physics
 
         public double GetStartConstraintDistance()
         {
-            return (Position.ObjCellID & 0xFFFF) < 0x100 ? 5.0f : 10.0f;
+            return (Position.ObjCellID & 0x7FFF) < 0x100 ? 5.0f : 10.0f;
         }
 
         public float GetStepDownHeight()
@@ -1404,15 +1404,15 @@ namespace ACE.Server.Physics
                 newPos.Frame.Origin.Y += (float)ThreadSafeRandom.Next(-1.0f, 1.0f) * setPos.RadY;
 
                 // customized
-                if ((newPos.ObjCellID & 0xFFFF) < 0x100)
+                if ((newPos.ObjCellID & 0x7FFF) < 0x100)
                 {
                     newPos.Frame.Origin.X = Math.Clamp(newPos.Frame.Origin.X, 0.5f, 191.5f);
                     newPos.Frame.Origin.Y = Math.Clamp(newPos.Frame.Origin.Y, 0.5f, 191.5f);
                 }
 
                 // get cell for this position
-                var indoors = (newPos.ObjCellID & 0xFFFF) >= 0x100;
-                if ((newPos.ObjCellID & 0xFFFF) < 0x100)
+                var indoors = (newPos.ObjCellID & 0x7FFF) >= 0x100;
+                if ((newPos.ObjCellID & 0x7FFF) < 0x100)
                 {
                     LandDefs.AdjustToOutside(newPos);
 
@@ -1748,6 +1748,9 @@ namespace ACE.Server.Physics
 
         public static int GetBlockDist(uint a, uint b)
         {
+            if (((a >> 15) & 1u) != ((b >> 15) & 1u))
+                return 1000;
+
             var lbx_a = a >> 24;
             var lby_a = (a >> 16) & 0xFF;
 
@@ -4035,7 +4038,7 @@ namespace ACE.Server.Physics
         public void store_position(Position pos)
         {
             // position ref?
-            if ((pos.ObjCellID & 0xFFFF) < 0x100)
+            if ((pos.ObjCellID & 0x7FFF) < 0x100)
                 LandDefs.AdjustToOutside(pos);
 
             if (PartArray != null && !State.HasFlag(PhysicsState.ParticleEmitter))

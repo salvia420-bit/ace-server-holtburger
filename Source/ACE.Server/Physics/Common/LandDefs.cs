@@ -124,7 +124,8 @@ namespace ACE.Server.Physics.Common
 
         public static bool AdjustToOutside(ref uint blockCellID, ref Vector3 loc)
         {
-            var cellID = (uint)(blockCellID & CellID_Mask);
+            var continentBit = blockCellID & 0x8000u;
+            var cellID = (uint)((blockCellID & 0xFFFF) == BlockCellID ? BlockCellID : (blockCellID & 0x7FFF));
 
             if (cell_in_range(cellID))
             {
@@ -136,7 +137,7 @@ namespace ACE.Server.Physics.Common
                 var lcoord = get_outside_lcoord(blockCellID, loc.X, loc.Y);
                 if (lcoord.HasValue)
                 {
-                    blockCellID = (uint)lcoord_to_gid(lcoord.Value.X, lcoord.Value.Y);
+                    blockCellID = (uint)lcoord_to_gid(lcoord.Value.X, lcoord.Value.Y) | continentBit;
                     loc.X -= (float)Math.Floor(loc.X / BlockLength) * BlockLength;
                     loc.Y -= (float)Math.Floor(loc.Y / BlockLength) * BlockLength;
                     return true;
@@ -182,14 +183,15 @@ namespace ACE.Server.Physics.Common
             if (!inbound_valid_cellid(cellID))
                 return null;
 
-            if (envCheck && (cellID & CellID_Mask) >= FirstEnvCellID)
+            var low = cellID & 0x7FFFu;
+            if (envCheck && low >= FirstEnvCellID)
                 return null;
 
             var x = (cellID >> BlockPartShift & BlockX_Mask) >> MaxBlockShift << LandblockShift;
             var y = (cellID >> BlockPartShift & BlockY_Mask) << LandblockShift;
 
-            x += (cellID & CellID_Mask) - FirstLandCellID >> LandblockShift;
-            y += (cellID & CellID_Mask) - FirstLandCellID & LandblockMask;
+            x += low - FirstLandCellID >> LandblockShift;
+            y += low - FirstLandCellID & LandblockMask;
 
             if (x < 0 || y < 0 || x >= LandLength || y >= LandLength)
                 return null;
@@ -199,7 +201,7 @@ namespace ACE.Server.Physics.Common
 
         public static Vector2? get_outside_lcoord(uint blockCellID, float _x, float _y)
         {
-            var cellID = (uint)(blockCellID & CellID_Mask);
+            var cellID = (uint)((blockCellID & 0xFFFF) == BlockCellID ? BlockCellID : (blockCellID & 0x7FFF));
              
             if (cell_in_range(cellID))
             {
@@ -240,7 +242,7 @@ namespace ACE.Server.Physics.Common
 
         public static bool inbound_valid_cellid(uint blockCellID)
         {
-            var cellID = (uint)(blockCellID & CellID_Mask);
+            var cellID = (uint)((blockCellID & 0xFFFF) == BlockCellID ? BlockCellID : (blockCellID & 0x7FFF));
 
             if (cell_in_range(cellID))
             {

@@ -1478,20 +1478,19 @@ namespace ACE.Server.Vehicles
             {
                 if (v.CargoLoaded) return false;
 
-                // Player distance to radar station (fallback to tailgatePos if DeployedRadar is null in mock tests)
-                var radarPos = (v.DeployedRadar != null && v.DeployedRadar.Location != null)
-                    ? v.DeployedRadar.Location
-                    : tailgatePos;
+                if (v.DeployedRadar == null || v.DeployedRadar.IsDestroyed)
+                {
+                    v.DeployedRadar = null;
+                    return false;
+                }
+
+                var radarPos = v.DeployedRadar.Location ?? tailgatePos;
 
                 if (player.Location.DistanceTo(radarPos) > 3.8f) return false;
 
-                if (v.DeployedRadar != null)
-                {
-                    AirDefense.AirDefenseManager.UnregisterStation(v.DeployedRadar.Guid.Full);
-                    if (!v.DeployedRadar.IsDestroyed)
-                        v.DeployedRadar.Destroy();
-                    v.DeployedRadar = null;
-                }
+                AirDefense.AirDefenseManager.UnregisterStation(v.DeployedRadar.Guid.Full);
+                v.DeployedRadar.Destroy();
+                v.DeployedRadar = null;
 
                 v.CargoLoaded = true;
                 BroadcastEvent(v, VehicleEventKind.CargoPacked, player.Guid.Full, 0f, tailgatePos, player);

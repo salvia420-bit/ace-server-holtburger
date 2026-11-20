@@ -17,21 +17,26 @@ namespace ACE.Entity
             Raw = (uint)x << 24 | (uint)y << 16;
         }
 
-        public LandblockId East => new LandblockId(Convert.ToByte(LandblockX + 1), LandblockY);
+        public LandblockId(byte x, byte y, byte continent)
+        {
+            Raw = (uint)x << 24 | (uint)y << 16 | ((uint)(continent & 1) << 15);
+        }
 
-        public LandblockId West => new LandblockId(Convert.ToByte(LandblockX - 1), LandblockY);
+        public LandblockId East => new LandblockId(Convert.ToByte(LandblockX + 1), LandblockY, Continent);
 
-        public LandblockId North => new LandblockId(LandblockX, Convert.ToByte(LandblockY + 1));
+        public LandblockId West => new LandblockId(Convert.ToByte(LandblockX - 1), LandblockY, Continent);
 
-        public LandblockId South => new LandblockId(LandblockX, Convert.ToByte(LandblockY - 1));
+        public LandblockId North => new LandblockId(LandblockX, Convert.ToByte(LandblockY + 1), Continent);
 
-        public LandblockId NorthEast => new LandblockId(Convert.ToByte(LandblockX + 1), Convert.ToByte(LandblockY + 1));
+        public LandblockId South => new LandblockId(LandblockX, Convert.ToByte(LandblockY - 1), Continent);
 
-        public LandblockId NorthWest => new LandblockId(Convert.ToByte(LandblockX - 1), Convert.ToByte(LandblockY + 1));
+        public LandblockId NorthEast => new LandblockId(Convert.ToByte(LandblockX + 1), Convert.ToByte(LandblockY + 1), Continent);
 
-        public LandblockId SouthEast => new LandblockId(Convert.ToByte(LandblockX + 1), Convert.ToByte(LandblockY - 1));
+        public LandblockId NorthWest => new LandblockId(Convert.ToByte(LandblockX - 1), Convert.ToByte(LandblockY + 1), Continent);
 
-        public LandblockId SouthWest => new LandblockId(Convert.ToByte(LandblockX - 1), Convert.ToByte(LandblockY - 1));
+        public LandblockId SouthEast => new LandblockId(Convert.ToByte(LandblockX + 1), Convert.ToByte(LandblockY - 1), Continent);
+
+        public LandblockId SouthWest => new LandblockId(Convert.ToByte(LandblockX - 1), Convert.ToByte(LandblockY - 1), Continent);
 
         public ushort Landblock => (ushort)((Raw >> 16) & 0xFFFF);
 

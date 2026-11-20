@@ -83,7 +83,7 @@ namespace ACE.Server.Physics.Common
         {
             if (cellArray.AddedOutside) return;
 
-            var continentBit = position.ObjCellID & 0x8000u;
+            var continentBit = LandDefs.IsDericostCell(position.ObjCellID) ? 0x8000u : 0u;
 
             if (numSphere != 0)
             {
@@ -184,6 +184,8 @@ namespace ACE.Server.Physics.Common
 
         public static void add_cell_block(int min_x, int min_y, int max_x, int max_y, CellArray cellArray, uint id)
         {
+            var continentBit = LandDefs.IsDericostCell(id) ? 0x8000u : 0u;
+
             for (var i = min_x; i <= max_x; i++)
             {
                 for (var j = min_y; j <= max_y; j++)
@@ -194,7 +196,7 @@ namespace ACE.Server.Physics.Common
                     var ui = (uint)i;
                     var uj = (uint)j;
 
-                    var cellID = (((uj >> 3) | 32 * (ui & 0xFFFFFFF8)) << 16) | ((uj & 7) + 8 * (ui & 7) + 1) | (id & 0x8000u);
+                    var cellID = (((uj >> 3) | 32 * (ui & 0xFFFFFFF8)) << 16) | ((uj & 7) + 8 * (ui & 7) + 1) | continentBit;
 
                     // FIXME!
                     if (id >> 16 != cellID >> 16)

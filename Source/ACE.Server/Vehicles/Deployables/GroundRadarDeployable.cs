@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using ACE.Entity;
+using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
 using ACE.Server.Managers;
 using ACE.Server.Vehicles.AirDefense;
@@ -141,6 +142,27 @@ namespace ACE.Server.Vehicles.Deployables
                 policy);
         }
 
+        private static bool IsPlayerDeadSafe(Player player)
+        {
+            if (player == null) return true;
+            try
+            {
+                return player.Vitals != null
+                    && player.Vitals.ContainsKey(PropertyAttribute2nd.MaxHealth)
+                    && player.IsDead;
+            }
+            catch { return false; }
+        }
+
+        public int ContactCount
+        {
+            get
+            {
+                lock (_contactsLock)
+                    return _latestContacts.Count;
+            }
+        }
+
         private void ScanContacts()
         {
             if (Location == null) return;
@@ -151,6 +173,7 @@ namespace ACE.Server.Vehicles.Deployables
             foreach (var p in PlayerManager.GetAllOnline())
             {
                 if (p == null || p.Location == null || p.Guid.Full == DeployerPlayerGuid) continue;
+                if (p.Location.Indoors || IsPlayerDeadSafe(p) || p.IsLoggingOut) continue;
                 var (px, py, pz) = Vehicle.ToGlobal(p.Location);
                 var pPos = new Vector3((float)px, (float)py, (float)pz);
                 float dist = Vector3.Distance(center, pPos);
@@ -177,6 +200,7 @@ namespace ACE.Server.Vehicles.Deployables
             foreach (var v in VehicleManager.All)
             {
                 if (v == null || v.Location == null || v.Guid.Full == ParentVehicleGuid) continue;
+                if (v.IsDestroyed || v.Profile?.Locomotion != VehicleLocomotion.Ground) continue;
                 var vLoc = v.VehiclePosition();
                 var (vx, vy, vz) = Vehicle.ToGlobal(vLoc);
                 var vPos = new Vector3((float)vx, (float)vy, (float)vz);

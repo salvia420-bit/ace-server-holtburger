@@ -2258,6 +2258,117 @@ namespace ACE.Server.Tests.Vehicles
             Assert.IsTrue((state.GroundFlags & 0x20) == 0, "Horn flag bit 0x20 must clear when released");
         }
 
+        [TestMethod]
+        public void GroundRadar_IgnoresIndoorDeadPlayersAndAirborneDestroyedVehicles()
+        {
+            double x = 3350.0, y = 4350.0, z = 40.0;
+            var prevOverride = DeployableManager.EnterWorldOverrideForTesting;
+            DeployableManager.Clear();
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+
+            var deployer = CreateTestPlayer(0x5000E101u, x, y, z, monarchId: 100u);
+            var indoorPlayer = CreateTestPlayer(0x5000E102u, x + 20.0, y, z, monarchId: 300u);
+            indoorPlayer.Location = new Position(0x1010_0100u, new Vector3(10f, 10f, 0f), Quaternion.Identity);
+
+            var deadPlayer = CreateTestPlayer(0x5000E103u, x + 30.0, y, z, monarchId: 300u);
+            deadPlayer.Biota.PropertiesAttribute2nd ??= new Dictionary<PropertyAttribute2nd, PropertiesAttribute2nd>();
+            deadPlayer.Biota.PropertiesAttribute2nd[PropertyAttribute2nd.MaxHealth] =
+                new PropertiesAttribute2nd { InitLevel = 100, CurrentLevel = 100 };
+            var deadVitals = new Dictionary<PropertyAttribute2nd, ACE.Server.WorldObjects.Entity.CreatureVital>
+            {
+                [PropertyAttribute2nd.MaxHealth] = new ACE.Server.WorldObjects.Entity.CreatureVital(deadPlayer, PropertyAttribute2nd.MaxHealth) { Current = 0 }
+            };
+            typeof(Creature).GetField("Vitals", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.SetValue(deadPlayer, deadVitals);
+
+            var loggingOutPlayer = CreateTestPlayer(0x5000E104u, x + 35.0, y, z, monarchId: 300u);
+            loggingOutPlayer.IsLoggingOut = true;
+
+            var lockField = typeof(ACE.Server.Managers.PlayerManager).GetField("playersLock", BindingFlags.Static | BindingFlags.NonPublic);
+            var dictField = typeof(ACE.Server.Managers.PlayerManager).GetField("onlinePlayers", BindingFlags.Static | BindingFlags.NonPublic);
+            var rwLock = (System.Threading.ReaderWriterLockSlim)lockField?.GetValue(null);
+            var onlineDict = (Dictionary<uint, Player>)dictField?.GetValue(null);
+            void RegPlayer(Player p) { rwLock.EnterWriteLock(); try { onlineDict[p.Guid.Full] = p; } finally { rwLock.ExitWriteLock(); } }
+            void UnregPlayer(uint g) { rwLock.EnterWriteLock(); try { onlineDict.Remove(g); } finally { rwLock.ExitWriteLock(); } }
+
+            RegPlayer(deployer);
+            RegPlayer(indoorPlayer);
+            RegPlayer(deadPlayer);
+            RegPlayer(loggingOutPlayer);
+
+            var hellcat = CreateTestAircraft(0x7500E110u, x + 40.0, y, z + 5.0);
+            var wreckedJeep = CreateTestJeep(0x7500E111u, x + 50.0, y, z);
+            typeof(WorldObject).GetProperty("IsDestroyed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                ?.SetValue(wreckedJeep, true);
+            VehicleManager.RegisterForTesting(hellcat);
+            VehicleManager.RegisterForTesting(wreckedJeep);
+
+            try
+            {
+                var flux = new FluxPodDeployable(FluxPodDeployable.BuildWeenie(), new ObjectGuid(0x7500E101u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                };
+                flux.Grid.Center = flux.GlobalPosition;
+                DeployableManager.RegisterGrid(flux.Grid);
+                DeployableManager.Register(flux);
+
+                var gen = new PowerGeneratorDeployable(PowerGeneratorDeployable.BuildWeenie(), new ObjectGuid(0x7500E102u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x + 1.0, y, z, Quaternion.Identity),
+                    FuelSecondsRemaining = 120.0,
+                };
+                flux.Grid.Register(gen);
+                DeployableManager.Register(gen);
+
+                var radar = new GroundRadarDeployable(GroundRadarDeployable.BuildWeenie(), new ObjectGuid(0x7500E103u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x + 2.0, y, z, Quaternion.Identity),
+                };
+                flux.Grid.Register(radar);
+                DeployableManager.Register(radar);
+
+                DeployableManager.Tick(0.6);
+                Assert.IsTrue(radar.IsPowered);
+                Assert.IsFalse(radar.FindNearestGroundContact(out _, out _, out _), "GroundRadar must not cue on indoor/dead/logging-out players or airborne/destroyed vehicles");
+                Assert.AreEqual(0, radar.ContactCount, "GroundRadar _latestContacts must be empty");
+            }
+            finally
+            {
+                VehicleManager.UnregisterForTesting(hellcat.Guid.Full);
+                VehicleManager.UnregisterForTesting(wreckedJeep.Guid.Full);
+                UnregPlayer(deployer.Guid.Full);
+                UnregPlayer(indoorPlayer.Guid.Full);
+                UnregPlayer(deadPlayer.Guid.Full);
+                UnregPlayer(loggingOutPlayer.Guid.Full);
+                DeployableManager.Clear();
+                DeployableManager.EnterWorldOverrideForTesting = prevOverride;
+            }
+        }
+
+        [TestMethod]
+        public void MicroGrid_PreservesBatteryChargeWhenInsufficientForConsumers()
+        {
+            double x = 3400.0, y = 4400.0, z = 40.0;
+            var grid = new MicroGrid(new Vector3((float)x, (float)y, (float)z));
+
+            var bat = new BatteryDeployable(BatteryDeployable.BuildWeenie(), new ObjectGuid(0x7500E201u))
+            {
+                Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                CapacitorJoules = 400.0f,
+            };
+            // MissileTurret is 1500W -> 1500J/s deficit
+            var sam = new MissileTurretDeployable(MissileTurretDeployable.BuildWeenie(), new ObjectGuid(0x7500E202u))
+            {
+                Location = Vehicle.ToPosition(x + 2.0, y, z, Quaternion.Identity),
+            };
+            grid.Register(bat);
+            grid.Register(sam);
+
+            grid.Tick(1.0f);
+            Assert.IsFalse(sam.IsPowered, "Consumers must remain unpowered when battery energy < 1s deficit");
+            Assert.AreEqual(400.0f, bat.CapacitorJoules, 1e-4f, "MicroGrid must NOT drain battery when insufficient to power consumers");
+        }
+
         #endregion
     }
 }

@@ -192,5 +192,110 @@ namespace ACE.Server.Tests.Vehicles
                 ACE.Server.Physics.PhysicsEngine.Instance = prevEng;
             }
         }
+
+        [TestMethod]
+        public void LandCell_AddAllOutsideCellsAndAddCellBlock_IndoorEnvCell8100AndFFFF_UseDerethCells()
+        {
+            var prevEng = ACE.Server.Physics.PhysicsEngine.Instance;
+            uint[] keys = { 0x1020_7FFFu, 0x0F20_7FFFu, 0x0F1F_7FFFu, 0x101F_7FFFu, 0x1020_FFFFu, 0x0F20_FFFFu, 0x0F1F_FFFFu, 0x101F_FFFFu };
+            var saved = new System.Collections.Generic.Dictionary<uint, (bool had, ACE.Server.Physics.Common.Landblock lb)>();
+            foreach (var k in keys)
+            {
+                bool had = LScape.Landblocks.TryGetValue(k, out var prevLb);
+                saved[k] = (had, prevLb);
+            }
+
+            try
+            {
+                ACE.Server.Physics.PhysicsEngine.Instance = null;
+                foreach (var k in keys)
+                {
+                    var lb = new ACE.Server.Physics.Common.Landblock { SideCellCount = 8 };
+                    for (int idx = 0; idx < 64; idx++)
+                        lb.LandCells[idx] = new LandCell((k & 0xFFFF_0000u) | (uint)(idx + 1));
+                    LScape.Landblocks[k] = lb;
+                }
+
+                // 1) add_cell_block with indoor EnvCell 0x1020_8100 and BlockCellID 0x1020_FFFF
+                var blockArr = new ACE.Server.Physics.Common.CellArray();
+                LandCell.add_cell_block(16 * 8, 32 * 8, 16 * 8 + 1, 32 * 8 + 1, blockArr, 0x1020_8100u);
+                Assert.IsTrue(blockArr.Cells.Count > 0);
+                foreach (var cellId in blockArr.Cells.Keys)
+                {
+                    Assert.IsFalse(LandDefs.IsDericostCell(cellId), $"add_cell_block(0x1020_8100) produced Dericost cell {cellId:X8}");
+                    Assert.AreEqual(0u, cellId & 0x8000u, $"Expected Dereth cell without bit 15, got {cellId:X8}");
+                }
+
+                var sentinelArr = new ACE.Server.Physics.Common.CellArray();
+                LandCell.add_cell_block(16 * 8, 32 * 8, 16 * 8 + 1, 32 * 8 + 1, sentinelArr, 0x1020_FFFFu);
+                Assert.IsTrue(sentinelArr.Cells.Count > 0);
+                foreach (var cellId in sentinelArr.Cells.Keys)
+                {
+                    Assert.IsFalse(LandDefs.IsDericostCell(cellId), $"add_cell_block(0x1020_FFFF) produced Dericost cell {cellId:X8}");
+                    Assert.AreEqual(0u, cellId & 0x8000u, $"Expected Dereth cell without bit 15, got {cellId:X8}");
+                }
+
+                // 2) add_all_outside_cells with spheres near (0,0) corner on 0x1020_8100 and 0x1020_FFFF
+                foreach (uint srcCell in new[] { 0x1020_8100u, 0x1020_FFFFu })
+                {
+                    var outsideArr = new ACE.Server.Physics.Common.CellArray();
+                    var pos = new ACE.Server.Physics.Common.Position
+                    {
+                        ObjCellID = srcCell,
+                        Frame = new ACE.Server.Physics.Animation.AFrame(new Vector3(1.0f, 1.0f, 10.0f), Quaternion.Identity),
+                    };
+                    var spheres = new System.Collections.Generic.List<ACE.Server.Physics.Sphere>
+                    {
+                        new ACE.Server.Physics.Sphere(new Vector3(1.0f, 1.0f, 10.0f), 2.0f)
+                    };
+                    LandCell.add_all_outside_cells(pos, spheres.Count, spheres, outsideArr);
+                    Assert.IsTrue(outsideArr.Cells.Count > 0, $"add_all_outside_cells({srcCell:X8}) must add outside cells");
+                    foreach (var cellId in outsideArr.Cells.Keys)
+                    {
+                        Assert.IsFalse(LandDefs.IsDericostCell(cellId), $"add_all_outside_cells({srcCell:X8}) produced Dericost cell {cellId:X8}");
+                        Assert.AreEqual(0u, cellId & 0x8000u, $"Expected Dereth cell without bit 15, got {cellId:X8}");
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var kv in saved)
+                {
+                    if (kv.Value.had) LScape.Landblocks[kv.Key] = kv.Value.lb;
+                    else LScape.Landblocks.TryRemove(kv.Key, out _);
+                }
+                ACE.Server.Physics.PhysicsEngine.Instance = prevEng;
+            }
+        }
+
+        [TestMethod]
+        public void LandblockId_DirectionalProperties_PreserveDericostContinentBit()
+        {
+            var dericost = new LandblockId(0x1020_8000u);
+            Assert.AreEqual((byte)1, dericost.Continent);
+
+            var neighbors = new[]
+            {
+                (dericost.East, (byte)0x11, (byte)0x20),
+                (dericost.West, (byte)0x0F, (byte)0x20),
+                (dericost.North, (byte)0x10, (byte)0x21),
+                (dericost.South, (byte)0x10, (byte)0x1F),
+                (dericost.NorthEast, (byte)0x11, (byte)0x21),
+                (dericost.NorthWest, (byte)0x0F, (byte)0x21),
+                (dericost.SouthEast, (byte)0x11, (byte)0x1F),
+                (dericost.SouthWest, (byte)0x0F, (byte)0x1F),
+            };
+            foreach (var (n, ex, ey) in neighbors)
+            {
+                Assert.AreEqual(ex, n.LandblockX);
+                Assert.AreEqual(ey, n.LandblockY);
+                Assert.AreEqual((byte)1, n.Continent, $"Neighbor {n} must preserve Dericost Continent == 1");
+                Assert.AreNotEqual(0u, n.Raw & 0x8000u, $"Neighbor {n} must preserve bit 15");
+            }
+
+            var dereth = new LandblockId(0x1020_0000u);
+            Assert.AreEqual((byte)0, dereth.East.Continent);
+            Assert.AreEqual(0u, dereth.East.Raw & 0x8000u);
+        }
     }
 }

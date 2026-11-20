@@ -149,15 +149,17 @@ namespace ACE.Server.Vehicles.Deployables
                         float remainingDeficit = Math.Abs(netJoules);
                         float totalAvailable = batteries.Sum(b => Math.Max(0f, b.CapacitorJoules));
                         if (totalAvailable >= remainingDeficit && remainingDeficit > 0f)
-                            hasPower = true;
-                        foreach (var b in batteries)
                         {
-                            if (b.CapacitorJoules > 0)
+                            hasPower = true;
+                            foreach (var b in batteries)
                             {
-                                float toDraw = Math.Min(b.CapacitorJoules, remainingDeficit);
-                                b.CapacitorJoules -= toDraw;
-                                remainingDeficit -= toDraw;
-                                if (remainingDeficit <= 0) break;
+                                if (b.CapacitorJoules > 0)
+                                {
+                                    float toDraw = Math.Min(b.CapacitorJoules, remainingDeficit);
+                                    b.CapacitorJoules -= toDraw;
+                                    remainingDeficit -= toDraw;
+                                    if (remainingDeficit <= 0) break;
+                                }
                             }
                         }
                     }

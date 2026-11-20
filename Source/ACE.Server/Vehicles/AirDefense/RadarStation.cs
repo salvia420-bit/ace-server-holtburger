@@ -162,6 +162,12 @@ namespace ACE.Server.Vehicles.AirDefense
                 });
             }
             AirDefenseManager.UnregisterStation(Guid.Full);
+            if (ParentVehicleGuid != 0)
+            {
+                var pv = VehicleManager.Get(ParentVehicleGuid);
+                if (pv != null && pv.DeployedRadar == this)
+                    pv.DeployedRadar = null;
+            }
             base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
         }
     }

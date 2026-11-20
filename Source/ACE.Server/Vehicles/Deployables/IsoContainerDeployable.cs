@@ -764,6 +764,35 @@ namespace ACE.Server.Vehicles.Deployables
         public bool TryUnpackSlot(int slotIndex, out WorldObject spawned, sbyte subSlot = -1)
         {
             spawned = null;
+            if (DoorProgress < 0.8f || slotIndex < 0 || slotIndex >= Slots.Count)
+                return false;
+
+            var slot = Slots[slotIndex];
+            if (!slot.Occupied && slot.OccupiedSubSlots == 0)
+                return false;
+
+            PalletSize palletSize = slot.OccupiedPalletSize;
+            byte resolvedSubSlot = 0;
+            if (palletSize == PalletSize.Half)
+            {
+                if (subSlot == 0 || subSlot == 1)
+                {
+                    if ((slot.OccupiedSubSlots & (1 << subSlot)) == 0)
+                        return false;
+                    resolvedSubSlot = (byte)subSlot;
+                }
+                else
+                {
+                    resolvedSubSlot = (slot.OccupiedSubSlots & 0x01) != 0 ? (byte)0 : (byte)1;
+                    if ((slot.OccupiedSubSlots & (1 << resolvedSubSlot)) == 0)
+                        return false;
+                }
+            }
+            else if (palletSize != PalletSize.Full)
+            {
+                return false;
+            }
+
             if (!TryUnpackSlot(slotIndex, out uint wcid, out PalletCargoState cargoState, subSlot))
                 return false;
 
@@ -784,7 +813,7 @@ namespace ACE.Server.Vehicles.Deployables
                 if (!DeployableManager.TryEnterWorld(station))
                 {
                     try { GuidManager.RecycleDynamicGuid(guid); } catch (NullReferenceException) { }
-                    TryLoadWcid(slotIndex, wcid, PalletSize.Full, 0, ignoreDoorState: true, cargoState);
+                    TryLoadWcid(slotIndex, wcid, palletSize, resolvedSubSlot, ignoreDoorState: true, cargoState);
                     return false;
                 }
                 AirDefenseManager.RegisterStation(station);
@@ -795,13 +824,18 @@ namespace ACE.Server.Vehicles.Deployables
             else
             {
                 var dep = DeployableManager.SpawnDeployable(wcid, spawnPos, player);
-                if (dep != null && cargoState.HasState)
+                if (dep == null)
+                {
+                    TryLoadWcid(slotIndex, wcid, palletSize, resolvedSubSlot, ignoreDoorState: true, cargoState);
+                    return false;
+                }
+                if (cargoState.HasState)
                 {
                     dep.RestoreCargoState(cargoState);
                     dep.BroadcastState();
                 }
                 spawned = dep;
-                return dep != null;
+                return true;
             }
         }
 

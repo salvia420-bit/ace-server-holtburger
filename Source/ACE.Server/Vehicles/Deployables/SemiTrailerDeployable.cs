@@ -830,12 +830,20 @@ namespace ACE.Server.Vehicles.Deployables
         public void OnTransferContainerDestroyed(bool fromLandblockUnload = false)
         {
             TransferContainerGuid = 0;
-            AutoCycleActive = false;
             SideliftIsLoad = false;
             if (SideliftPhase >= SideliftPhase.CranesPositioning && SideliftPhase <= SideliftPhase.Releasing)
             {
                 SideliftPhase = SideliftPhase.CranesStowing;
                 SideliftProgress = 0f;
+            }
+            else if (AutoCycleActive && SideliftPhase == SideliftPhase.OutriggersDeploying)
+            {
+                SideliftPhase = SideliftPhase.OutriggersRetracting;
+                SideliftProgress = Math.Clamp(1.0f - OutriggerProgress, 0f, 1f);
+            }
+            else if (SideliftPhase != SideliftPhase.CranesStowing && SideliftPhase != SideliftPhase.OutriggersRetracting)
+            {
+                AutoCycleActive = false;
             }
             if (!fromLandblockUnload && !IsDestroyed)
                 BroadcastState();

@@ -332,12 +332,17 @@ namespace ACE.Server.Vehicles
                 case "list":
                 {
                     var all = Deployables.DeployableManager.GetAll().ToList();
+                    var stations = AirDefense.AirDefenseManager.Stations.ToList();
                     var grids = Deployables.DeployableManager.GetAllGrids();
                     var sb = new System.Text.StringBuilder();
-                    sb.AppendLine($"Deployables: {all.Count} active, MicroGrids: {grids.Count}");
+                    sb.AppendLine($"Deployables: {all.Count + stations.Count} active ({stations.Count} radar station(s)), MicroGrids: {grids.Count}");
                     foreach (var d in all)
                     {
                         sb.AppendLine($"  0x{d.Guid.Full:X8} | {d.Kind} (WCID {d.Wcid}) | Pallet: {d.Pallet} | Power: {d.PowerWatts:0}W | Stored: {d.EnergyStoredJoules:0}J | Fuel: {d.FuelRemaining:0}s | Ammo: {d.AmmoRemaining} | Grid: {(d.Grid != null ? "connected" : "none")}");
+                    }
+                    foreach (var rs in stations)
+                    {
+                        sb.AppendLine($"  0x{rs.Guid.Full:X8} | RadarStation (WCID {AirDefense.RadarStation.RadarWeenieClassId}) | Active: {rs.IsActive}");
                     }
                     CommandHandlerHelper.WriteOutputInfo(session, sb.ToString().TrimEnd());
                     return;
@@ -346,10 +351,8 @@ namespace ACE.Server.Vehicles
                 {
                     if (parameters.Length > 1 && parameters[1].Equals("all", StringComparison.OrdinalIgnoreCase))
                     {
-                        var all = Deployables.DeployableManager.GetAll().ToList();
-                        foreach (var d in all)
-                            d.Destroy();
-                        CommandHandlerHelper.WriteOutputInfo(session, $"despawned {all.Count} deployable(s)");
+                        int removed = DespawnAllDeployablesAndRadars();
+                        CommandHandlerHelper.WriteOutputInfo(session, $"despawned {removed} deployable(s)");
                         return;
                     }
 
@@ -365,10 +368,8 @@ namespace ACE.Server.Vehicles
                     else
                         uint.TryParse(parameters[1], out dGuid);
 
-                    var target = Deployables.DeployableManager.GetDeployable(dGuid);
-                    if (target != null)
+                    if (DespawnDeployableOrRadarByGuid(dGuid))
                     {
-                        target.Destroy();
                         CommandHandlerHelper.WriteOutputInfo(session, $"despawned deployable 0x{dGuid:X8}");
                     }
                     else
@@ -381,6 +382,34 @@ namespace ACE.Server.Vehicles
                     CommandHandlerHelper.WriteOutputInfo(session, "usage: @deployable spawn <wcid> [x y z] | preset base | fuel <guid> <amount> | monsters <guid> <on|off> | list | despawn <guid|all>");
                     return;
             }
+        }
+
+        public static int DespawnAllDeployablesAndRadars()
+        {
+            var all = Deployables.DeployableManager.GetAll().ToList();
+            foreach (var d in all)
+                d.Destroy();
+            var stations = AirDefense.AirDefenseManager.Stations.ToList();
+            foreach (var s in stations)
+                s.Destroy();
+            return all.Count + stations.Count;
+        }
+
+        public static bool DespawnDeployableOrRadarByGuid(uint guid)
+        {
+            var target = Deployables.DeployableManager.GetDeployable(guid);
+            if (target != null)
+            {
+                target.Destroy();
+                return true;
+            }
+            var station = AirDefense.AirDefenseManager.Stations.FirstOrDefault(s => s.Guid.Full == guid);
+            if (station != null)
+            {
+                station.Destroy();
+                return true;
+            }
+            return false;
         }
 
         [CommandHandler("container", AccessLevel.Developer, CommandHandlerFlag.RequiresWorld, 1,

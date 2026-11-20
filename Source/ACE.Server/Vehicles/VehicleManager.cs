@@ -487,8 +487,15 @@ namespace ACE.Server.Vehicles
                     gu.Handbrake = true;
                 }
 
+                var prevGroundFlags = v.GroundState.GroundFlags;
                 GroundModel.Step(ref v.GroundState, in gu, v.GroundParams, VehicleTerrain.Sample, Dt);
                 v.State = v.GroundState.ToFlightState();
+
+                var curGroundFlags = v.GroundState.GroundFlags;
+                if ((curGroundFlags & 0x10) != (prevGroundFlags & 0x10))
+                    BroadcastEvent(v, VehicleEventKind.Headlights, v.Pilot, (curGroundFlags & 0x10) != 0 ? 1f : 0f, alsoTo: pilot);
+                if ((prevGroundFlags & 0x20) == 0 && (curGroundFlags & 0x20) != 0)
+                    BroadcastEvent(v, VehicleEventKind.Horn, v.Pilot, 1f, alsoTo: pilot);
 
                 if (trailer != null)
                 {

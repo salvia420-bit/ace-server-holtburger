@@ -1748,7 +1748,7 @@ namespace ACE.Server.Physics
 
         public static int GetBlockDist(uint a, uint b)
         {
-            if (((a >> 15) & 1u) != ((b >> 15) & 1u))
+            if (LandDefs.IsDericostCell(a) != LandDefs.IsDericostCell(b))
                 return 1000;
 
             var lbx_a = a >> 24;

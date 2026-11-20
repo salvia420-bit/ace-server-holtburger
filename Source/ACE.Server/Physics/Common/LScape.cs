@@ -53,15 +53,19 @@ namespace ACE.Server.Physics.Common
         /// <param name="blockCellID">Any landblock + cell ID within the landblock</param>
         public static Landblock get_landblock(uint blockCellID)
         {
+            var isDericost = LandDefs.IsDericostCell(blockCellID);
             if (PhysicsEngine.Instance != null && PhysicsEngine.Instance.Server)
             {
-                var lbid = new LandblockId(blockCellID & 0xFFFF8000u);
+                var lbid = new LandblockId(blockCellID & (isDericost ? 0xFFFF8000u : 0xFFFF0000u));
                 var lbmLandblock = LandblockManager.GetLandblock(lbid, false, false);
 
                 return lbmLandblock.PhysicsLandblock;
             }
 
-            var landblockID = (blockCellID & 0xFFFF8000u) | 0x7FFFu;
+            var datLandblockID = (blockCellID & 0xFFFF0000u) | (uint)LandDefs.BlockCellID;
+            var landblockID = (blockCellID & 0xFFFFu) == (uint)LandDefs.BlockCellID
+                ? datLandblockID
+                : (blockCellID & 0xFFFF0000u) | (isDericost ? (uint)LandDefs.BlockCellID : 0x7FFFu);
 
             // client implementation
             /*if (Landblocks == null || Landblocks.Count == 0)
@@ -92,7 +96,7 @@ namespace ACE.Server.Physics.Common
                     return landblock;
 
                 // if not, load into cache
-                landblock = new Landblock(DBObj.GetCellLandblock(landblockID));
+                landblock = new Landblock(DBObj.GetCellLandblock(datLandblockID));
                 if (Landblocks.TryAdd(landblockID, landblock))
                     landblock.PostInit();
                 else

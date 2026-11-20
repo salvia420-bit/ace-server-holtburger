@@ -117,6 +117,13 @@ namespace ACE.Server.Physics.Common
                 LandHeightTable = DatManager.PortalDat.RegionDesc.LandDefs.LandHeightTable;
         }
 
+        public static bool IsDericostCell(uint blockCellID)
+        {
+            return (blockCellID & 0xFFFFu) != BlockCellID
+                && (blockCellID & 0x7FFFu) < FirstEnvCellID
+                && (blockCellID & 0x8000u) != 0;
+        }
+
         public static bool AdjustToOutside(Position pos)
         {
             return AdjustToOutside(ref pos.ObjCellID, ref pos.Frame.Origin);
@@ -124,7 +131,7 @@ namespace ACE.Server.Physics.Common
 
         public static bool AdjustToOutside(ref uint blockCellID, ref Vector3 loc)
         {
-            var continentBit = blockCellID & 0x8000u;
+            var continentBit = IsDericostCell(blockCellID) ? 0x8000u : 0u;
             var cellID = (uint)((blockCellID & 0xFFFF) == BlockCellID ? BlockCellID : (blockCellID & 0x7FFF));
 
             if (cell_in_range(cellID))

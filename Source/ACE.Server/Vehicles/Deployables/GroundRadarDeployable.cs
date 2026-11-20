@@ -59,6 +59,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
+            if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
             if (!IsPowered)
             {
                 lock (_contactsLock) { _latestContacts.Clear(); }

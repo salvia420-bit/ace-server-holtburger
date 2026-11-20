@@ -75,6 +75,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void AdvanceRise(float dt)
         {
+            if (!float.IsFinite(dt) || dt <= 0.0f) return;
             ElevationM = Math.Min(TargetElevationM, ElevationM + (TargetElevationM / RiseDurationS) * dt);
         }
 
@@ -115,6 +116,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
+            if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
             if (!IsPowered) return;
 
             if (ReloadTimerS > 0.0f)

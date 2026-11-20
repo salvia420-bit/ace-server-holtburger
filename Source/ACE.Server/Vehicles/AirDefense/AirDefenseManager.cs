@@ -144,6 +144,8 @@ namespace ACE.Server.Vehicles.AirDefense
 
         public static void Tick(double elapsedSeconds)
         {
+            if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
+
             _stateBroadcastTimer += elapsedSeconds;
             bool broadcastState = _stateBroadcastTimer >= 1.0;
             if (broadcastState) _stateBroadcastTimer = 0.0;

@@ -388,7 +388,7 @@ namespace ACE.Server.Vehicles.Deployables
             if (DoorState == ContainerDoorState.Closed || DoorState == ContainerDoorState.Open)
                 return;
 
-            if (double.IsNaN(elapsedSeconds) || elapsedSeconds <= 0.0)
+            if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0)
                 return;
 
             float delta = (float)(elapsedSeconds / (double)DoorAnimationDurationSec);

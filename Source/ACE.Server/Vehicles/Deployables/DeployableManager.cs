@@ -246,6 +246,8 @@ namespace ACE.Server.Vehicles.Deployables
 
         public static void Tick(double elapsedSeconds)
         {
+            if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
+
             // 1. Tick all MicroGrids
             List<MicroGrid> activeGrids;
             lock (_gridLock)

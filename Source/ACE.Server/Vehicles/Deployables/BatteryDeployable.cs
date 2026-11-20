@@ -63,11 +63,13 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void Charge(float joules)
         {
+            if (!float.IsFinite(joules) || joules <= 0.0f) return;
             CapacitorJoules = Math.Clamp(CapacitorJoules + joules, 0.0f, MaxCapacityJoules);
         }
 
         public bool TryDischarge(float joules)
         {
+            if (!float.IsFinite(joules) || joules < 0.0f) return false;
             if (CapacitorJoules >= joules)
             {
                 CapacitorJoules -= joules;

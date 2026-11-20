@@ -194,6 +194,7 @@ namespace ACE.Server.Vehicles
 
         public static void Tick(double elapsed)
         {
+            if (!double.IsFinite(elapsed) || elapsed <= 0.0) return;
             AirDefense.AirDefenseManager.Tick(elapsed);
             Deployables.DeployableManager.Tick(elapsed);
         }
@@ -206,7 +207,8 @@ namespace ACE.Server.Vehicles
             var now = clock.Elapsed.TotalSeconds;
             var elapsed = now - lastTickSeconds;
             lastTickSeconds = now;
-            if (elapsed > 5.0) elapsed = 5.0;
+            if (!double.IsFinite(elapsed) || elapsed < 0.0) elapsed = 0.0;
+            else if (elapsed > 5.0) elapsed = 5.0;
 
             AirDefense.AirDefenseManager.Tick(elapsed);
             Deployables.DeployableManager.Tick(elapsed);

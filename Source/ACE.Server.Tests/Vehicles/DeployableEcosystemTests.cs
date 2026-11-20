@@ -2589,6 +2589,449 @@ namespace ACE.Server.Tests.Vehicles
             Assert.AreEqual(PowerGeneratorDeployable.OutputPowerWatts, pg.PowerWatts);
         }
 
+        [TestMethod]
+        public void MissileTurret_Tick_And_AdvanceRise_IgnoreNonPositiveAndNonFiniteDt()
+        {
+            double x = 1000.0, y = 2000.0, z = 40.0;
+            var grid = new MicroGrid(new Vector3((float)x, (float)y, (float)z));
+            var sam = new MissileTurretDeployable(MissileTurretDeployable.BuildWeenie(), new ObjectGuid(0x7500E501u))
+            {
+                Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                OnlineFlags = DeployableOnlineFlags.Active | DeployableOnlineFlags.Powered,
+            };
+            grid.Register(sam);
+
+            var sensor = new AirDefenseSensor(0x7500E500u, new Vector3((float)x, (float)y, (float)z));
+            sensor.ProcessSweep(new[]
+            {
+                new AirTrackCandidate
+                {
+                    VehicleGuid = 0x7500E599u,
+                    Standing = IffStanding.Hostile,
+                    WorldPos = new Vector3((float)x + 200f, (float)y, (float)z + 160f),
+                    WorldVel = Vector3.Zero,
+                    RangeM = 200f,
+                    BearingRad = 0f,
+                    AltitudeAglM = 160f,
+                }
+            }, DateTime.UtcNow);
+            AirDefenseRegistry.RegisterSensor(sensor);
+
+            try
+            {
+                foreach (float bad in new[] { 0.0f, -5.0f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+                {
+                    sam.AdvanceRise(bad);
+                    Assert.AreEqual(0.0f, sam.ElevationM, 1e-6f, $"AdvanceRise({bad}) must not mutate ElevationM");
+                }
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    sam.Tick(bad);
+                    Assert.AreEqual(0.0f, sam.ElevationM, 1e-6f, $"Pre-fire Tick({bad}) must not raise turret");
+                    Assert.AreEqual(MissileTurretDeployable.MaxAmmo, sam.AmmoRemaining);
+                    Assert.AreEqual(0.0f, sam.ReloadTimerS, 1e-6f);
+                }
+
+                sam.Tick(0.4);
+                Assert.AreEqual(MissileTurretDeployable.TargetElevationM, sam.ElevationM, 1e-5f);
+                Assert.AreEqual((ushort)0, sam.AmmoRemaining);
+                Assert.AreEqual(MissileTurretDeployable.ReloadDurationS, sam.ReloadTimerS, 1e-5f);
+                Assert.IsTrue(sam.IsReloading);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    sam.Tick(bad);
+                    Assert.AreEqual(MissileTurretDeployable.ReloadDurationS, sam.ReloadTimerS, 1e-5f, $"Reload Tick({bad}) must be ignored");
+                    Assert.AreEqual((ushort)0, sam.AmmoRemaining);
+                    Assert.IsTrue(sam.IsReloading);
+                }
+
+                sam.Tick(6.0);
+                Assert.AreEqual(6.0f, sam.ReloadTimerS, 1e-4f, "ReloadTimerS must still advance normally after invalid ticks");
+                AirDefenseRegistry.Clear();
+                sam.Tick(6.0);
+                Assert.AreEqual(0.0f, sam.ReloadTimerS, 1e-5f);
+                Assert.AreEqual(MissileTurretDeployable.MaxAmmo, sam.AmmoRemaining);
+                Assert.IsFalse(sam.IsReloading);
+            }
+            finally
+            {
+                AirDefenseRegistry.Clear();
+            }
+        }
+
+        [TestMethod]
+        public void LaserTurret_Tick_IgnoresNonPositiveAndNonFiniteElapsedSeconds()
+        {
+            double x = 1000.0, y = 2000.0, z = 40.0;
+            var grid = new MicroGrid(new Vector3((float)x, (float)y, (float)z));
+            var bat = new BatteryDeployable(BatteryDeployable.BuildWeenie(), new ObjectGuid(0x7500E511u))
+            {
+                Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                CapacitorJoules = 600000.0f,
+            };
+            var laser = new LaserTurretDeployable(LaserTurretDeployable.BuildWeenie(), new ObjectGuid(0x7500E512u))
+            {
+                Location = Vehicle.ToPosition(x + 1.0, y, z, Quaternion.Identity),
+                OnlineFlags = DeployableOnlineFlags.Active | DeployableOnlineFlags.Powered,
+            };
+            grid.Register(bat);
+            grid.Register(laser);
+
+            var sensor = new AirDefenseSensor(0x7500E510u, new Vector3((float)x, (float)y, (float)z));
+            sensor.ProcessSweep(new[]
+            {
+                new AirTrackCandidate
+                {
+                    VehicleGuid = 0x7500E598u,
+                    Standing = IffStanding.Hostile,
+                    WorldPos = new Vector3((float)x + 200f, (float)y, (float)z + 60f),
+                    WorldVel = Vector3.Zero,
+                    RangeM = 200f,
+                    BearingRad = 0f,
+                    AltitudeAglM = 60f,
+                }
+            }, DateTime.UtcNow);
+            AirDefenseRegistry.RegisterSensor(sensor);
+
+            try
+            {
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    laser.Tick(bad);
+                    Assert.AreEqual(600000.0f, bat.CapacitorJoules, 1e-4f, $"LaserTurret Tick({bad}) must not fire");
+                }
+
+                laser.Tick(0.1);
+                Assert.AreEqual(480000.0f, bat.CapacitorJoules, 1e-4f, "First valid tick must fire 120 kJ shot");
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    laser.Tick(bad);
+                }
+                laser.Tick(0.5);
+                Assert.AreEqual(480000.0f, bat.CapacitorJoules, 1e-4f, "Invalid ticks must not bypass 2.0s laser cooldown");
+
+                laser.Tick(1.6); // clears remaining 1.5s cooldown and returns
+                laser.Tick(0.1); // fires second shot if cooldown wasn't extended/bricked by -5.0 / -Infinity
+                Assert.AreEqual(360000.0f, bat.CapacitorJoules, 1e-4f, "Cooldown must expire normally after valid elapsed time");
+            }
+            finally
+            {
+                AirDefenseRegistry.Clear();
+            }
+        }
+
+        [TestMethod]
+        public void MortarTurret_Tick_IgnoresNonPositiveAndNonFiniteElapsedSeconds()
+        {
+            double x = 3550.0, y = 4550.0, z = 40.0;
+            var prevOverride = DeployableManager.EnterWorldOverrideForTesting;
+            DeployableManager.Clear();
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+
+            var deployer = CreateTestPlayer(0x5000E521u, x, y, z, monarchId: 100u);
+            var foreignPlayer = CreateTestPlayer(0x5000E522u, x + 100.0, y, z, monarchId: 200u);
+
+            var lockField = typeof(ACE.Server.Managers.PlayerManager).GetField("playersLock", BindingFlags.Static | BindingFlags.NonPublic);
+            var dictField = typeof(ACE.Server.Managers.PlayerManager).GetField("onlinePlayers", BindingFlags.Static | BindingFlags.NonPublic);
+            var rwLock = (System.Threading.ReaderWriterLockSlim)lockField?.GetValue(null);
+            var onlineDict = (Dictionary<uint, Player>)dictField?.GetValue(null);
+            void RegPlayer(Player p) { rwLock.EnterWriteLock(); try { onlineDict[p.Guid.Full] = p; } finally { rwLock.ExitWriteLock(); } }
+            void UnregPlayer(uint g) { rwLock.EnterWriteLock(); try { onlineDict.Remove(g); } finally { rwLock.ExitWriteLock(); } }
+
+            RegPlayer(deployer);
+            RegPlayer(foreignPlayer);
+
+            try
+            {
+                var flux = new FluxPodDeployable(FluxPodDeployable.BuildWeenie(), new ObjectGuid(0x7500E521u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                };
+                flux.Grid.Center = flux.GlobalPosition;
+                DeployableManager.RegisterGrid(flux.Grid);
+                DeployableManager.Register(flux);
+
+                var gen = new PowerGeneratorDeployable(PowerGeneratorDeployable.BuildWeenie(), new ObjectGuid(0x7500E522u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x + 1.0, y, z, Quaternion.Identity),
+                    FuelSecondsRemaining = 120.0,
+                };
+                flux.Grid.Register(gen);
+                DeployableManager.Register(gen);
+
+                var radar = new GroundRadarDeployable(GroundRadarDeployable.BuildWeenie(), new ObjectGuid(0x7500E523u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x + 2.0, y, z, Quaternion.Identity),
+                    TargetMonsters = false,
+                };
+                flux.Grid.Register(radar);
+                DeployableManager.Register(radar);
+
+                DeployableManager.Tick(0.6);
+                Assert.IsTrue(radar.IsPowered);
+                Assert.AreEqual(1, radar.ContactCount);
+
+                var mortar = new MortarTurretDeployable(MortarTurretDeployable.BuildWeenie(), new ObjectGuid(0x7500E524u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x + 3.0, y, z, Quaternion.Identity),
+                    OnlineFlags = DeployableOnlineFlags.Active | DeployableOnlineFlags.Powered,
+                };
+                flux.Grid.Register(mortar);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    mortar.Tick(bad);
+                    Assert.AreEqual(0.0f, mortar.PitchRad, 1e-6f, $"MortarTurret Tick({bad}) must not fire");
+                }
+
+                mortar.Tick(0.1);
+                Assert.AreEqual((float)(Math.PI / 4.0), mortar.PitchRad, 1e-5f, "Valid tick must fire mortar");
+                mortar.PitchRad = 0.0f;
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    mortar.Tick(bad);
+                }
+                mortar.Tick(1.0);
+                Assert.AreEqual(0.0f, mortar.PitchRad, 1e-6f, "Invalid ticks must not bypass 6.0s mortar cooldown");
+
+                mortar.Tick(5.1); // clears remaining 5.0s cooldown and returns
+                mortar.Tick(0.1); // fires second mortar round
+                Assert.AreEqual((float)(Math.PI / 4.0), mortar.PitchRad, 1e-5f, "Mortar cooldown must expire normally after valid elapsed time");
+            }
+            finally
+            {
+                UnregPlayer(deployer.Guid.Full);
+                UnregPlayer(foreignPlayer.Guid.Full);
+                DeployableManager.Clear();
+                DeployableManager.EnterWorldOverrideForTesting = prevOverride;
+            }
+        }
+
+        [TestMethod]
+        public void GroundRadar_Tick_IgnoresNonPositiveAndNonFiniteElapsedSeconds()
+        {
+            double x = 3600.0, y = 4600.0, z = 40.0;
+            var deployer = CreateTestPlayer(0x5000E531u, x, y, z, monarchId: 100u);
+            var foreignPlayer = CreateTestPlayer(0x5000E532u, x + 100.0, y, z, monarchId: 200u);
+
+            var lockField = typeof(ACE.Server.Managers.PlayerManager).GetField("playersLock", BindingFlags.Static | BindingFlags.NonPublic);
+            var dictField = typeof(ACE.Server.Managers.PlayerManager).GetField("onlinePlayers", BindingFlags.Static | BindingFlags.NonPublic);
+            var rwLock = (System.Threading.ReaderWriterLockSlim)lockField?.GetValue(null);
+            var onlineDict = (Dictionary<uint, Player>)dictField?.GetValue(null);
+            void RegPlayer(Player p) { rwLock.EnterWriteLock(); try { onlineDict[p.Guid.Full] = p; } finally { rwLock.ExitWriteLock(); } }
+            void UnregPlayer(uint g) { rwLock.EnterWriteLock(); try { onlineDict.Remove(g); } finally { rwLock.ExitWriteLock(); } }
+
+            RegPlayer(deployer);
+            RegPlayer(foreignPlayer);
+
+            try
+            {
+                var grid = new MicroGrid(new Vector3((float)x, (float)y, (float)z));
+                var radar = new GroundRadarDeployable(GroundRadarDeployable.BuildWeenie(), new ObjectGuid(0x7500E533u), null, deployer)
+                {
+                    Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                    OnlineFlags = DeployableOnlineFlags.Active | DeployableOnlineFlags.Powered,
+                };
+                grid.Register(radar);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    radar.Tick(bad);
+                    Assert.AreEqual(0.0f, radar.SweepAngleDeg, 1e-6f, $"GroundRadar Tick({bad}) must not change SweepAngleDeg");
+                    Assert.AreEqual(0.0f, radar.YawRad, 1e-6f);
+                    Assert.AreEqual(0, radar.ContactCount, $"GroundRadar Tick({bad}) must not trigger scan");
+                }
+
+                radar.Tick(0.4);
+                Assert.AreEqual(72.0f, radar.SweepAngleDeg, 1e-3f);
+                Assert.AreEqual(0, radar.ContactCount);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    radar.Tick(bad);
+                    Assert.AreEqual(72.0f, radar.SweepAngleDeg, 1e-3f, $"GroundRadar Tick({bad}) must preserve SweepAngleDeg");
+                    Assert.AreEqual(0, radar.ContactCount);
+                }
+
+                radar.Tick(0.15);
+                Assert.AreEqual(99.0f, radar.SweepAngleDeg, 1e-3f);
+                Assert.AreEqual(1, radar.ContactCount, "Scan timer must reach 0.5s normally after invalid ticks");
+            }
+            finally
+            {
+                UnregPlayer(deployer.Guid.Full);
+                UnregPlayer(foreignPlayer.Guid.Full);
+            }
+        }
+
+        [TestMethod]
+        public void DeployableManager_And_AirDefenseManager_Tick_IgnoreNonPositiveAndNonFiniteElapsedSeconds()
+        {
+            double x = 3650.0, y = 4650.0, z = 40.0;
+            var prevOverride = DeployableManager.EnterWorldOverrideForTesting;
+            DeployableManager.Clear();
+            AirDefenseManager.ClearStations();
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+
+            try
+            {
+                var flux = new FluxPodDeployable(FluxPodDeployable.BuildWeenie(), new ObjectGuid(0x7500E541u))
+                {
+                    Location = Vehicle.ToPosition(x, y, z, Quaternion.Identity),
+                };
+                flux.Grid.Center = flux.GlobalPosition;
+                DeployableManager.RegisterGrid(flux.Grid);
+                DeployableManager.Register(flux);
+
+                var gen = new PowerGeneratorDeployable(PowerGeneratorDeployable.BuildWeenie(), new ObjectGuid(0x7500E542u))
+                {
+                    Location = Vehicle.ToPosition(x + 1.0, y, z, Quaternion.Identity),
+                    FuelSecondsRemaining = 100.0,
+                };
+                flux.Grid.Register(gen);
+                DeployableManager.Register(gen);
+
+                var radar = new GroundRadarDeployable(GroundRadarDeployable.BuildWeenie(), new ObjectGuid(0x7500E543u))
+                {
+                    Location = Vehicle.ToPosition(x + 2.0, y, z, Quaternion.Identity),
+                };
+                flux.Grid.Register(radar);
+                DeployableManager.Register(radar);
+
+                var station = new RadarStation(RadarStation.BuildWeenie(null, null), new ObjectGuid(0x7500E544u), null, null)
+                {
+                    Location = Vehicle.ToPosition(x + 3.0, y, z, Quaternion.Identity),
+                    IsActive = true,
+                };
+                AirDefenseManager.RegisterStation(station);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    DeployableManager.Tick(bad);
+                    AirDefenseManager.Tick(bad);
+                    VehicleManager.Tick(bad);
+                    Assert.AreEqual(100.0, gen.FuelSecondsRemaining, 1e-9, $"Invalid dt ({bad}) must not alter generator fuel");
+                    Assert.AreEqual(0.0f, radar.SweepAngleDeg, 1e-6f, $"Invalid dt ({bad}) must not rotate GroundRadar");
+                    Assert.AreEqual(0.0, station.SweepTimer, 1e-9, $"Invalid dt ({bad}) must not alter RadarStation.SweepTimer");
+                    Assert.AreEqual(DateTime.MinValue, station.LastScanUtc);
+                }
+
+                VehicleManager.Tick(0.5);
+                Assert.AreEqual(99.5, gen.FuelSecondsRemaining, 1e-9);
+                Assert.AreEqual(90.0f, radar.SweepAngleDeg, 1e-3f);
+                Assert.AreEqual(0.5, station.SweepTimer, 1e-9);
+                Assert.AreEqual(DateTime.MinValue, station.LastScanUtc);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    DeployableManager.Tick(bad);
+                    AirDefenseManager.Tick(bad);
+                    VehicleManager.Tick(bad);
+                    Assert.AreEqual(99.5, gen.FuelSecondsRemaining, 1e-9);
+                    Assert.AreEqual(90.0f, radar.SweepAngleDeg, 1e-3f);
+                    Assert.AreEqual(0.5, station.SweepTimer, 1e-9);
+                    Assert.AreEqual(DateTime.MinValue, station.LastScanUtc);
+                }
+
+                VehicleManager.Tick(0.6);
+                Assert.AreEqual(98.9, gen.FuelSecondsRemaining, 1e-9);
+                Assert.AreEqual(198.0f, radar.SweepAngleDeg, 1e-3f);
+                Assert.IsTrue(station.LastScanUtc > DateTime.MinValue, "RadarStation sweep must fire normally once SweepTimer >= 1.0s");
+            }
+            finally
+            {
+                AirDefenseManager.ClearStations();
+                DeployableManager.Clear();
+                DeployableManager.EnterWorldOverrideForTesting = prevOverride;
+            }
+        }
+
+        [TestMethod]
+        public void IsoContainerDeployable_Tick_IgnoresInfiniteElapsedSeconds()
+        {
+            var container = new IsoContainerDeployable(IsoContainerDeployable.Wcid20ft, new Vector3(1000f, 2000f, 40f));
+            container.ToggleDoors();
+            Assert.AreEqual(ACE.Server.Vehicles.Deployables.ContainerDoorState.Opening, container.DoorState);
+
+            container.Tick(0.6);
+            Assert.AreEqual(0.5f, container.DoorProgress, 1e-4f);
+            Assert.AreEqual(ACE.Server.Vehicles.Deployables.ContainerDoorState.Opening, container.DoorState);
+
+            foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+            {
+                container.Tick(bad);
+                Assert.AreEqual(0.5f, container.DoorProgress, 1e-4f, $"IsoContainer Tick({bad}) must not snap or poison DoorProgress");
+                Assert.AreEqual(ACE.Server.Vehicles.Deployables.ContainerDoorState.Opening, container.DoorState);
+            }
+        }
+
+        [TestMethod]
+        public void SemiTrailerDeployable_Tick_IgnoresNonPositiveAndNonFiniteElapsedSeconds()
+        {
+            const int lbX = 14, lbY = 14;
+            uint gridKey = ((uint)lbX << 24) | ((uint)lbY << 16);
+            var gridsField = typeof(VehicleTerrain).GetField("grids", BindingFlags.Static | BindingFlags.NonPublic);
+            var grids = (System.Collections.Concurrent.ConcurrentDictionary<uint, LandblockGrid>)gridsField?.GetValue(null);
+            bool hadPrev = grids.TryGetValue(gridKey, out var prevGrid);
+
+            try
+            {
+                var flat40 = new float[81];
+                Array.Fill(flat40, 40.0f);
+                grids[gridKey] = new LandblockGrid { Heights = flat40 };
+
+                double gx = lbX * 192.0 + 60.0;
+                double gy = lbY * 192.0 + 60.0;
+                var sl = new SemiTrailerDeployable(SemiTrailerDeployable.WcidSidelifter40, new Vector3((float)gx, (float)gy, 40.0f));
+                Assert.IsTrue(sl.TryDeployOutriggers(1, out var reason, null), reason ?? "TryDeployOutriggers failed");
+                Assert.AreEqual(SideliftPhase.OutriggersDeploying, sl.SideliftPhase);
+                Assert.AreEqual(0.0f, sl.SideliftProgress, 1e-6f);
+
+                foreach (double bad in new[] { 0.0, -5.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                {
+                    sl.Tick(bad);
+                    Assert.AreEqual(0.0f, sl.SideliftProgress, 1e-6f, $"SemiTrailer Tick({bad}) must not advance SideliftProgress");
+                    Assert.AreEqual(0.0f, sl.OutriggerProgress, 1e-6f);
+                    Assert.AreEqual(SideliftPhase.OutriggersDeploying, sl.SideliftPhase);
+                }
+            }
+            finally
+            {
+                if (hadPrev) grids[gridKey] = prevGrid;
+                else grids.TryRemove(gridKey, out _);
+            }
+        }
+
+        [TestMethod]
+        public void BatteryDeployable_Charge_And_TryDischarge_RejectNonFiniteAndNegative()
+        {
+            var bat = new BatteryDeployable(BatteryDeployable.BuildWeenie(), new ObjectGuid(0x7500E561u))
+            {
+                CapacitorJoules = 1000.0f,
+            };
+
+            foreach (float bad in new[] { 0.0f, -500.0f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                bat.Charge(bad);
+                Assert.AreEqual(1000.0f, bat.CapacitorJoules, 1e-4f, $"Charge({bad}) must be ignored");
+            }
+
+            foreach (float bad in new[] { -100.0f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                Assert.IsFalse(bat.TryDischarge(bad), $"TryDischarge({bad}) must return false");
+                Assert.AreEqual(1000.0f, bat.CapacitorJoules, 1e-4f, $"TryDischarge({bad}) must not mutate CapacitorJoules");
+            }
+
+            bat.Charge(500.0f);
+            Assert.AreEqual(1500.0f, bat.CapacitorJoules, 1e-4f);
+            Assert.IsTrue(bat.TryDischarge(250.0f));
+            Assert.AreEqual(1250.0f, bat.CapacitorJoules, 1e-4f);
+        }
+
         #endregion
     }
 }

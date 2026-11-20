@@ -27,7 +27,23 @@ namespace ACE.Server.Vehicles.AirDefense
         public uint DeployerFellowshipId { get; }
         public string DeployerMonarchName { get; }
 
-        public bool IsActive { get; set; } = true;
+        private bool _isActive = true;
+        public bool IsActive
+        {
+            get => _isActive;
+            set
+            {
+                _isActive = value;
+                if (Sensor != null)
+                {
+                    Sensor.IsActive = value;
+                    if (!value)
+                        Sensor.ClearTracks();
+                }
+                if (!value)
+                    SweepTimer = 0.0;
+            }
+        }
         public DateTime DeployedUtc { get; } = DateTime.UtcNow;
         public DateTime LastScanUtc { get; set; } = DateTime.MinValue;
         public double SweepTimer { get; set; } = 0.0;

@@ -160,7 +160,18 @@ namespace ACE.Server.Vehicles.AirDefense
                     station.BroadcastState();
 
                 if (!station.IsActive)
+                {
+                    if (station.Sensor != null && (station.Sensor.IsActive || station.Sensor.ActiveTrackCount > 0))
+                    {
+                        station.Sensor.IsActive = false;
+                        station.Sensor.ClearTracks();
+                        station.BroadcastContacts(Array.Empty<AirTrack>());
+                    }
                     continue;
+                }
+
+                if (station.Sensor != null && !station.Sensor.IsActive)
+                    station.Sensor.IsActive = true;
 
                 station.SweepTimer += elapsedSeconds;
                 if (station.SweepTimer >= SweepIntervalSeconds)

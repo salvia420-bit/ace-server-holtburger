@@ -539,7 +539,7 @@ namespace ACE.Server.Vehicles
 
         public static (double x, double y, double z) ToGlobal(Position p)
         {
-            var continent = (p.Cell >> 15) & 1u;
+            var continent = Physics.Common.LandDefs.IsDericostCell(p.Cell) ? 1u : 0u;
             var x = ((p.Cell >> 24) & 0xFF) * 192.0 + p.PositionX;
             var y = (continent == 1u ? DericostYOffset : 0.0) + ((p.Cell >> 16) & 0xFF) * 192.0 + p.PositionY;
             return (x, y, p.PositionZ);

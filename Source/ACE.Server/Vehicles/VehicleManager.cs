@@ -85,7 +85,7 @@ namespace ACE.Server.Vehicles
         /// <summary>Body placement bounds: landblocks 1..253 (the edge rows cannot load their adjacents).</summary>
         public const double BodyEdgeMin = 192.0 + 1.0, BodyEdgeMax = 254.0 * 192.0 - 1.0;
 
-        public static bool IsDericostCell(uint cell) => ((cell >> 15) & 1u) != 0;
+        public static bool IsDericostCell(uint cell) => Physics.Common.LandDefs.IsDericostCell(cell);
 
         public static double ClampBodyX(double gx) => Math.Clamp(gx, BodyEdgeMin, BodyEdgeMax);
 
@@ -739,7 +739,7 @@ namespace ACE.Server.Vehicles
         {
             if (v.State.Y >= LandblockManager.OceanCorridorYMin && v.State.Y < LandblockManager.OceanCorridorYMax)
                 return;
-            var continent = (int)((pos.Cell >> 15) & 1);
+            var continent = IsDericostCell(pos.Cell) ? 1 : 0;
             var id = new LandblockId(pos.Cell);
             var lbx = id.LandblockX;
             var lby = id.LandblockY;
@@ -827,7 +827,7 @@ namespace ACE.Server.Vehicles
         static void Relocate(WorldObject wo, Vehicle v)
         {
             var wasLoaded = LandblockManager.IsLoaded(wo.Location.LandblockId);
-            var continent = (int)((wo.Location.Cell >> 15) & 1);
+            var continent = IsDericostCell(wo.Location.Cell) ? 1 : 0;
             var lbx = wo.Location.LandblockId.LandblockX;
             var lby = wo.Location.LandblockId.LandblockY;
             var loadAdj = !InHighBand(v);
@@ -2071,6 +2071,11 @@ namespace ACE.Server.Vehicles
                             return false;
                         }
                         radar.IsActive = !radar.IsActive;
+                        if (!radar.IsActive)
+                        {
+                            radar.Sensor?.ClearTracks();
+                            radar.BroadcastContacts(Array.Empty<AirDefense.AirTrack>());
+                        }
                         radar.BroadcastState();
                         return true;
                     }

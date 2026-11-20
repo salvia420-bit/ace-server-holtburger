@@ -55,8 +55,9 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.IsTrue(derethDungeon.Indoors, $"Dereth dungeon cell 0x{cell:X4} must be indoor");
                 Assert.AreEqual((byte)0, derethDungeon.Continent);
 
-                Assert.IsTrue(dericostDungeon.Indoors, $"Dericost dungeon cell 0x{cell:X4} must be indoor");
-                Assert.AreEqual((byte)1, dericostDungeon.Continent);
+                // Bit-15 indoor EnvCells (0x8100..0xFFFE) are Dereth dungeon cells (Dericost has no dungeons; bit 15 is only continent on outdoor cells < 0x100).
+                Assert.IsTrue(dericostDungeon.Indoors, $"High-bit Dereth dungeon cell 0x{0x8000 | cell:X4} must be indoor");
+                Assert.AreEqual((byte)0, dericostDungeon.Continent);
             }
         }
 

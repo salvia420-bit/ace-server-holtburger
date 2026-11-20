@@ -115,6 +115,9 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void Tick(float deltaSeconds)
         {
+            if (deltaSeconds <= 0f || float.IsNaN(deltaSeconds) || float.IsInfinity(deltaSeconds))
+                return;
+
             bool podActive = Pod == null || (!Pod.IsDestroyed && !Pod.IsPacked && Pod.IsActive && !Pod.IsStowed);
             if (podActive && Pod != null && Pod.Location != null)
                 Center = Pod.GlobalPosition;

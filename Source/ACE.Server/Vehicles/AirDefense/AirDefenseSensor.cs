@@ -73,6 +73,7 @@ namespace ACE.Server.Vehicles.AirDefense
     public interface IAirDefenseSensor
     {
         uint SensorGuid { get; }
+        bool IsActive { get; set; }
         Vector3 SensorPosition { get; set; }
         float MaxRangeM { get; }
         float MaxCeilingM { get; }
@@ -85,6 +86,7 @@ namespace ACE.Server.Vehicles.AirDefense
         AirTrack? GetNearestHostile(Vector3 fromPosition);
 
         void ProcessSweep(IReadOnlyList<AirTrackCandidate> candidates, DateTime nowUtc);
+        void ClearTracks();
         VehicleRadarContactsMsg CreateRadarContactsMsg(uint parentVehicleGuid);
 
         event Action<IAirDefenseSensor, AirTrack> TrackAcquired;
@@ -101,6 +103,7 @@ namespace ACE.Server.Vehicles.AirDefense
         private readonly object lockObj = new object();
 
         public uint SensorGuid { get; set; }
+        public bool IsActive { get; set; } = true;
         public Vector3 SensorPosition { get; set; }
         public float MaxRangeM { get; set; } = 32187.0f;
         public float MaxCeilingM { get; set; } = 1550.0f;
@@ -224,6 +227,7 @@ namespace ACE.Server.Vehicles.AirDefense
 
         public AirTrack? GetNearestHostile(Vector3 fromPosition)
         {
+            if (!IsActive) return null;
             lock (lockObj)
             {
                 AirTrack? best = null;
@@ -243,6 +247,18 @@ namespace ACE.Server.Vehicles.AirDefense
                 }
                 return best;
             }
+        }
+
+        public void ClearTracks()
+        {
+            List<uint> lost;
+            lock (lockObj)
+            {
+                if (tracks.Count == 0) return;
+                lost = tracks.Keys.ToList();
+                tracks.Clear();
+            }
+            foreach (var g in lost) TrackLost?.Invoke(this, g);
         }
 
         public VehicleRadarContactsMsg CreateRadarContactsMsg(uint parentVehicleGuid)
@@ -303,6 +319,7 @@ namespace ACE.Server.Vehicles.AirDefense
 
             foreach (var sensor in sensors.Values)
             {
+                if (!sensor.IsActive) continue;
                 var hostile = sensor.GetNearestHostile(fromPos);
                 if (hostile.HasValue)
                 {

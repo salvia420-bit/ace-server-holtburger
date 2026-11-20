@@ -44,7 +44,7 @@ namespace ACE.Entity
 
         public byte LandblockY => (byte)((Raw >> 16) & 0xFF);
 
-        public byte Continent => (byte)((Raw >> 15) & 1);
+        public byte Continent => (Raw & 0xFFFFu) != 0xFFFFu && (Raw & 0x7FFFu) < 0x100u && (Raw & 0x8000u) != 0 ? (byte)1 : (byte)0;
 
         /// <summary>
         /// This is only used to calculate LandcellX and LandcellY - it has no other function.
@@ -125,7 +125,7 @@ namespace ACE.Entity
 
         public override int GetHashCode()
         {
-            return (int)(Raw & 0xFFFF8000);
+            return (int)((Raw & 0xFFFF0000u) | ((uint)Continent << 15));
         }
 
         public override string ToString()

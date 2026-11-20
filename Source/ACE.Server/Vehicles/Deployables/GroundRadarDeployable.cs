@@ -142,14 +142,16 @@ namespace ACE.Server.Vehicles.Deployables
                 policy);
         }
 
-        private static bool IsPlayerDeadSafe(Player player)
+        private static bool IsPlayerDeadSafe(Player player) => IsCreatureDeadSafe(player);
+
+        private static bool IsCreatureDeadSafe(Creature creature)
         {
-            if (player == null) return true;
+            if (creature == null) return true;
             try
             {
-                return player.Vitals != null
-                    && player.Vitals.ContainsKey(PropertyAttribute2nd.MaxHealth)
-                    && player.IsDead;
+                return creature.Vitals != null
+                    && creature.Vitals.ContainsKey(PropertyAttribute2nd.MaxHealth)
+                    && creature.IsDead;
             }
             catch { return false; }
         }
@@ -226,31 +228,37 @@ namespace ACE.Server.Vehicles.Deployables
                 }
             }
 
-            // 3. Scan monsters if enabled
+            // 3. Scan outdoor hostile monsters if enabled (exclude players, vendors, pets, passive/non-attackable NPCs)
             if (TargetMonsters && CurrentLandblock != null)
             {
                 foreach (var wo in CurrentLandblock.GetWorldObjectsForPhysicsHandling())
                 {
-                    if (wo is Creature c && c.IsAlive && c.Location != null)
+                    if (wo is not Creature c) continue;
+                    if (c is Player || c is Vendor || c is Pet || c is Cow || c is GamePiece) continue;
+                    if (c.WeenieType == ACE.Entity.Enum.WeenieType.Vendor
+                        || c.WeenieType == ACE.Entity.Enum.WeenieType.Pet
+                        || c.WeenieType == ACE.Entity.Enum.WeenieType.CombatPet)
+                        continue;
+                    if (!c.Attackable || c.IsNPC || c.Tolerance.HasFlag(ACE.Entity.Enum.Tolerance.NoAttack)) continue;
+                    if (c.IsDestroyed || c.Teleporting || c.Location == null || c.Location.Indoors || IsCreatureDeadSafe(c)) continue;
+
+                    var (cx, cy, cz) = Vehicle.ToGlobal(c.Location);
+                    var cPos = new Vector3((float)cx, (float)cy, (float)cz);
+                    float dist = Vector3.Distance(center, cPos);
+                    if (dist <= MaxRangeM)
                     {
-                        var (cx, cy, cz) = Vehicle.ToGlobal(c.Location);
-                        var cPos = new Vector3((float)cx, (float)cy, (float)cz);
-                        float dist = Vector3.Distance(center, cPos);
-                        if (dist <= MaxRangeM)
+                        contacts.Add(new GroundContactWire
                         {
-                            contacts.Add(new GroundContactWire
-                            {
-                                TargetGuid = c.Guid.Full,
-                                DxM = cPos.X - center.X,
-                                DyM = cPos.Y - center.Y,
-                                DzM = cPos.Z - center.Z,
-                                Kind = (byte)GroundContactKind.Monster,
-                                Standing = (byte)IffStanding.Hostile,
-                                HeadingU8 = 0,
-                                SpeedMpsU8 = 0,
-                                Flags = 0,
-                            });
-                        }
+                            TargetGuid = c.Guid.Full,
+                            DxM = cPos.X - center.X,
+                            DyM = cPos.Y - center.Y,
+                            DzM = cPos.Z - center.Z,
+                            Kind = (byte)GroundContactKind.Monster,
+                            Standing = (byte)IffStanding.Hostile,
+                            HeadingU8 = 0,
+                            SpeedMpsU8 = 0,
+                            Flags = 0,
+                        });
                     }
                 }
             }

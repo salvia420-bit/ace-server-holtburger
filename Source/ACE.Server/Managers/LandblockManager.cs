@@ -550,7 +550,7 @@ namespace ACE.Server.Managers
             NoteLockWait(tw, "IsLoaded", landblockId.Raw);
             try
             {
-                var continent = (int)((landblockId.Raw >> 15) & 1);
+                var continent = (int)landblockId.Continent;
                 var x = (int)((landblockId.Raw >> 24) & 0xFF);
                 var y = (int)landblockId.LandblockY;
                 if (x > 254 || y > 254) return false;
@@ -707,7 +707,7 @@ namespace ACE.Server.Managers
         public static Landblock GetLandblock(LandblockId landblockId, bool loadAdjacents, bool permaload = false)
         {
             Landblock landblock;
-            var continent = (int)((landblockId.Raw >> 15) & 1);
+            var continent = (int)landblockId.Continent;
             var x = (int)((landblockId.Raw >> 24) & 0xFF);
             var y = (int)landblockId.LandblockY;
 
@@ -864,7 +864,7 @@ namespace ACE.Server.Managers
 
             foreach (var adjacentID in adjacentIDs)
             {
-                var c = (int)((adjacentID.Raw >> 15) & 1);
+                var c = (int)adjacentID.Continent;
                 var ax = (int)((adjacentID.Raw >> 24) & 0xFF);
                 var ay = (int)adjacentID.LandblockY;
                 if (ax > 254 || ay > 254) continue;
@@ -920,7 +920,7 @@ namespace ACE.Server.Managers
         /// </summary>
         private static LandblockId? GetAdjacentID(LandblockId landblock, Adjacency adjacency)
         {
-            var continent = (int)((landblock.Raw >> 15) & 1);
+            var continent = (int)landblock.Continent;
             int lbx = (int)((landblock.Raw >> 24) & 0xFF);
             int lby = landblock.LandblockY;
 
@@ -1024,7 +1024,7 @@ namespace ACE.Server.Managers
                         // remove from list of managed landblocks
                         if (loadedLandblocks.Remove(landblock))
                         {
-                            var c = (int)((landblock.Id.Raw >> 15) & 1);
+                            var c = (int)landblock.Id.Continent;
                             var ux = (int)((landblock.Id.Raw >> 24) & 0xFF);
                             var uy = (int)landblock.Id.LandblockY;
                             if (ux <= 254 && uy <= 254)

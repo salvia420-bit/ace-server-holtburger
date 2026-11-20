@@ -63,6 +63,9 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
+            if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0)
+                return;
+
             if (FuelSecondsRemaining > 0.0 && !IsPacked && IsActive)
             {
                 FuelSecondsRemaining = Math.Max(0.0, FuelSecondsRemaining - elapsedSeconds);

@@ -2553,6 +2553,42 @@ namespace ACE.Server.Tests.Vehicles
             }
         }
 
+        [TestMethod]
+        public void PowerGenerator_Tick_IgnoresNonPositiveAndNonFiniteElapsedSeconds()
+        {
+            var pg = new PowerGeneratorDeployable(PowerGeneratorDeployable.BuildWeenie(), new ObjectGuid(0x7500E401u))
+            {
+                FuelSecondsRemaining = 100.0,
+                IsPacked = false,
+                IsActive = true,
+                IsStowed = false,
+            };
+
+            pg.Tick(0.0);
+            Assert.AreEqual(100.0, pg.FuelSecondsRemaining, 1e-9, "Zero dt must leave fuel unchanged");
+
+            pg.Tick(-5.0);
+            Assert.AreEqual(100.0, pg.FuelSecondsRemaining, 1e-9, "Negative dt must not add free fuel");
+
+            pg.Tick(double.NaN);
+            Assert.IsFalse(double.IsNaN(pg.FuelSecondsRemaining), "NaN dt must not poison FuelSecondsRemaining");
+            Assert.AreEqual(100.0, pg.FuelSecondsRemaining, 1e-9);
+
+            pg.Tick(double.PositiveInfinity);
+            Assert.AreEqual(100.0, pg.FuelSecondsRemaining, 1e-9, "PositiveInfinity dt must be ignored");
+
+            pg.Tick(double.NegativeInfinity);
+            Assert.AreEqual(100.0, pg.FuelSecondsRemaining, 1e-9, "NegativeInfinity dt must be ignored");
+            Assert.AreEqual(PowerGeneratorDeployable.OutputPowerWatts, pg.PowerWatts);
+
+            pg.AddFuel(1);
+            Assert.AreEqual(220.0, pg.FuelSecondsRemaining, 1e-9);
+
+            pg.Tick(20.0);
+            Assert.AreEqual(200.0, pg.FuelSecondsRemaining, 1e-9);
+            Assert.AreEqual(PowerGeneratorDeployable.OutputPowerWatts, pg.PowerWatts);
+        }
+
         #endregion
     }
 }

@@ -46,7 +46,26 @@ namespace ACE.Server.Vehicles.Deployables
         {
             if (Grid != null)
             {
-                DeployableManager.UnregisterGrid(Grid);
+                var grid = Grid;
+                foreach (var u in grid.Units)
+                {
+                    if (u == null || u == this)
+                        continue;
+
+                    grid.Unregister(u);
+                    if (u.Grid == grid)
+                        u.Grid = null;
+
+                    byte prevFlags = u.OnlineFlags;
+                    byte nextFlags = (byte)(prevFlags & ~(DeployableOnlineFlags.Powered | DeployableOnlineFlags.InFluxRange));
+                    if (nextFlags != prevFlags)
+                    {
+                        u.OnlineFlags = nextFlags;
+                        if (!fromLandblockUnload && !u.IsDestroyed)
+                            u.BroadcastState();
+                    }
+                }
+                DeployableManager.UnregisterGrid(grid);
             }
             base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
         }

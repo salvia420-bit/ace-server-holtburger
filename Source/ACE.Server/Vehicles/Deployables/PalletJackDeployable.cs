@@ -256,8 +256,9 @@ namespace ACE.Server.Vehicles.Deployables
 
             var candidatePos = new Position(cell, localPos.X, localPos.Y, localPos.Z, 0f, 0f, 0f, 1f);
             var (gx, gy, gz) = Vehicle.ToGlobal(candidatePos);
-            gx = Math.Clamp(gx, VehicleManager.BodyEdgeMin, VehicleManager.BodyEdgeMax);
-            gy = Math.Clamp(gy, VehicleManager.BodyEdgeMin, VehicleManager.BodyEdgeMax);
+            bool isDericost = VehicleManager.IsDericostCell(cell) || gy >= Vehicle.DericostYOffset;
+            gx = VehicleManager.ClampBodyX(gx);
+            gy = VehicleManager.ClampBodyY(gy, isDericost);
 
             var now = nowUtcOverride ?? DateTime.UtcNow;
             var cur = GlobalPosition;
@@ -609,6 +610,7 @@ namespace ACE.Server.Vehicles.Deployables
                     return false;
                 }
                 AirDefense.AirDefenseManager.RegisterStation(station);
+                station.BroadcastState();
                 spawned = station;
             }
             else

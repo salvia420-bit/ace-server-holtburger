@@ -429,7 +429,7 @@ namespace ACE.Server.Vehicles.Deployables
             return true;
         }
 
-        private void EmitSideliftEvent(VehicleEventKind kind, Player actor, uint subjectGuid, float val = 0f)
+        private void EmitSideliftEvent(VehicleEventKind kind, Player actor, uint subjectGuid, float val = 0f, uint? auxOverride = null)
         {
             var tractor = CoupledTractorGuid != 0 ? VehicleManager.Get(CoupledTractorGuid) : null;
             var at = Location ?? tractor?.Location;
@@ -446,7 +446,7 @@ namespace ACE.Server.Vehicles.Deployables
                 Cell = at.Cell,
                 Position = at.Pos,
                 Value = val,
-                Aux = trailerGuid,
+                Aux = auxOverride ?? trailerGuid,
             });
         }
 
@@ -979,11 +979,26 @@ namespace ACE.Server.Vehicles.Deployables
                                     (!SideliftIsLoad && c.MountedOnTrailerGuid != Guid.Full) ||
                                     !CheckTractorParked(out _))
                                 {
+                                    uint reasonAux = (uint)SideliftRefusalReason.Generic;
+                                    if (c != null && !c.IsDestroyed)
+                                    {
+                                        if (c.DoorState != ContainerDoorState.Closed || c.DoorProgress > 0.01f)
+                                            reasonAux = (uint)SideliftRefusalReason.DoorsOpen;
+                                        else if (!CheckTractorParked(out _))
+                                            reasonAux = (uint)SideliftRefusalReason.TractorNotParked;
+                                        else if ((SideliftIsLoad && (c.MountedOnTrailerGuid != 0 || IsContainerInSideliftTransfer(c.Guid.Full, Guid.Full))) ||
+                                                 (!SideliftIsLoad && c.MountedOnTrailerGuid != Guid.Full))
+                                            reasonAux = (uint)SideliftRefusalReason.ZoneObstructed;
+                                    }
+                                    else if (!CheckTractorParked(out _))
+                                    {
+                                        reasonAux = (uint)SideliftRefusalReason.TractorNotParked;
+                                    }
                                     AutoCycleActive = false;
                                     TransferContainerGuid = 0;
                                     SideliftPhase = SideliftPhase.OutriggersPlanted;
                                     SideliftProgress = 0f;
-                                    EmitSideliftEvent(VehicleEventKind.SideliftRefused, null, c?.Guid.Full ?? 0, SideliftSide);
+                                    EmitSideliftEvent(VehicleEventKind.SideliftRefused, null, c?.Guid.Full ?? 0, SideliftSide, auxOverride: reasonAux);
                                 }
                                 else
                                 {
@@ -1116,12 +1131,19 @@ namespace ACE.Server.Vehicles.Deployables
             jack.StowedOnTrailerGuid = Guid.Full;
             jack.IsActive = false;
             jack.OnContainerRampOrFloor = false;
-            var (rx, ry, rz) = TrailerKinematics.RotateByOrientation(HeadingRad, PitchRadD, BankRad, -0.95, -1.6, 0.55);
-            jack.SetWorldPose(tx + rx, ty + ry, tz + rz, HeadingRad);
+            SyncStowedPalletJackPose(jack);
             VehicleManager.MoveAuxWorldObject(jack, jack.Location, null);
             jack.BroadcastState();
             BroadcastState();
             return true;
+        }
+
+        public void SyncStowedPalletJackPose(PalletJackDeployable jack)
+        {
+            if (jack == null || jack.IsDestroyed) return;
+            var (tx, ty, tz) = GetGlobalPose();
+            var (rx, ry, rz) = TrailerKinematics.RotateByOrientation(HeadingRad, PitchRadD, BankRad, -0.95, -1.6, 0.55);
+            jack.SetWorldPose(tx + rx, ty + ry, tz + rz, HeadingRad);
         }
 
         public bool TryDeployPalletJack(Player actor, out PalletJackDeployable jack, out string reason, sbyte side = 1)
@@ -1235,6 +1257,10 @@ namespace ACE.Server.Vehicles.Deployables
                 });
             }
 
+            bool IsStraddlingOtherLandblock(WorldObject aux) =>
+                (aux.CurrentLandblock != null && aux.CurrentLandblock != CurrentLandblock) ||
+                (aux.Location != null && Location != null && aux.Location.LandblockId != Location.LandblockId);
+
             uint prevMountedGuid = MountedContainerGuid;
             if (prevMountedGuid != 0)
             {
@@ -1246,7 +1272,7 @@ namespace ACE.Server.Vehicles.Deployables
                 if (container != null && !container.IsDestroyed)
                 {
                     container.MountedOnTrailerGuid = 0;
-                    if (!fromLandblockUnload)
+                    if (!fromLandblockUnload || IsStraddlingOtherLandblock(container))
                     {
                         var (cx, cy, cz) = container.Location != null
                             ? Vehicle.ToGlobal(container.Location)
@@ -1267,7 +1293,7 @@ namespace ACE.Server.Vehicles.Deployables
                 if (tc != null && !tc.IsDestroyed)
                 {
                     tc.MountedOnTrailerGuid = 0;
-                    if (!fromLandblockUnload)
+                    if (!fromLandblockUnload || IsStraddlingOtherLandblock(tc))
                     {
                         var (cx, cy, _) = tc.Location != null
                             ? Vehicle.ToGlobal(tc.Location)
@@ -1290,12 +1316,28 @@ namespace ACE.Server.Vehicles.Deployables
                 {
                     jack.StowedOnTrailerGuid = 0;
                     jack.IsActive = true;
-                    if (!fromLandblockUnload)
+                    if (!fromLandblockUnload || IsStraddlingOtherLandblock(jack))
                     {
-                        var (tx, ty, tz) = GetGlobalPose();
-                        var gz = VehicleManager.SampleTrailerTerrainZ(tx, ty, tz);
-                        var targetZ = double.IsFinite(gz) ? gz : tz;
-                        jack.SetWorldPose(tx, ty, targetZ, HeadingRad);
+                        double dropX, dropY, fallbackZ;
+                        if (fromLandblockUnload && IsStraddlingOtherLandblock(jack))
+                        {
+                            var jackGlobal = jack.Location != null
+                                ? Vehicle.ToGlobal(jack.Location)
+                                : ((double)jack.GlobalPosition.X, (double)jack.GlobalPosition.Y, (double)jack.GlobalPosition.Z);
+                            dropX = jackGlobal.Item1;
+                            dropY = jackGlobal.Item2;
+                            fallbackZ = jackGlobal.Item3;
+                        }
+                        else
+                        {
+                            var (tx, ty, tz) = GetGlobalPose();
+                            dropX = tx;
+                            dropY = ty;
+                            fallbackZ = tz;
+                        }
+                        var gz = VehicleManager.SampleTrailerTerrainZ(dropX, dropY, fallbackZ);
+                        var targetZ = double.IsFinite(gz) ? gz : fallbackZ;
+                        jack.SetWorldPose(dropX, dropY, targetZ, HeadingRad);
                         VehicleManager.MoveAuxWorldObject(jack, jack.Location, null);
                         jack.BroadcastState();
                     }

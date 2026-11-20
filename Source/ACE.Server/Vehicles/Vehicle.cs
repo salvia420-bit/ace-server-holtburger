@@ -489,6 +489,17 @@ namespace ACE.Server.Vehicles
 
         public uint Pilot => SeatOccupants.Length > 0 ? SeatOccupants[0] : 0;
 
+        public bool IsEmpty
+        {
+            get
+            {
+                if (SeatOccupants == null) return true;
+                for (var i = 0; i < SeatOccupants.Length; i++)
+                    if (SeatOccupants[i] != 0) return false;
+                return true;
+            }
+        }
+
         public bool IsParked => State.Mode == VehicleMode.Parked;
 
         // ------------------------------------------------------------ geometry

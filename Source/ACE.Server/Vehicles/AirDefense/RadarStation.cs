@@ -106,6 +106,35 @@ namespace ACE.Server.Vehicles.AirDefense
             };
         }
 
+        public VehicleDeployableStateMsg CreateStateMsg()
+        {
+            byte wireOnlineFlags = IsActive
+                ? (byte)(DeployableOnlineFlags.Powered | DeployableOnlineFlags.Active)
+                : DeployableOnlineFlags.Stowed;
+            return new VehicleDeployableStateMsg
+            {
+                DeployableGuid = Guid.Full,
+                DeployableKind = (uint)DeployableKind.RadarStation,
+                PalletSize = (byte)PalletSize.Full,
+                OnlineFlags = wireOnlineFlags,
+                AmmoRemaining = 0,
+                OwnerGuid = DeployerPlayerGuid,
+                ParentVehicle = ParentVehicleGuid,
+                Cell = Location?.Cell ?? 0,
+                Position = Location != null ? new Vector3((float)Location.Pos.X, (float)Location.Pos.Y, (float)Location.Pos.Z) : Vector3.Zero, // wire contract: landblock-local
+                Heading = Location != null ? (float)VehicleManager.HeadingOf(Location.Rotation) : 0.0f,
+                PowerWatts = IsActive ? 1.0f : 0.0f,
+                ElevationM = IsActive ? MastHeightM : 1.80f,
+            };
+        }
+
+        public void BroadcastState(float range = 600.0f)
+        {
+            if (Location == null) return;
+            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+            VehicleManager.BroadcastNear(Location, range, deployer, () => CreateStateMsg());
+        }
+
         public void BroadcastContacts(IReadOnlyList<AirTrack> tracks)
         {
             if (Sensor == null || Location == null) return;
@@ -116,6 +145,22 @@ namespace ACE.Server.Vehicles.AirDefense
 
         public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false)
         {
+            if (!IsDestroyed && !fromLandblockUnload && Location != null && PhysicsObj != null)
+            {
+                var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+                var at = new Position(Location);
+                var guid = Guid.Full;
+                VehicleManager.BroadcastNear(at, 600.0f, deployer, () => new VehicleEventMsg
+                {
+                    Vehicle = guid,
+                    Kind = (uint)VehicleEventKind.Despawn,
+                    Step = 0,
+                    Subject = guid,
+                    Cell = at.Cell,
+                    Position = at.Pos,
+                    Value = 0f,
+                });
+            }
             AirDefenseManager.UnregisterStation(Guid.Full);
             base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
         }

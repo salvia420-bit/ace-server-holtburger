@@ -49,6 +49,7 @@ namespace ACE.Server.Vehicles.Deployables
         {
             Kind = DeployableKind.MissileTurret;
             Pallet = PalletSize.Full;
+            OnlineFlags = DeployableOnlineFlags.Active;
         }
 
         public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
@@ -79,7 +80,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool FireSalvo(uint targetGuid, Vector3 targetPos)
         {
-            if (Location == null) return false;
+            if (Location == null || !IsPowered) return false;
             if (ElevationM < TargetElevationM || AmmoRemaining == 0 || IsReloading)
                 return false;
 
@@ -114,7 +115,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive || IsStowed) return;
+            if (!IsPowered) return;
 
             if (ReloadTimerS > 0.0f)
             {

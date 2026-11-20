@@ -151,6 +151,7 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 _grids.Clear();
             }
+            _stateBroadcastTimer = 0.0;
             EnterWorldOverrideForTesting = null;
         }
 
@@ -254,6 +255,8 @@ namespace ACE.Server.Vehicles.Deployables
 
             foreach (var grid in activeGrids)
             {
+                if (grid.Pod != null && grid.Pod.IsDestroyed)
+                    continue;
                 grid.Tick((float)elapsedSeconds);
             }
 
@@ -287,13 +290,24 @@ namespace ACE.Server.Vehicles.Deployables
                     deployable.Pallet != PalletSize.None &&
                     !deployable.IsStowed)
                 {
-                    if (deployable.Grid == null || !deployable.Grid.Contains(deployable.GlobalPosition))
+                    bool gridDetached = deployable.Grid == null ||
+                        (deployable.Grid.Pod != null && deployable.Grid.Pod.IsDestroyed) ||
+                        !activeGrids.Contains(deployable.Grid) ||
+                        !deployable.Grid.Contains(deployable.GlobalPosition);
+                    if (gridDetached)
                     {
                         if (deployable.Grid != null)
-                            deployable.Grid.Unregister(deployable);
+                        {
+                            var staleGrid = deployable.Grid;
+                            staleGrid.Unregister(deployable);
+                            if (deployable.Grid == staleGrid)
+                                deployable.Grid = null;
+                        }
 
                         foreach (var g in activeGrids)
                         {
+                            if (g.Pod != null && g.Pod.IsDestroyed)
+                                continue;
                             if (g.Contains(deployable.GlobalPosition))
                             {
                                 g.Register(deployable);
@@ -319,7 +333,10 @@ namespace ACE.Server.Vehicles.Deployables
                     }
                 }
 
-                if (broadcastState && !deployable.IsPacked && (deployable.IsActive || deployable.IsStowed))
+                bool broadcastEligible = !deployable.IsPacked &&
+                    (deployable.IsActive || deployable.IsStowed ||
+                     (deployable is PalletJackDeployable pjBroadcast && pjBroadcast.StowedOnTrailerGuid != 0));
+                if (broadcastState && broadcastEligible)
                 {
                     deployable.BroadcastState();
                 }

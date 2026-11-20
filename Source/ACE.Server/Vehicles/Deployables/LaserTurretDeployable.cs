@@ -30,6 +30,7 @@ namespace ACE.Server.Vehicles.Deployables
         {
             Kind = DeployableKind.HeavyLaserTurret;
             Pallet = PalletSize.Half;
+            OnlineFlags = DeployableOnlineFlags.Active;
         }
 
         public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
@@ -44,7 +45,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool TryFire(uint targetGuid, Vector3 targetPos)
         {
-            if (Location == null) return false;
+            if (Location == null || !IsPowered) return false;
             float range = Vector3.Distance(GlobalPosition, targetPos);
             if (range > MaxRangeM) return false;
 
@@ -83,7 +84,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive || IsStowed) return;
+            if (!IsPowered) return;
 
             if (_fireCooldownS > 0.0)
             {
@@ -106,11 +107,11 @@ namespace ACE.Server.Vehicles.Deployables
             GroundRadarDeployable groundRadar = null;
             if (Grid != null)
             {
-                groundRadar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => !r.IsPacked && r.IsActive && !r.IsStowed);
+                groundRadar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => r.IsPowered);
             }
             if (groundRadar == null)
             {
-                groundRadar = DeployableManager.FindNearby<GroundRadarDeployable>(GlobalPosition, MaxRangeM);
+                groundRadar = DeployableManager.FindNearbyGlobal<GroundRadarDeployable>(GlobalPosition, MaxRangeM, includeInactive: false, r => r.IsPowered);
             }
 
             if (groundRadar != null && groundRadar.FindNearestGroundContact(out var targetGuid, out var targetPos, out _, MaxRangeM))

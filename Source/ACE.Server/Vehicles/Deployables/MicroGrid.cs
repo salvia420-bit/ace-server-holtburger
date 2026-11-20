@@ -115,7 +115,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void Tick(float deltaSeconds)
         {
-            bool podActive = Pod == null || (!Pod.IsPacked && Pod.IsActive && !Pod.IsStowed);
+            bool podActive = Pod == null || (!Pod.IsDestroyed && !Pod.IsPacked && Pod.IsActive && !Pod.IsStowed);
             if (podActive && Pod != null && Pod.Location != null)
                 Center = Pod.GlobalPosition;
 
@@ -198,7 +198,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool TryDischargeEnergy(float joules)
         {
-            if (Pod != null && (Pod.IsPacked || !Pod.IsActive || Pod.IsStowed)) return false;
+            if (Pod != null && (Pod.IsDestroyed || Pod.IsPacked || !Pod.IsActive || Pod.IsStowed)) return false;
             if (float.IsNaN(joules) || float.IsInfinity(joules) || joules < 0.0f) return false;
             if (joules == 0.0f) return true;
 

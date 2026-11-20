@@ -74,9 +74,11 @@ namespace ACE.Server.Vehicles
             return landHeightTable;
         }
 
-        public static LandblockGrid GetGrid(int lbX, int lbY)
+        public static LandblockGrid GetGrid(int lbX, int lbY) => GetGrid(lbX, lbY, 0);
+
+        public static LandblockGrid GetGrid(int lbX, int lbY, uint continent)
         {
-            var key = ((uint)lbX << 24) | ((uint)lbY << 16);
+            var key = ((uint)lbX << 24) | ((uint)lbY << 16) | ((continent & 1u) << 15);
             if (grids.TryGetValue(key, out var g))
                 return g;
             LandblockGrid grid = null;
@@ -116,16 +118,23 @@ namespace ACE.Server.Vehicles
         {
             if (!float.IsFinite(worldX) || !float.IsFinite(worldY))
                 return float.NaN;
+            uint continent = 0;
+            var localWorldY = worldY;
+            if (worldY >= (float)Vehicle.DericostYOffset)
+            {
+                continent = 1;
+                localWorldY = worldY - (float)Vehicle.DericostYOffset;
+            }
             var lbX = (int)MathF.Floor(worldX / LbM);
-            var lbY = (int)MathF.Floor(worldY / LbM);
+            var lbY = (int)MathF.Floor(localWorldY / LbM);
             if (lbX < 0 || lbX >= 256 || lbY < 0 || lbY >= 256)
                 return float.NaN;
-            var lbg = GetGrid(lbX, lbY);
+            var lbg = GetGrid(lbX, lbY, continent);
             if (lbg?.Heights == null)
                 return float.NaN;
 
             var localX = worldX - (float)lbX * LbM;
-            var localY = worldY - (float)lbY * LbM;
+            var localY = localWorldY - (float)lbY * LbM;
             var cellX = Math.Clamp(localX / VertM, 0.0f, 8.0f);
             var cellY = Math.Clamp(localY / VertM, 0.0f, 8.0f);
             var cx0 = (int)MathF.Floor(cellX);
@@ -247,17 +256,24 @@ namespace ACE.Server.Vehicles
             if (!float.IsFinite(wx) || !float.IsFinite(wy))
                 return default;
 
+            uint continent = 0;
+            var localWy = wy;
+            if (wy >= (float)Vehicle.DericostYOffset)
+            {
+                continent = 1;
+                localWy = wy - (float)Vehicle.DericostYOffset;
+            }
             var lbX = (int)MathF.Floor(wx / LbM);
-            var lbY = (int)MathF.Floor(wy / LbM);
+            var lbY = (int)MathF.Floor(localWy / LbM);
             if (lbX < 0 || lbX >= 256 || lbY < 0 || lbY >= 256)
                 return default;
 
-            var lbg = GetGrid(lbX, lbY);
+            var lbg = GetGrid(lbX, lbY, continent);
             if (lbg?.Heights == null)
                 return default;
 
             var localX = wx - (float)lbX * LbM;
-            var localY = wy - (float)lbY * LbM;
+            var localY = localWy - (float)lbY * LbM;
             var cellX = Math.Clamp(localX / VertM, 0.0f, 8.0f);
             var cellY = Math.Clamp(localY / VertM, 0.0f, 8.0f);
             var cx0 = (int)MathF.Floor(cellX);

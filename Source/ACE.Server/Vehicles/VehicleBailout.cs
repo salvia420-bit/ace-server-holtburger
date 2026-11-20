@@ -112,8 +112,9 @@ namespace ACE.Server.Vehicles
                 vx = MoveToward(vx, Math.Sin(heading) * ChuteGlide, ChuteDecel * 0.5 * dt);
                 vy = MoveToward(vy, Math.Cos(heading) * ChuteGlide, ChuteDecel * 0.5 * dt);
             }
-            x = Math.Clamp(x + vx * dt, VehicleManager.BodyEdgeMin, VehicleManager.BodyEdgeMax);
-            y = Math.Clamp(y + vy * dt, VehicleManager.BodyEdgeMin, VehicleManager.BodyEdgeMax);
+            bool isDericost = y >= Vehicle.DericostYOffset;
+            x = VehicleManager.ClampBodyX(x + vx * dt);
+            y = VehicleManager.ClampBodyY(y + vy * dt, isDericost);
             z += vz * dt;
         }
 
@@ -122,8 +123,9 @@ namespace ACE.Server.Vehicles
             var seat = v.SeatPosition(0);
             var (sx, sy, sz) = Vehicle.ToGlobal(seat);
             // inside the safe landblock 1..253 bounds (row/col 0 and 254 cannot load adjacents)
-            sx = Math.Clamp(sx, VehicleManager.BodyEdgeMin, VehicleManager.BodyEdgeMax);
-            sy = Math.Clamp(sy, VehicleManager.BodyEdgeMin, VehicleManager.BodyEdgeMax);
+            bool isDericost = VehicleManager.IsDericostCell(seat.Cell) || sy >= Vehicle.DericostYOffset;
+            sx = VehicleManager.ClampBodyX(sx);
+            sy = VehicleManager.ClampBodyY(sy, isDericost);
             var vel = v.WorldVelocity();
             var heading = v.State.Heading;
             VehicleManager.Unseat(v, player, placeOnGround: false);

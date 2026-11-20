@@ -593,12 +593,14 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool TryPackDeployable(uint deployableGuid)
         {
-            if (DoorProgress < 0.8f)
+            if (IsDestroyed || IsPacked || DoorProgress < 0.8f)
                 return false;
 
             var radar = AirDefenseManager.Stations.FirstOrDefault(s => s.Guid.Full == deployableGuid);
             if (radar != null)
             {
+                if (radar.IsDestroyed)
+                    return false;
                 var (rx, ry, rz) = radar.Location != null ? Vehicle.ToGlobal(radar.Location) : (0.0, 0.0, 0.0);
                 var rPos = new Vector3((float)rx, (float)ry, (float)rz);
                 if (Vector3.Distance(Position, rPos) > 15.0f)
@@ -628,6 +630,8 @@ namespace ACE.Server.Vehicles.Deployables
             var dep = DeployableManager.GetDeployable(deployableGuid);
             if (dep != null)
             {
+                if (dep.IsDestroyed || dep.IsPacked)
+                    return false;
                 var (dx, dy, dz) = dep.Location != null ? Vehicle.ToGlobal(dep.Location) : (0.0, 0.0, 0.0);
                 var dPos = new Vector3((float)dx, (float)dy, (float)dz);
                 if (Vector3.Distance(Position, dPos) > 15.0f)
@@ -777,8 +781,14 @@ namespace ACE.Server.Vehicles.Deployables
                 {
                     Location = spawnPos
                 };
-                station.EnterWorld();
+                if (!DeployableManager.TryEnterWorld(station))
+                {
+                    try { GuidManager.RecycleDynamicGuid(guid); } catch (NullReferenceException) { }
+                    TryLoadWcid(slotIndex, wcid, PalletSize.Full, 0, ignoreDoorState: true, cargoState);
+                    return false;
+                }
                 AirDefenseManager.RegisterStation(station);
+                station.BroadcastState();
                 spawned = station;
                 return true;
             }
@@ -867,13 +877,15 @@ namespace ACE.Server.Vehicles.Deployables
             float localY = -halfExtL - RampLength - 1.5f;
 
             float heading = HeadingRad;
-            float spawnX = Position.X + localX * (float)Math.Cos(heading) - localY * (float)Math.Sin(heading);
-            float spawnY = Position.Y + localX * (float)Math.Sin(heading) + localY * (float)Math.Cos(heading);
+            float cosH = (float)Math.Cos(heading);
+            float sinH = (float)Math.Sin(heading);
+            float spawnX = Position.X + localX * cosH + localY * sinH;
+            float spawnY = Position.Y - localX * sinH + localY * cosH;
 
             var gz = VehicleTerrain.Ground(spawnX, spawnY);
             float spawnZ = !double.IsNaN(gz) ? (float)gz : Position.Z;
 
-            var pos = Vehicle.ToPosition(spawnX, spawnY, spawnZ, Location?.Rotation ?? Quaternion.Identity);
+            var pos = Vehicle.ToPosition(spawnX, spawnY, spawnZ, Location?.Rotation ?? Vehicle.YawOnly(heading));
             return (pos, heading);
         }
 

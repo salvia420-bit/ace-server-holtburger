@@ -229,6 +229,7 @@ namespace ACE.Server.Tests.Vehicles
                 // 3. Test Session overload
                 var session = (Session)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Session));
                 session.SetPlayer(player);
+                session.VehicleCapabilities = VehicleWire.CapObserve | VehicleWire.CapPilot;
 
                 VehicleManager.HandleCargo(session, deployMsg);
                 Assert.IsFalse(v.CargoLoaded, "Session overload should deploy cargo");

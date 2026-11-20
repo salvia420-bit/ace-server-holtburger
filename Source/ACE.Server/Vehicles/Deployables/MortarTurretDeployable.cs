@@ -28,6 +28,7 @@ namespace ACE.Server.Vehicles.Deployables
         {
             Kind = DeployableKind.MortarTurret;
             Pallet = PalletSize.Half;
+            OnlineFlags = DeployableOnlineFlags.Active;
         }
 
         public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
@@ -48,7 +49,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public bool FireMortar(uint targetGuid, Vector3 targetPos, Vector3 velocity)
         {
-            if (Location == null) return false;
+            if (Location == null || !IsPowered) return false;
             var muzzleLocal = Position + new Vector3(0f, 0f, 0.8f);
             var muzzleGlobal = GlobalPosition + new Vector3(0f, 0f, 0.8f);
             var tof = 3.0f; // nominal time of flight
@@ -92,7 +93,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive || IsStowed) return;
+            if (!IsPowered) return;
 
             if (_fireCooldownS > 0.0)
             {
@@ -100,15 +101,15 @@ namespace ACE.Server.Vehicles.Deployables
                 return;
             }
 
-            // Cueing from Ground Radar: find nearest ground radar in same grid or nearby
+            // Cueing from Ground Radar: find nearest powered ground radar in same grid or nearby
             GroundRadarDeployable radar = null;
             if (Grid != null)
             {
-                radar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => !r.IsPacked && r.IsActive && !r.IsStowed);
+                radar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => r.IsPowered);
             }
             if (radar == null)
             {
-                radar = DeployableManager.FindNearby<GroundRadarDeployable>(GlobalPosition, 600.0f);
+                radar = DeployableManager.FindNearbyGlobal<GroundRadarDeployable>(GlobalPosition, 600.0f, includeInactive: false, r => r.IsPowered);
             }
 
             if (radar != null && radar.FindNearestGroundContact(out var targetGuid, out var targetPos, out var targetVel, 500.0f))

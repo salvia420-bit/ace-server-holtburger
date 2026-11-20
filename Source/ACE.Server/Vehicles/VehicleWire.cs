@@ -660,6 +660,30 @@ namespace ACE.Server.Vehicles
         None = 0, TooFar = 1, SeatTaken = 2, NotParked = 3, Indoors = 4, InCombatMode = 5, NoCapability = 6, Busy = 7, Disabled = 8,
     }
 
+    public enum SideliftRefusalReason : uint
+    {
+        Generic = 0,              // SIDELIFT_REFUSAL_REASONS[0]: "ISO 3874: Sidelift refused"
+        DoorsOpen = 1,            // "ISO 3874: Close container doors before sidelift"
+        TwistlocksLocked = 2,     // "ISO 3874: Unlock container twistlocks before sidelift"
+        SlopeExceeded = 3,        // "ISO 3874: Terrain cross-slope exceeds 6° limit for outriggers"
+        TractorNotParked = 4,     // "ISO 3874: Park tractor completely (speed 0) before operating sidelifter"
+        OutriggersNotPlanted = 5, // "ISO 3874: Deploy stabilizing outriggers before lifting"
+        ZoneObstructed = 6,       // "ISO 3874: Container or ground landing zone obstructed"
+        SequenceInProgress = 7,   // "ISO 3874: Sidelift sequence already in progress"
+    }
+
+    public enum PalletJackEventReason : uint
+    {
+        Completed = 0,            // PALLET_JACK_EVENT_REASONS[0]: "ISO 3691-5: Pallet jack action completed"
+        Grabbed = 1,              // "ISO 3691-5: Pallet jack grabbed"
+        Released = 2,             // "ISO 3691-5: Pallet jack released"
+        StowDeployableFirst = 3,  // "ISO 3691-5: Stow/unpower deployable before pallet pickup"
+        LifoBlocked = 4,          // "ISO 6780 LIFO: Bay slot blocked by forward pallets"
+        ContainerDoorsClosed = 5, // "ISO 3691-5: Container doors must be open before pallet access"
+        OutOfRangeOrForks = 6,    // "ISO 3691-5: Move within range and align forks with pallet"
+        OperatedByOther = 7,      // "ISO 3691-5: Pallet jack already operated by another player"
+    }
+
     public sealed class VehicleStateMsg : VehicleS2C
     {
         public const byte FlagPilotCopy = 0x01;

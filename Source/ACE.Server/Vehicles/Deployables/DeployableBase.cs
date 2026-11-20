@@ -42,6 +42,12 @@ namespace ACE.Server.Vehicles.Deployables
         public bool IsStowed { get; set; } = false;
         internal LandblockId? PendingRelocateFromLandblock { get; set; }
 
+        public bool IsPowered =>
+            !IsPacked && IsActive && !IsStowed &&
+            Grid != null &&
+            (Grid.Pod == null || (!Grid.Pod.IsDestroyed && !Grid.Pod.IsPacked && Grid.Pod.IsActive && !Grid.Pod.IsStowed)) &&
+            (OnlineFlags & DeployableOnlineFlags.Powered) != 0;
+
         public Vector3 Position => Location != null
             ? new Vector3((float)Location.Pos.X, (float)Location.Pos.Y, (float)Location.Pos.Z)
             : Vector3.Zero;
@@ -141,7 +147,15 @@ namespace ACE.Server.Vehicles.Deployables
                         foreach (var u in Grid.Units)
                         {
                             if (u != this)
+                            {
                                 Grid.Unregister(u);
+                                byte nextFlags = (byte)(u.OnlineFlags & ~(DeployableOnlineFlags.Powered | DeployableOnlineFlags.InFluxRange));
+                                if (nextFlags != u.OnlineFlags)
+                                {
+                                    u.OnlineFlags = nextFlags;
+                                    u.BroadcastState();
+                                }
+                            }
                         }
                         DeployableManager.UnregisterGrid(Grid);
                     }
@@ -162,14 +176,14 @@ namespace ACE.Server.Vehicles.Deployables
                 {
                     if (Grid == null)
                         Grid = new MicroGrid((FluxPodDeployable)this);
-                    Grid.Center = Position;
+                    Grid.Center = GlobalPosition;
                     DeployableManager.RegisterGrid(Grid);
                 }
                 else if (Grid == null)
                 {
                     foreach (var g in DeployableManager.GetAllGrids())
                     {
-                        if (g.Contains(Position))
+                        if (g.Contains(GlobalPosition))
                         {
                             g.Register(this);
                             break;

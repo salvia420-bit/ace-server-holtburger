@@ -1088,7 +1088,7 @@ namespace ACE.Server.Vehicles
                         VehicleGuid = trailer.CoupledTractorGuid,
                         Action = (byte)TrailerActionKind.ToggleTwistlock,
                     };
-                    if (VehicleManager.HandleTrailerAction(player, act, out var err))
+                    if (VehicleManager.HandleTrailerActionInternal(player, act, bypassCapCheck: true, out var err))
                         CommandHandlerHelper.WriteOutputInfo(session, $"trailer 0x{trailer.Guid.Full:X8} twistlocks -> {(trailer.TwistlockLocked ? "LOCKED" : "UNLOCKED")}");
                     else
                         CommandHandlerHelper.WriteOutputInfo(session, $"twistlock failed: {err}");
@@ -1151,7 +1151,7 @@ namespace ACE.Server.Vehicles
                         Action = (byte)actionKind,
                         Flags = flags,
                     };
-                    if (VehicleManager.HandleTrailerAction(player, act, out var err))
+                    if (VehicleManager.HandleTrailerActionInternal(player, act, bypassCapCheck: true, out var err))
                         CommandHandlerHelper.WriteOutputInfo(session, $"sidelifter 0x{trailer.Guid.Full:X8} {actionKind} started (phase: {trailer.SideliftPhase})");
                     else
                         CommandHandlerHelper.WriteOutputInfo(session, $"sidelift failed: {err}");

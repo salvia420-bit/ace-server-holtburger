@@ -4,6 +4,7 @@ using System.Numerics;
 using ACE.Entity;
 using ACE.Entity.Models;
 using ACE.Server.Managers;
+using ACE.Server.Vehicles.AirDefense;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Vehicles.Deployables
@@ -24,6 +25,11 @@ namespace ACE.Server.Vehicles.Deployables
         public bool TargetMonsters { get; set; } = false;
         public override float PowerWatts => (IsPacked || !IsActive || IsStowed) ? 0.0f : 500.0f;
 
+        public uint DeployerMonarchId { get; }
+        public uint DeployerFellowshipId { get; }
+        public string DeployerMonarchName { get; }
+        public GuildRadarPolicy Policy { get; set; }
+
         private double _scanTimer = 0.0;
         private readonly List<GroundContactWire> _latestContacts = new List<GroundContactWire>();
         private readonly object _contactsLock = new object();
@@ -33,6 +39,10 @@ namespace ACE.Server.Vehicles.Deployables
         {
             Kind = DeployableKind.GroundRadar;
             Pallet = PalletSize.Half;
+            OnlineFlags = DeployableOnlineFlags.Active;
+            DeployerMonarchId = deployer?.MonarchId ?? deployer?.Allegiance?.MonarchId ?? 0;
+            DeployerFellowshipId = deployer?.Fellowship != null ? (uint)deployer.Fellowship.GetHashCode() : 0;
+            DeployerMonarchName = deployer?.Allegiance?.Monarch?.Player?.Name ?? deployer?.Allegiance?.AllegianceName ?? deployer?.Name ?? string.Empty;
         }
 
         public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
@@ -48,7 +58,11 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive || IsStowed) return;
+            if (!IsPowered)
+            {
+                lock (_contactsLock) { _latestContacts.Clear(); }
+                return;
+            }
 
             SweepAngleDeg = (SweepAngleDeg + DegreesPerSecond * (float)elapsedSeconds) % 360.0f;
             YawRad = (float)(SweepAngleDeg * Math.PI / 180.0);
@@ -59,6 +73,72 @@ namespace ACE.Server.Vehicles.Deployables
                 _scanTimer = 0.0;
                 ScanContacts();
             }
+        }
+
+        private GuildRadarPolicy EffectivePolicy =>
+            Policy ?? (DeployerMonarchId != 0 ? RadarIff.GetOrCreateMonarchPolicy(DeployerMonarchId) : null);
+
+        private IffStanding ResolvePlayerStanding(Player target)
+        {
+            if (target == null) return IffStanding.Hostile;
+            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+            if (deployer?.Fellowship != null && target.Fellowship != null && deployer.Fellowship == target.Fellowship)
+                return IffStanding.Friendly;
+            uint? targetMonarchId = target.MonarchId ?? target.Allegiance?.MonarchId;
+            string targetMonarchName = target.Allegiance?.Monarch?.Player?.Name ?? target.Allegiance?.AllegianceName;
+            uint? targetFellowshipId = target.Fellowship != null ? (uint?)target.Fellowship.GetHashCode() : null;
+            return RadarIff.ResolveStanding(
+                target.Guid.Full,
+                targetMonarchId,
+                targetMonarchName,
+                targetFellowshipId,
+                DeployerPlayerGuid,
+                DeployerMonarchId != 0 ? DeployerMonarchId : null,
+                DeployerFellowshipId != 0 ? DeployerFellowshipId : null,
+                EffectivePolicy);
+        }
+
+        private IffStanding ResolveVehicleStanding(Vehicle v)
+        {
+            if (v == null) return IffStanding.Hostile;
+            uint effectiveGuid = v.Pilot;
+            if (effectiveGuid == 0 && v.SeatOccupants != null)
+            {
+                for (int i = 0; i < v.SeatOccupants.Length; i++)
+                {
+                    if (v.SeatOccupants[i] != 0)
+                    {
+                        effectiveGuid = v.SeatOccupants[i];
+                        break;
+                    }
+                }
+            }
+            if (effectiveGuid == 0)
+                effectiveGuid = v.SpawnedBy;
+
+            var policy = EffectivePolicy;
+            if (effectiveGuid == 0)
+                return policy?.DefaultStanding ?? IffStanding.Hostile;
+
+            if (effectiveGuid == DeployerPlayerGuid)
+                return IffStanding.Friendly;
+
+            var targetPlayer = PlayerManager.GetOnlinePlayer(effectiveGuid);
+            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+            if (deployer?.Fellowship != null && targetPlayer?.Fellowship != null && deployer.Fellowship == targetPlayer.Fellowship)
+                return IffStanding.Friendly;
+            uint? targetMonarchId = targetPlayer?.MonarchId ?? targetPlayer?.Allegiance?.MonarchId;
+            string targetMonarchName = targetPlayer?.Allegiance?.Monarch?.Player?.Name ?? targetPlayer?.Allegiance?.AllegianceName;
+            uint? targetFellowshipId = targetPlayer?.Fellowship != null ? (uint?)targetPlayer.Fellowship.GetHashCode() : null;
+            return RadarIff.ResolveStanding(
+                effectiveGuid,
+                targetMonarchId,
+                targetMonarchName,
+                targetFellowshipId,
+                DeployerPlayerGuid,
+                DeployerMonarchId != 0 ? DeployerMonarchId : null,
+                DeployerFellowshipId != 0 ? DeployerFellowshipId : null,
+                policy);
         }
 
         private void ScanContacts()
@@ -85,7 +165,7 @@ namespace ACE.Server.Vehicles.Deployables
                         DyM = pPos.Y - center.Y,
                         DzM = pPos.Z - center.Z,
                         Kind = (byte)GroundContactKind.Player,
-                        Standing = 2, // Hostile / default external contact
+                        Standing = (byte)ResolvePlayerStanding(p),
                         HeadingU8 = headingU8,
                         SpeedMpsU8 = 0,
                         Flags = 0,
@@ -114,7 +194,7 @@ namespace ACE.Server.Vehicles.Deployables
                         DyM = vPos.Y - center.Y,
                         DzM = vPos.Z - center.Z,
                         Kind = (byte)GroundContactKind.Vehicle,
-                        Standing = 2,
+                        Standing = (byte)ResolveVehicleStanding(v),
                         HeadingU8 = headingU8,
                         SpeedMpsU8 = speedU8,
                         Flags = 0,
@@ -141,7 +221,7 @@ namespace ACE.Server.Vehicles.Deployables
                                 DyM = cPos.Y - center.Y,
                                 DzM = cPos.Z - center.Z,
                                 Kind = (byte)GroundContactKind.Monster,
-                                Standing = 2,
+                                Standing = (byte)IffStanding.Hostile,
                                 HeadingU8 = 0,
                                 SpeedMpsU8 = 0,
                                 Flags = 0,
@@ -188,6 +268,7 @@ namespace ACE.Server.Vehicles.Deployables
 
                 foreach (var c in _latestContacts)
                 {
+                    if (c.Standing != (byte)IffStanding.Hostile) continue;
                     float distSq = c.DxM * c.DxM + c.DyM * c.DyM + c.DzM * c.DzM;
                     if (distSq < bestDistSq)
                     {

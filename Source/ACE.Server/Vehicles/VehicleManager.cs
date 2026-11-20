@@ -85,6 +85,18 @@ namespace ACE.Server.Vehicles
         /// <summary>Body placement bounds: landblocks 1..253 (the edge rows cannot load their adjacents).</summary>
         public const double BodyEdgeMin = 192.0 + 1.0, BodyEdgeMax = 254.0 * 192.0 - 1.0;
 
+        public static bool IsDericostCell(uint cell) => ((cell >> 15) & 1u) != 0;
+
+        public static double ClampBodyX(double gx) => Math.Clamp(gx, BodyEdgeMin, BodyEdgeMax);
+
+        public static double ClampBodyY(double gy, bool isDericost)
+        {
+            var yOff = isDericost ? Vehicle.DericostYOffset : 0.0;
+            return Math.Clamp(gy, BodyEdgeMin + yOff, BodyEdgeMax + yOff);
+        }
+
+        public static double ClampBodyY(double gy) => ClampBodyY(gy, gy >= Vehicle.DericostYOffset);
+
         /// <summary>vehicle_observer_sight_radius (default 0 = off): the first-sight radius of a capable client on foot.</summary>
         public static float ObserverSightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_observer_sight_radius", 0.0).Item);
 
@@ -231,7 +243,7 @@ namespace ACE.Server.Vehicles
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "crashed"));
                 else if (v.State.Mode == VehicleMode.Derelict && IsDerelictHigh(v))
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "derelict high"));
-                else if (v.IsParked && v.Pilot == 0 && (DateTime.UtcNow - v.EmptySinceUtc).TotalMinutes >= IdleParkedDespawnMinutes)
+                else if (v.IsParked && v.IsEmpty && (DateTime.UtcNow - v.EmptySinceUtc).TotalMinutes >= IdleParkedDespawnMinutes)
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "idle parked"));
             }
 
@@ -468,7 +480,7 @@ namespace ACE.Server.Vehicles
                     if (gu.Throttle != 0.0 && pilot != null && (DateTime.UtcNow - trailer.LastDriveLockAlertUtc).TotalSeconds >= 2.0)
                     {
                         trailer.LastDriveLockAlertUtc = DateTime.UtcNow;
-                        BroadcastEvent(v, VehicleEventKind.SideliftRefused, pilot.Guid.Full, (float)trailer.SideliftPhase, alsoTo: pilot, aux: trailer.Guid.Full);
+                        BroadcastEvent(v, VehicleEventKind.SideliftRefused, pilot.Guid.Full, (float)trailer.SideliftPhase, alsoTo: pilot, aux: (uint)SideliftRefusalReason.SequenceInProgress);
                         pilot.Session?.Network?.EnqueueSend(new GameMessageSystemChat("ISO 3874: Retract sidelifter outriggers and cranes before driving.", ChatMessageType.Broadcast));
                     }
                     gu.Throttle = 0.0;
@@ -510,6 +522,15 @@ namespace ACE.Server.Vehicles
                         {
                             trailer.SyncMountedContainerPose(container);
                         }
+                    }
+
+                    if (trailer.StowedPalletJackGuid != 0)
+                    {
+                        var jack = Deployables.DeployableManager.GetDeployable(trailer.StowedPalletJackGuid) as Deployables.PalletJackDeployable;
+                        if (jack == null || jack.IsDestroyed || jack.IsPacked)
+                            trailer.StowedPalletJackGuid = 0;
+                        else
+                            trailer.SyncStowedPalletJackPose(jack);
                     }
 
                     v.TrailerHeading = (float)v.TrailerState.Heading;
@@ -607,6 +628,12 @@ namespace ACE.Server.Vehicles
                         var container = Deployables.DeployableManager.GetDeployable(trailer.MountedContainerGuid) as Deployables.IsoContainerDeployable;
                         if (container != null && !container.IsDestroyed)
                             MoveAuxWorldObject(container, container.Location, v);
+                    }
+                    if (trailer.StowedPalletJackGuid != 0)
+                    {
+                        var jack = Deployables.DeployableManager.GetDeployable(trailer.StowedPalletJackGuid) as Deployables.PalletJackDeployable;
+                        if (jack != null && !jack.IsDestroyed)
+                            MoveAuxWorldObject(jack, jack.Location, v);
                     }
                 }
             }
@@ -988,6 +1015,22 @@ namespace ACE.Server.Vehicles
             }, alsoTo);
         }
 
+        static void SendDeployableStateTo(Session session, WorldObject wo)
+        {
+            if (!HasCap(session, VehicleWire.CapObserve) || wo == null || wo.IsDestroyed)
+                return;
+            if (wo is Deployables.IsoContainerDeployable ic && !ic.IsPacked)
+                SendTo(null, session, ic.CreateContainerStateMsg());
+            else if (wo is Deployables.SemiTrailerDeployable st && !st.IsPacked)
+                SendTo(null, session, st.CreateTrailerStateMsg());
+            else if (wo is Deployables.PalletJackDeployable pj && !pj.IsPacked)
+                SendTo(null, session, pj.CreatePalletJackStateMsg());
+            else if (wo is Deployables.DeployableBase dep && !dep.IsPacked)
+                SendTo(null, session, dep.CreateStateMsg());
+            else if (wo is AirDefense.RadarStation rs)
+                SendTo(null, session, rs.CreateStateMsg());
+        }
+
         /// <summary>Profile + seats + current state, the first time a capable session sees a vehicle.</summary>
         static void SendIntro(Player player, Vehicle v)
         {
@@ -1004,6 +1047,20 @@ namespace ACE.Server.Vehicles
                     State = v.SeatOccupants[i] != 0 ? VehicleSeatMsg.StateOccupied : VehicleSeatMsg.StateEmpty
                 });
             SendTo(v, session, v.BuildStateMsg(v.Pilot == player.Guid.Full));
+            if (v.HitchedTrailerGuid != 0)
+            {
+                var trailer = Deployables.DeployableManager.GetDeployable(v.HitchedTrailerGuid) as Deployables.SemiTrailerDeployable;
+                if (trailer != null && !trailer.IsDestroyed && !trailer.IsPacked)
+                {
+                    SendDeployableStateTo(session, trailer);
+                    if (trailer.MountedContainerGuid != 0)
+                        SendDeployableStateTo(session, Deployables.DeployableManager.GetDeployable(trailer.MountedContainerGuid));
+                    if (trailer.TransferContainerGuid != 0 && trailer.TransferContainerGuid != trailer.MountedContainerGuid)
+                        SendDeployableStateTo(session, Deployables.DeployableManager.GetDeployable(trailer.TransferContainerGuid));
+                    if (trailer.StowedPalletJackGuid != 0)
+                        SendDeployableStateTo(session, Deployables.DeployableManager.GetDeployable(trailer.StowedPalletJackGuid));
+                }
+            }
         }
 
         // wide-sight visibility cost (PhysicsObj.enter_cell_server for a pilot): the last and the worst call
@@ -1124,8 +1181,12 @@ namespace ACE.Server.Vehicles
         /// <summary>Player.TrackObject hook: CreateObject was just sent for this object.</summary>
         public static void OnTracked(Player player, WorldObject wo)
         {
-            if (wo is Vehicle v && !v.IsDestroyed)
+            if (player?.Session == null || wo == null || wo.IsDestroyed)
+                return;
+            if (wo is Vehicle v)
                 SendIntro(player, v);
+            else if (wo is Deployables.DeployableBase || wo is AirDefense.RadarStation)
+                SendDeployableStateTo(player.Session, wo);
         }
 
         /// <summary>
@@ -1164,8 +1225,13 @@ namespace ACE.Server.Vehicles
                 if (!IsSeated(session.Player) && ObserverSightRadius > Physics.Common.ObjectMaint.InitialClamp_Dist)
                     session.Player.PhysicsObj.ObjMaint.SetSightRadius(ObserverSightRadius);
                 foreach (var po in session.Player.PhysicsObj.ObjMaint.GetKnownObjectsValues())
-                    if (po.WeenieObj?.WorldObject is Vehicle v && !v.IsDestroyed)
+                {
+                    var wo = po.WeenieObj?.WorldObject;
+                    if (wo is Vehicle v && !v.IsDestroyed)
                         SendIntro(session.Player, v);
+                    else if (wo is Deployables.DeployableBase || wo is AirDefense.RadarStation)
+                        SendDeployableStateTo(session, wo);
+                }
             }
         }
 
@@ -1257,6 +1323,7 @@ namespace ACE.Server.Vehicles
 
             v.SeatOccupants[targetSeat] = player.Guid.Full;
             seated[player.Guid.Full] = (v.Guid.Full, targetSeat);
+            v.EmptySinceUtc = DateTime.UtcNow;
             ReleasePalletJackForPlayer(player);
             v.PlacedIdle = false;
             MarkAirborne(player, true);
@@ -1331,10 +1398,19 @@ namespace ACE.Server.Vehicles
             v.Input.Add(msg, DateTime.UtcNow);
         }
 
+        static bool IsPlayerDeadSafe(Player player)
+        {
+            if (player == null) return true;
+            try { return player.Vitals != null && player.IsDead; }
+            catch { return false; }
+        }
+
         public static bool HandleCargo(Player player, VehicleCargo msg)
         {
             if (!Enabled) return false;
             if (player == null || player.Location == null || msg == null) return false;
+            if (player.Session != null && !HasCap(player.Session, VehicleWire.CapPilot)) return false;
+            if (IsPlayerDeadSafe(player) || player.Teleporting) return false;
             var v = Get(msg.Vehicle);
             if (v == null || v.IsDestroyed) return false;
             if (v.Profile == null || v.Profile.CargoWcid == 0) return false;
@@ -1386,6 +1462,7 @@ namespace ACE.Server.Vehicles
                 v.CargoLoaded = false;
                 v.DeployedRadar = station;
                 AirDefense.AirDefenseManager.RegisterStation(station);
+                station.BroadcastState();
 
                 BroadcastEvent(v, VehicleEventKind.CargoDeployed, player.Guid.Full, 0f, tailgatePos, player, aux: station.Guid.Full);
                 return true;
@@ -1419,6 +1496,7 @@ namespace ACE.Server.Vehicles
 
         public static void HandleCargo(Session session, VehicleCargo msg)
         {
+            if (!HasCap(session, VehicleWire.CapPilot)) return;
             var player = session?.Player;
             if (player == null) return;
             HandleCargo(player, msg);
@@ -1426,6 +1504,7 @@ namespace ACE.Server.Vehicles
 
         public static void HandleContainerAction(Session session, VehicleContainerAction msg)
         {
+            if (!HasCap(session, VehicleWire.CapPilot)) return;
             var player = session?.Player;
             if (player == null) return;
             HandleContainerAction(player, msg);
@@ -1434,6 +1513,8 @@ namespace ACE.Server.Vehicles
         public static bool HandleContainerAction(Player player, VehicleContainerAction msg)
         {
             if (!Enabled || player == null || msg == null) return false;
+            if (player.Session != null && !HasCap(player.Session, VehicleWire.CapPilot)) return false;
+            if (IsPlayerDeadSafe(player) || player.Teleporting || IsSeated(player)) return false;
             var container = Deployables.DeployableManager.GetDeployable(msg.Container) as Deployables.IsoContainerDeployable;
             if (container == null || !container.IsActive || container.IsPacked) return false;
 
@@ -1460,6 +1541,8 @@ namespace ACE.Server.Vehicles
                     ok = true;
                     break;
                 case 3: // Load
+                    if (player.Session == null || player.Session.AccessLevel < AccessLevel.Developer)
+                        return false;
                     ok = container.TryLoadWcid((int)msg.SlotIndex, msg.CargoWcid, msg.SubSlot);
                     break;
                 case 4: // Pack
@@ -1484,6 +1567,7 @@ namespace ACE.Server.Vehicles
 
         public static void HandleTrailerAction(Session session, VehicleTrailerAction msg)
         {
+            if (!HasCap(session, VehicleWire.CapPilot)) return;
             var player = session?.Player;
             if (player == null) return;
             if (!HandleTrailerAction(player, msg, out var error) && !string.IsNullOrEmpty(error))
@@ -1492,7 +1576,7 @@ namespace ACE.Server.Vehicles
                 {
                     var subjGuid = msg.TrailerGuid != 0 ? msg.TrailerGuid : (VehicleOf(player)?.HitchedTrailerGuid ?? 0);
                     if (player.Location != null)
-                        SendEventTo(player, subjGuid, VehicleEventKind.SideliftRefused, msg.Action, player.Location);
+                        SendEventTo(player, subjGuid, VehicleEventKind.SideliftRefused, msg.Action, player.Location, aux: ClassifySideliftRefusalReason(error));
                 }
                 session.Network?.EnqueueSend(new GameMessageSystemChat(error, ChatMessageType.Broadcast));
             }
@@ -1501,11 +1585,24 @@ namespace ACE.Server.Vehicles
         public static bool HandleTrailerAction(Player player, VehicleTrailerAction msg) =>
             HandleTrailerAction(player, msg, out _);
 
-        public static bool HandleTrailerAction(Player player, VehicleTrailerAction msg, out string error)
+        public static bool HandleTrailerAction(Player player, VehicleTrailerAction msg, out string error) =>
+            HandleTrailerActionInternal(player, msg, bypassCapCheck: false, out error);
+
+        internal static bool HandleTrailerActionInternal(Player player, VehicleTrailerAction msg, bool bypassCapCheck, out string error)
         {
             error = null;
             if (!Enabled) { error = "vehicles_enabled is off."; return false; }
             if (player == null || msg == null) { error = "Invalid trailer action."; return false; }
+            if (!bypassCapCheck && player.Session != null && !HasCap(player.Session, VehicleWire.CapPilot))
+            {
+                error = "Missing vehicle pilot capability.";
+                return false;
+            }
+            if (IsPlayerDeadSafe(player) || player.Teleporting)
+            {
+                error = "Cannot perform trailer actions right now.";
+                return false;
+            }
 
             var pGlobal = player.Location != null ? Vehicle.ToGlobal(player.Location) : (0.0, 0.0, 0.0);
 
@@ -1564,6 +1661,13 @@ namespace ACE.Server.Vehicles
                         }
                     }
                     if (v == null || v.IsDestroyed) { error = "No tractor found."; return false; }
+                    if (!bypassCapCheck && IsSeated(player) && (VehicleOf(player) != v || v.Pilot != player.Guid.Full))
+                    {
+                        error = VehicleOf(player) != v
+                            ? "Exit current vehicle before hitching another tractor."
+                            : "Only the driver can hitch a trailer while seated.";
+                        return false;
+                    }
                     if (v.Profile.Locomotion != VehicleLocomotion.Ground || v.Profile.FifthWheelOffsetY == 0f)
                     {
                         error = "Vehicle is not equipped with a fifth-wheel hitch.";
@@ -1623,6 +1727,13 @@ namespace ACE.Server.Vehicles
                         error = "Tractor is not hitched to a trailer.";
                         return false;
                     }
+                    if (!bypassCapCheck && IsSeated(player) && (VehicleOf(player) != v || v.Pilot != player.Guid.Full))
+                    {
+                        error = VehicleOf(player) != v
+                            ? "Exit current vehicle before unhitching another tractor."
+                            : "Only the driver can unhitch a trailer while seated.";
+                        return false;
+                    }
                     if (!v.IsParked && Math.Max(Math.Abs(v.State.Speed), Math.Abs(v.GroundState.Speed)) > 0.25)
                     {
                         error = "Stop tractor before unhitching trailer.";
@@ -1659,6 +1770,11 @@ namespace ACE.Server.Vehicles
                     if (!PlayerCanReach(coupled, trailer))
                     {
                         error = "Too far from trailer.";
+                        return false;
+                    }
+                    if (!bypassCapCheck && IsSeated(player))
+                    {
+                        error = "Exit vehicle before operating trailer controls.";
                         return false;
                     }
                     if (coupled != null && !coupled.IsDestroyed && !coupled.IsParked && Math.Abs(coupled.State.Speed) > 0.25)
@@ -1701,6 +1817,11 @@ namespace ACE.Server.Vehicles
                     if (!PlayerCanReach(coupled, trailer))
                     {
                         error = "Too far from trailer.";
+                        return false;
+                    }
+                    if (!bypassCapCheck && IsSeated(player))
+                    {
+                        error = "Exit vehicle before operating trailer controls.";
                         return false;
                     }
                     if (coupled != null && !coupled.IsDestroyed && !coupled.IsParked && Math.Abs(coupled.State.Speed) > 0.25)
@@ -1748,6 +1869,11 @@ namespace ACE.Server.Vehicles
                     if (!PlayerCanReach(coupled, trailer))
                     {
                         error = "Too far from trailer.";
+                        return false;
+                    }
+                    if (!bypassCapCheck && IsSeated(player))
+                    {
+                        error = "Exit vehicle before operating trailer controls.";
                         return false;
                     }
                     if (coupled != null && !coupled.IsDestroyed && !coupled.IsParked && Math.Abs(coupled.State.Speed) > 0.25)
@@ -1807,6 +1933,11 @@ namespace ACE.Server.Vehicles
                         error = "Too far from trailer.";
                         return false;
                     }
+                    if (!bypassCapCheck && IsSeated(player))
+                    {
+                        error = "Exit vehicle before operating trailer controls.";
+                        return false;
+                    }
 
                     sbyte side = (msg.Flags & 0x02) != 0 ? (sbyte)0 : ((msg.Flags & 0x01) != 0 ? (sbyte)-1 : (sbyte)1);
                     switch ((TrailerActionKind)msg.Action)
@@ -1847,6 +1978,7 @@ namespace ACE.Server.Vehicles
 
         public static void HandlePalletJackAction(Session session, VehiclePalletJackAction msg)
         {
+            if (!HasCap(session, VehicleWire.CapPilot)) return;
             var player = session?.Player;
             if (player == null) return;
             if (!HandlePalletJackAction(player, msg, out var error))
@@ -1854,13 +1986,21 @@ namespace ACE.Server.Vehicles
                 if (!string.IsNullOrEmpty(error))
                 {
                     if (player.Location != null)
-                        SendEventTo(player, msg?.PalletJackGuid ?? 0, VehicleEventKind.SideliftRefused, msg?.Action ?? 0, player.Location);
+                    {
+                        var subjGuid = (msg?.PalletJackGuid ?? 0) != 0 ? msg.PalletJackGuid : (msg?.TargetGuid ?? 0);
+                        SendEventTo(player, subjGuid, VehicleEventKind.PalletJackEvent, msg?.Action ?? 0, player.Location, aux: ClassifyPalletJackFailureReason(error));
+                    }
                     session.Network?.EnqueueSend(new GameMessageSystemChat(error, ChatMessageType.Broadcast));
                 }
             }
             else if (msg != null && msg.Action != (byte)PalletJackActionKind.UpdatePose && player.Location != null)
             {
-                SendEventTo(player, msg.PalletJackGuid != 0 ? msg.PalletJackGuid : msg.TargetGuid, VehicleEventKind.PalletJackEvent, msg.Action, player.Location);
+                uint pjAux = msg.Action == (byte)PalletJackActionKind.Grab
+                    ? (uint)PalletJackEventReason.Grabbed
+                    : (msg.Action == (byte)PalletJackActionKind.Release
+                        ? (uint)PalletJackEventReason.Released
+                        : (uint)PalletJackEventReason.Completed);
+                SendEventTo(player, msg.PalletJackGuid != 0 ? msg.PalletJackGuid : msg.TargetGuid, VehicleEventKind.PalletJackEvent, msg.Action, player.Location, aux: pjAux);
             }
         }
 
@@ -1872,6 +2012,21 @@ namespace ACE.Server.Vehicles
             error = null;
             if (!Enabled) { error = "vehicles_enabled is off."; return false; }
             if (player == null || msg == null) { error = "Invalid pallet jack action."; return false; }
+            if (player.Session != null && !HasCap(player.Session, VehicleWire.CapPilot))
+            {
+                error = "Missing vehicle pilot capability.";
+                return false;
+            }
+            if (IsPlayerDeadSafe(player) || player.Teleporting)
+            {
+                error = "Cannot operate pallet jack right now.";
+                return false;
+            }
+            if (IsSeated(player))
+            {
+                error = "Exit vehicle before operating pallet jack or deployables.";
+                return false;
+            }
 
             if (msg.Action == (byte)PalletJackActionKind.ToggleDeployableStow)
             {
@@ -1910,6 +2065,7 @@ namespace ACE.Server.Vehicles
                             return false;
                         }
                         radar.IsActive = !radar.IsActive;
+                        radar.BroadcastState();
                         return true;
                     }
                 }
@@ -2037,6 +2193,11 @@ namespace ACE.Server.Vehicles
                 error = "Trailer is already coupled to another tractor.";
                 return false;
             }
+            if (trailer.IsSidelifter && trailer.SideliftPhase != SideliftPhase.Idle)
+            {
+                error = "ISO 3874: Complete or retract sidelifter before hitching.";
+                return false;
+            }
 
             var fw = TrailerKinematics.ComputeFifthWheelPose(tractor.GroundState, tractor.Profile.FifthWheelOffsetY, tractor.Profile.FifthWheelOffsetZ);
             var kp = trailer.GetKingpinGlobalPose();
@@ -2088,6 +2249,16 @@ namespace ACE.Server.Vehicles
                 {
                     trailer.SyncMountedContainerPose(container);
                     MoveAuxWorldObject(container, container.Location, tractor);
+                }
+            }
+
+            if (trailer.StowedPalletJackGuid != 0)
+            {
+                var jack = Deployables.DeployableManager.GetDeployable(trailer.StowedPalletJackGuid) as Deployables.PalletJackDeployable;
+                if (jack != null && !jack.IsDestroyed)
+                {
+                    trailer.SyncStowedPalletJackPose(jack);
+                    MoveAuxWorldObject(jack, jack.Location, tractor);
                 }
             }
 
@@ -2147,6 +2318,17 @@ namespace ACE.Server.Vehicles
                     }
                 }
 
+                if (trailer.StowedPalletJackGuid != 0)
+                {
+                    var jack = Deployables.DeployableManager.GetDeployable(trailer.StowedPalletJackGuid) as Deployables.PalletJackDeployable;
+                    if (jack != null && !jack.IsDestroyed)
+                    {
+                        trailer.SyncStowedPalletJackPose(jack);
+                        MoveAuxWorldObject(jack, jack.Location, tractor);
+                        if (broadcastEvents) jack.BroadcastState();
+                    }
+                }
+
                 if (broadcastEvents)
                     trailer.BroadcastState();
             }
@@ -2181,26 +2363,9 @@ namespace ACE.Server.Vehicles
             MarkAirborne(player, false);
 
             if (s.seat == 0)
-            {
                 v.Input.Reset();
-                var anyOther = false;
-                for (var i = 1; i < v.SeatOccupants.Length; i++)
-                {
-                    if (v.SeatOccupants[i] != 0) { anyOther = true; break; }
-                }
-                if (!anyOther)
-                    v.EmptySinceUtc = DateTime.UtcNow;
-            }
-            else
-            {
-                var anyLeft = false;
-                for (var i = 0; i < v.SeatOccupants.Length; i++)
-                {
-                    if (v.SeatOccupants[i] != 0) { anyLeft = true; break; }
-                }
-                if (!anyLeft)
-                    v.EmptySinceUtc = DateTime.UtcNow;
-            }
+            if (v.IsEmpty)
+                v.EmptySinceUtc = DateTime.UtcNow;
 
             player.PhysicsObj?.ObjMaint.SetSightRadius(OnFootSightRadius(player));
             if (player.PhysicsObj != null) player.PhysicsObj.ObjMaint.Sight3D = false;
@@ -2266,8 +2431,9 @@ namespace ACE.Server.Vehicles
             foreach (var cand in candidates)
             {
                 var (wx, wy, _) = v.LocalToWorld(cand);
-                var x = Math.Clamp(wx, BodyEdgeMin, BodyEdgeMax);
-                var y = Math.Clamp(wy, BodyEdgeMin, BodyEdgeMax);
+                bool isDericost = IsDericostCell(v.Location?.Cell ?? 0) || v.State.Y >= Vehicle.DericostYOffset || wy >= Vehicle.DericostYOffset;
+                var x = ClampBodyX(wx);
+                var y = ClampBodyY(wy, isDericost);
 
                 // 1. Check for walkable bridge deck at query location
                 var bridge = VehicleColliderCache.GetBridgeSupport((float)x, (float)y, (float)v.State.Z);
@@ -2329,14 +2495,71 @@ namespace ACE.Server.Vehicles
         }
 
         /// <summary>A vehicle event for one capable player, when the vehicle object is already gone.</summary>
-        public static void SendEventTo(Player player, uint vehicle, VehicleEventKind kind, float value, Position at)
+        public static void SendEventTo(Player player, uint vehicle, VehicleEventKind kind, float value, Position at, uint aux = 0)
         {
             if (!HasCap(player?.Session, VehicleWire.CapObserve))
                 return;
             SendTo(null, player.Session, new VehicleEventMsg
             {
-                Vehicle = vehicle, Kind = (uint)kind, Step = 0, Subject = player.Guid.Full, Cell = at.Cell, Position = at.Pos, Value = value,
+                Vehicle = vehicle, Kind = (uint)kind, Step = 0, Subject = player.Guid.Full, Cell = at.Cell, Position = at.Pos, Value = value, Aux = aux,
             });
+        }
+
+        internal static uint ClassifySideliftRefusalReason(string error)
+        {
+            if (string.IsNullOrEmpty(error))
+                return (uint)SideliftRefusalReason.Generic;
+            if (error.Contains("door", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.DoorsOpen;
+            if (error.Contains("twistlock", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.TwistlocksLocked;
+            if (error.Contains("slope", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("6 deg", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("invalid terrain", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("underwater", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.SlopeExceeded;
+            if (error.Contains("Park tractor", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Stop tractor", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.TractorNotParked;
+            if (error.Contains("Deploy stabilizing outriggers", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.OutriggersNotPlanted;
+            if (error.Contains("obstructs", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("obstructed", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.ZoneObstructed;
+            if (error.Contains("already in progress", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Retract outriggers", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("while cranes are active", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("mid-air", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("while sidelifter is active", StringComparison.OrdinalIgnoreCase))
+                return (uint)SideliftRefusalReason.SequenceInProgress;
+            return (uint)SideliftRefusalReason.Generic;
+        }
+
+        internal static uint ClassifyPalletJackFailureReason(string error)
+        {
+            if (string.IsNullOrEmpty(error))
+                return (uint)PalletJackEventReason.Completed;
+            if (error.Contains("Stow/power-down", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("mast/turret", StringComparison.OrdinalIgnoreCase))
+                return (uint)PalletJackEventReason.StowDeployableFirst;
+            if (error.Contains("ISO LIFO", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("blocked by Bay", StringComparison.OrdinalIgnoreCase))
+                return (uint)PalletJackEventReason.LifoBlocked;
+            if (error.Contains("Open container doors", StringComparison.OrdinalIgnoreCase))
+                return (uint)PalletJackEventReason.ContainerDoorsClosed;
+            if (error.Contains("Lower forks", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Too far from", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Move within", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Move pallet jack", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("closer to bay", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("inside container", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("within 1.6 m", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("within 4.5 m", StringComparison.OrdinalIgnoreCase))
+                return (uint)PalletJackEventReason.OutOfRangeOrForks;
+            if (error.Contains("another player", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Already operating another", StringComparison.OrdinalIgnoreCase))
+                return (uint)PalletJackEventReason.OperatedByOther;
+            return (uint)PalletJackEventReason.Completed;
         }
 
         /// <summary>Server-side placement of a body with a forced position update (the client snaps to it).</summary>
@@ -2423,8 +2646,9 @@ namespace ACE.Server.Vehicles
             var above = float.IsNaN(g) ? 0.0 : z - g;
             if (!offMap && (float.IsNaN(g) || above < (marked ? 2.0 : 150.0)))
                 return;
-            x = Math.Clamp(x, BodyEdgeMin, BodyEdgeMax);
-            y = Math.Clamp(y, BodyEdgeMin, BodyEdgeMax);
+            bool isDericost = loc.LandblockId.Continent == 1 || y >= Vehicle.DericostYOffset;
+            x = ClampBodyX(x);
+            y = ClampBodyY(y, isDericost);
             var gz = VehicleTerrain.HeightAt((float)x, (float)y);
             var fixedPos = Vehicle.ToPosition(x, y, (float.IsNaN(gz) ? z : gz) + 0.05, loc.Rotation);
             log.Warn($"[VEHICLE] {p.Name} was saved in the air ({loc.ToLOCString()}, {(float.IsNaN(g) ? double.NaN : z - g):0} m above the ground): entering at {fixedPos.ToLOCString()}");

@@ -15,6 +15,7 @@ namespace ACE.Server.Vehicles.AirDefense
         public const double SweepIntervalSeconds = 1.0;   // 1 Hz
 
         private static readonly ConcurrentDictionary<uint, RadarStation> stations = new ConcurrentDictionary<uint, RadarStation>();
+        private static double _stateBroadcastTimer = 0.0;
 
         public static IReadOnlyCollection<RadarStation> Stations => (IReadOnlyCollection<RadarStation>)stations.Values;
 
@@ -45,6 +46,7 @@ namespace ACE.Server.Vehicles.AirDefense
         {
             stations.Clear();
             AirDefenseRegistry.Clear();
+            _stateBroadcastTimer = 0.0;
         }
 
         public static bool IsTargetDetected(
@@ -142,14 +144,23 @@ namespace ACE.Server.Vehicles.AirDefense
 
         public static void Tick(double elapsedSeconds)
         {
+            _stateBroadcastTimer += elapsedSeconds;
+            bool broadcastState = _stateBroadcastTimer >= 1.0;
+            if (broadcastState) _stateBroadcastTimer = 0.0;
+
             foreach (var station in stations.Values)
             {
-                if (station.IsDestroyed || !station.IsActive)
+                if (station.IsDestroyed)
                 {
-                    if (station.IsDestroyed)
-                        UnregisterStation(station.Guid.Full);
+                    UnregisterStation(station.Guid.Full);
                     continue;
                 }
+
+                if (broadcastState)
+                    station.BroadcastState();
+
+                if (!station.IsActive)
+                    continue;
 
                 station.SweepTimer += elapsedSeconds;
                 if (station.SweepTimer >= SweepIntervalSeconds)

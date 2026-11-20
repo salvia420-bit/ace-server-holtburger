@@ -138,16 +138,21 @@ namespace ACE.Server.Vehicles.Deployables
     }
 
     /// <summary>
-    /// Pure deterministic ISO 668 / ISO 6780 / ISO 3691-5 container interior LIFO pinwheel solver.
+    /// Pure deterministic ISO 668 / ISO 6780 / ISO 3691-5 container interior LIFO solver.
     /// 1:1 parity twin of holtburger-web scene3d/vehicle/container_logistics.js.
     /// </summary>
     public static class ContainerLogistics
     {
-        public const double GmaFullWidth = 1.2192;
-        public const double GmaHalfWidth = 0.6096;
-        public const double GmaDepth = 1.0160;
-        public const double GmaHeight = 0.1397;
-        public const double HalfOffsetM = 0.3048;
+        public const double PalletWidth = 1.100;
+        public const double PalletDepth = 1.100;
+        public const double PalletHeight = 0.145;
+
+        // Backward-compatible aliases pointing to unified ISO 6780 1100mm dimensions
+        public const double GmaFullWidth = PalletWidth;
+        public const double GmaHalfWidth = PalletWidth;
+        public const double GmaDepth = PalletDepth;
+        public const double GmaHeight = PalletHeight;
+        public const double HalfOffsetM = 0.0;
 
         public const double PalletJackWidth = 0.685;
         public const double PalletJackForkLength = 1.150;
@@ -162,49 +167,42 @@ namespace ACE.Server.Vehicles.Deployables
 
         public const double Eps = 1e-4;
 
-        public static readonly HashSet<uint> HalfPalletWcids = new HashSet<uint> { 4000013, 4000015, 4000016, 4000017 };
+        public static readonly HashSet<uint> HalfPalletWcids = new HashSet<uint>();
 
         public static readonly ContainerInteriorSpec Spec20ft = new ContainerInteriorSpec(
-            DeployableKind.IsoContainer20, 2.352, 5.898, 1.176, 2.949, 0.162, 10, 20);
+            DeployableKind.IsoContainer20, 2.352, 5.898, 1.176, 2.949, 0.162, 10, 10);
         public static readonly ContainerInteriorSpec Spec40ft = new ContainerInteriorSpec(
-            DeployableKind.IsoContainer40, 2.352, 12.032, 1.176, 6.016, 0.162, 21, 42);
+            DeployableKind.IsoContainer40, 2.352, 12.032, 1.176, 6.016, 0.162, 20, 20);
         public static readonly ContainerInteriorSpec Spec40HC = new ContainerInteriorSpec(
-            DeployableKind.IsoContainer40HC, 2.352, 12.032, 1.176, 6.016, 0.162, 21, 42);
+            DeployableKind.IsoContainer40HC, 2.352, 12.032, 1.176, 6.016, 0.162, 20, 20);
 
-        public static readonly PinwheelSlotDef[] PinwheelSlots20 = new[]
-        {
-            new PinwheelSlotDef(0, -0.5080, +2.3889, 'X', 1.2192, 1.0160),
-            new PinwheelSlotDef(1, +0.6096, +2.2873, 'Y', 1.0160, 1.2192),
-            new PinwheelSlotDef(2, +0.5080, +1.1697, 'X', 1.2192, 1.0160),
-            new PinwheelSlotDef(3, -0.6096, +1.2713, 'Y', 1.0160, 1.2192),
-            new PinwheelSlotDef(4, -0.5080, +0.1016, 'X', 1.2192, 1.0160),
-            new PinwheelSlotDef(5, +0.6096, -0.0000, 'Y', 1.0160, 1.2192),
-            new PinwheelSlotDef(6, +0.5080, -1.1176, 'X', 1.2192, 1.0160),
-            new PinwheelSlotDef(7, -0.6096, -1.0160, 'Y', 1.0160, 1.2192),
-            new PinwheelSlotDef(8, -0.5080, -2.2873, 'Y', 1.0160, 1.2192),
-            new PinwheelSlotDef(9, +0.5080, -2.2873, 'Y', 1.0160, 1.2192),
-        };
-
+        public static readonly PinwheelSlotDef[] PinwheelSlots20 = BuildSlots20();
         public static readonly PinwheelSlotDef[] PinwheelSlots40 = BuildSlots40();
+        public static PinwheelSlotDef[] ContainerSlots20 => PinwheelSlots20;
+        public static PinwheelSlotDef[] ContainerSlots40 => PinwheelSlots40;
+
+        static PinwheelSlotDef[] BuildSlots20()
+        {
+            var rows = new[] { +2.320, +1.160, 0.000, -1.160, -2.320 };
+            var list = new PinwheelSlotDef[rows.Length * 2];
+            for (int r = 0; r < rows.Length; r++)
+            {
+                list[r * 2 + 0] = new PinwheelSlotDef(r * 2 + 0, -0.575, rows[r], 'Y', PalletWidth, PalletDepth);
+                list[r * 2 + 1] = new PinwheelSlotDef(r * 2 + 1, +0.575, rows[r], 'Y', PalletWidth, PalletDepth);
+            }
+            return list;
+        }
 
         static PinwheelSlotDef[] BuildSlots40()
         {
-            var list = new List<PinwheelSlotDef>(21);
-            var quadCenters = new[] { +4.8768, +2.6416, +0.4064, -1.8288 };
-            for (int q = 0; q < quadCenters.Length; q++)
+            var list = new PinwheelSlotDef[20];
+            for (int r = 0; r < 10; r++)
             {
-                double yc = quadCenters[q];
-                list.Add(new PinwheelSlotDef(4 * q + 0, -0.5080, yc + 0.6096, 'X', 1.2192, 1.0160));
-                list.Add(new PinwheelSlotDef(4 * q + 1, +0.6096, yc + 0.5080, 'Y', 1.0160, 1.2192));
-                list.Add(new PinwheelSlotDef(4 * q + 2, +0.5080, yc - 0.6096, 'X', 1.2192, 1.0160));
-                list.Add(new PinwheelSlotDef(4 * q + 3, -0.6096, yc - 0.5080, 'Y', 1.0160, 1.2192));
+                double y = (4.5 - r) * 1.180;
+                list[r * 2 + 0] = new PinwheelSlotDef(r * 2 + 0, -0.575, y, 'Y', PalletWidth, PalletDepth);
+                list[r * 2 + 1] = new PinwheelSlotDef(r * 2 + 1, +0.575, y, 'Y', PalletWidth, PalletDepth);
             }
-            list.Add(new PinwheelSlotDef(16, -0.5368, -3.4544, 'X', 1.2192, 1.0160));
-            list.Add(new PinwheelSlotDef(17, -0.5368, -4.4704, 'X', 1.2192, 1.0160));
-            list.Add(new PinwheelSlotDef(18, -0.5368, -5.4864, 'X', 1.2192, 1.0160));
-            list.Add(new PinwheelSlotDef(19, +0.6384, -3.5560, 'Y', 1.0160, 1.2192));
-            list.Add(new PinwheelSlotDef(20, +0.6384, -4.7752, 'Y', 1.0160, 1.2192));
-            return list.ToArray();
+            return list;
         }
 
         public static bool ResolveSpec(DeployableKind kind, out ContainerInteriorSpec interior, out PinwheelSlotDef[] slots) =>
@@ -235,67 +233,24 @@ namespace ACE.Server.Vehicles.Deployables
             return false;
         }
 
-        public static SlotBox GetSlotSubBox(in PinwheelSlotDef slotDef, PalletSize palletSize, int subSlot = 0)
+        public static SlotBox GetSlotSubBox(in PinwheelSlotDef slotDef, PalletSize palletSize = PalletSize.Full, int subSlot = 0)
         {
-            if (palletSize != PalletSize.Half)
-            {
-                double hxFull = slotDef.Dx * 0.5;
-                double hyFull = slotDef.Dy * 0.5;
-                return new SlotBox
-                {
-                    SlotIndex = slotDef.SlotIndex,
-                    SubSlot = 0,
-                    PalletSize = PalletSize.Full,
-                    X = slotDef.X,
-                    Y = slotDef.Y,
-                    Dx = slotDef.Dx,
-                    Dy = slotDef.Dy,
-                    Orient = slotDef.Orient,
-                    X0 = slotDef.X - hxFull,
-                    X1 = slotDef.X + hxFull,
-                    Y0 = slotDef.Y - hyFull,
-                    Y1 = slotDef.Y + hyFull,
-                };
-            }
-
-            int sub = subSlot == 1 ? 1 : 0;
-            double off = sub == 1 ? HalfOffsetM : -HalfOffsetM;
-            double cx;
-            double cy;
-            double dx;
-            double dy;
-            if (slotDef.Orient == 'Y')
-            {
-                // +90 deg CCW rotation maps local (off, 0) -> (0, off)
-                cx = slotDef.X;
-                cy = slotDef.Y + off;
-                dx = GmaDepth;     // 1.0160
-                dy = GmaHalfWidth; // 0.6096
-            }
-            else
-            {
-                cx = slotDef.X + off;
-                cy = slotDef.Y;
-                dx = GmaHalfWidth; // 0.6096
-                dy = GmaDepth;     // 1.0160
-            }
-
-            double hx = dx * 0.5;
-            double hy = dy * 0.5;
+            double hxFull = slotDef.Dx * 0.5;
+            double hyFull = slotDef.Dy * 0.5;
             return new SlotBox
             {
                 SlotIndex = slotDef.SlotIndex,
-                SubSlot = sub,
-                PalletSize = PalletSize.Half,
-                X = cx,
-                Y = cy,
-                Dx = dx,
-                Dy = dy,
+                SubSlot = 0,
+                PalletSize = PalletSize.Full,
+                X = slotDef.X,
+                Y = slotDef.Y,
+                Dx = slotDef.Dx,
+                Dy = slotDef.Dy,
                 Orient = slotDef.Orient,
-                X0 = cx - hx,
-                X1 = cx + hx,
-                Y0 = cy - hy,
-                Y1 = cy + hy,
+                X0 = slotDef.X - hxFull,
+                X1 = slotDef.X + hxFull,
+                Y0 = slotDef.Y - hyFull,
+                Y1 = slotDef.Y + hyFull,
             };
         }
 
@@ -309,26 +264,12 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 if (s.SlotIndex < 0 || s.SlotIndex >= slotDefs.Length) continue;
                 if (!s.Occupied && s.OccupiedSubSlots == 0) continue;
+                if (s.OccupiedPalletSize == PalletSize.None) continue;
 
                 var def = slotDefs[s.SlotIndex];
-                if (s.OccupiedPalletSize == PalletSize.Full)
-                {
-                    var box = GetSlotSubBox(in def, PalletSize.Full, 0);
-                    box.CargoWcid = s.OccupiedWcids[0];
-                    boxes.Add(box);
-                }
-                else if (s.OccupiedPalletSize == PalletSize.Half)
-                {
-                    for (int sub = 0; sub <= 1; sub++)
-                    {
-                        if ((s.OccupiedSubSlots & (1 << sub)) != 0)
-                        {
-                            var box = GetSlotSubBox(in def, PalletSize.Half, sub);
-                            box.CargoWcid = s.OccupiedWcids[sub];
-                            boxes.Add(box);
-                        }
-                    }
-                }
+                var box = GetSlotSubBox(in def, PalletSize.Full, 0);
+                box.CargoWcid = s.OccupiedWcid;
+                boxes.Add(box);
             }
             return boxes;
         }
@@ -503,61 +444,27 @@ namespace ACE.Server.Vehicles.Deployables
             var result = new ReachableSlotListResult();
             if (!ResolveSpec(containerKind, out var interior, out var slotDefs))
                 return result;
-            if (palletSize != PalletSize.Full && palletSize != PalletSize.Half)
+            if (palletSize != PalletSize.Full)
                 return result;
 
-            var fullSet = new HashSet<int>();
-            var halfMap = new Dictionary<int, HashSet<int>>();
-            if (occupiedBoxes != null)
-            {
-                for (int i = 0; i < occupiedBoxes.Count; i++)
-                {
-                    var o = occupiedBoxes[i];
-                    if (o.PalletSize == PalletSize.Full)
-                    {
-                        fullSet.Add(o.SlotIndex);
-                    }
-                    else if (o.PalletSize == PalletSize.Half)
-                    {
-                        if (!halfMap.TryGetValue(o.SlotIndex, out var set))
-                        {
-                            set = new HashSet<int>();
-                            halfMap[o.SlotIndex] = set;
-                        }
-                        set.Add(o.SubSlot);
-                    }
-                }
-            }
+            var normalizedOccupied = NormalizeOccupiedBoxes(slotDefs, occupiedBoxes);
+            var occupiedSet = new HashSet<int>();
+            for (int i = 0; i < normalizedOccupied.Count; i++)
+                occupiedSet.Add(normalizedOccupied[i].SlotIndex);
 
-            bool wantHalf = palletSize == PalletSize.Half;
             var candidates = new List<SlotBox>();
             for (int i = 0; i < slotDefs.Length; i++)
             {
                 var def = slotDefs[i];
-                if (fullSet.Contains(def.SlotIndex))
+                if (occupiedSet.Contains(def.SlotIndex))
                     continue;
-                halfMap.TryGetValue(def.SlotIndex, out var subs);
-                if (!wantHalf)
-                {
-                    if (subs != null && subs.Count > 0)
-                        continue;
-                    candidates.Add(GetSlotSubBox(in def, PalletSize.Full, 0));
-                }
-                else
-                {
-                    for (int sub = 0; sub <= 1; sub++)
-                    {
-                        if (subs != null && subs.Contains(sub))
-                            continue;
-                        candidates.Add(GetSlotSubBox(in def, PalletSize.Half, sub));
-                    }
-                }
+                candidates.Add(GetSlotSubBox(in def, PalletSize.Full, 0));
             }
 
             for (int i = 0; i < candidates.Count; i++)
             {
                 var cand = candidates[i];
-                var corr = EvaluateCorridorFromDoor(in cand, occupiedBoxes, interior.HalfW);
+                var corr = EvaluateCorridorFromDoor(in cand, normalizedOccupied, interior.HalfW);
                 var entry = new ReachableSlotEntry
                 {
                     SlotIndex = cand.SlotIndex,
@@ -593,6 +500,25 @@ namespace ACE.Server.Vehicles.Deployables
             return result;
         }
 
+        private static List<SlotBox> NormalizeOccupiedBoxes(PinwheelSlotDef[] slotDefs, IReadOnlyList<SlotBox> occupiedBoxes)
+        {
+            var list = new List<SlotBox>();
+            if (occupiedBoxes == null) return list;
+            var seen = new HashSet<int>();
+            for (int i = 0; i < occupiedBoxes.Count; i++)
+            {
+                var o = occupiedBoxes[i];
+                if (o.SlotIndex < 0 || o.SlotIndex >= slotDefs.Length) continue;
+                if (o.PalletSize == PalletSize.None) continue;
+                if (!seen.Add(o.SlotIndex)) continue;
+
+                var box = GetSlotSubBox(in slotDefs[o.SlotIndex], PalletSize.Full, 0);
+                box.CargoWcid = o.CargoWcid;
+                list.Add(box);
+            }
+            return list;
+        }
+
         public static CorridorReachabilityResult IsSlotReachableForUnload(IsoContainerDeployable container, int slotIndex, int subSlot = 0)
         {
             if (container == null)
@@ -610,38 +536,28 @@ namespace ACE.Server.Vehicles.Deployables
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_container");
             if (slotIndex < 0 || slotIndex >= slotDefs.Length)
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_slot");
-            if (subSlot < 0 || subSlot > 1)
+            if (subSlot != 0)
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_subslot");
 
-            if (occupiedBoxes == null)
+            var normalized = NormalizeOccupiedBoxes(slotDefs, occupiedBoxes);
+            if (normalized.Count == 0)
                 return new CorridorReachabilityResult(false, null, null, null, "slot_empty");
 
-            bool foundSlot = false;
             SlotBox? target = null;
-            for (int i = 0; i < occupiedBoxes.Count; i++)
+            for (int i = 0; i < normalized.Count; i++)
             {
-                var o = occupiedBoxes[i];
-                if (o.SlotIndex != slotIndex) continue;
-                foundSlot = true;
-                if (o.PalletSize == PalletSize.Full)
+                if (normalized[i].SlotIndex == slotIndex)
                 {
-                    if (subSlot != 0)
-                        return new CorridorReachabilityResult(false, null, null, null, "invalid_subslot");
-                    target = o;
-                    break;
-                }
-                if (o.SubSlot == subSlot)
-                {
-                    target = o;
+                    target = normalized[i];
                     break;
                 }
             }
 
             if (!target.HasValue)
-                return new CorridorReachabilityResult(false, null, null, null, foundSlot ? "slot_empty" : "slot_empty");
+                return new CorridorReachabilityResult(false, null, null, null, "slot_empty");
 
             var t = target.Value;
-            return EvaluateCorridorFromDoor(in t, occupiedBoxes, interior.HalfW);
+            return EvaluateCorridorFromDoor(in t, normalized, interior.HalfW);
         }
 
         public static CorridorReachabilityResult IsSlotReachableForLoad(
@@ -666,48 +582,23 @@ namespace ACE.Server.Vehicles.Deployables
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_container");
             if (slotIndex < 0 || slotIndex >= slotDefs.Length)
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_slot");
-            if (subSlot < 0 || subSlot > 1)
+            if (subSlot != 0)
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_subslot");
-            if (palletSize != PalletSize.Full && palletSize != PalletSize.Half)
+            if (palletSize != PalletSize.Full)
                 return new CorridorReachabilityResult(false, null, null, null, "invalid_pallet_size");
-            if (palletSize == PalletSize.Full && subSlot != 0)
-                return new CorridorReachabilityResult(false, null, null, null, "invalid_subslot");
 
-            if (occupiedBoxes != null)
+            var normalized = NormalizeOccupiedBoxes(slotDefs, occupiedBoxes);
+            for (int i = 0; i < normalized.Count; i++)
             {
-                int? firstHalfSub = null;
-                for (int i = 0; i < occupiedBoxes.Count; i++)
-                {
-                    var o = occupiedBoxes[i];
-                    if (o.SlotIndex != slotIndex) continue;
-                    if (o.PalletSize == PalletSize.Full)
-                    {
-                        return new CorridorReachabilityResult(
-                            false, slotIndex, 0, new[] { new SlotRef(slotIndex, 0) }, "slot_occupied");
-                    }
-                    if (o.PalletSize == PalletSize.Half)
-                    {
-                        if (palletSize == PalletSize.Full)
-                        {
-                            if (!firstHalfSub.HasValue || o.SubSlot < firstHalfSub.Value)
-                                firstHalfSub = o.SubSlot;
-                        }
-                        else if (o.SubSlot == subSlot)
-                        {
-                            return new CorridorReachabilityResult(
-                                false, slotIndex, subSlot, new[] { new SlotRef(slotIndex, subSlot) }, "slot_occupied");
-                        }
-                    }
-                }
-                if (firstHalfSub.HasValue)
+                if (normalized[i].SlotIndex == slotIndex)
                 {
                     return new CorridorReachabilityResult(
-                        false, slotIndex, firstHalfSub.Value, new[] { new SlotRef(slotIndex, firstHalfSub.Value) }, "slot_occupied");
+                        false, slotIndex, 0, new[] { new SlotRef(slotIndex, 0) }, "slot_occupied");
                 }
             }
 
-            var cand = GetSlotSubBox(in slotDefs[slotIndex], palletSize, palletSize == PalletSize.Half ? subSlot : 0);
-            return EvaluateCorridorFromDoor(in cand, occupiedBoxes, interior.HalfW);
+            var cand = GetSlotSubBox(in slotDefs[slotIndex], PalletSize.Full, 0);
+            return EvaluateCorridorFromDoor(in cand, normalized, interior.HalfW);
         }
     }
 }

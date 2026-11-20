@@ -582,19 +582,19 @@ namespace ACE.Server.Tests.Vehicles
                 // Container doors closed -> Aux 5 (ContainerDoorsClosed)
                 var box = RegisterContainer(0x75010204u, IsoContainerDeployable.Wcid20ft, cx, cy, cz);
                 box.TryLoadWcid(0, PowerGeneratorDeployable.PowerGeneratorWeenieClassId, ignoreDoorState: true);
-                box.TryLoadWcid(3, PowerGeneratorDeployable.PowerGeneratorWeenieClassId, ignoreDoorState: true);
-                jack.SetWorldPose(cx + box.Slots[3].X, cy + box.Slots[3].Y, cz + box.FloorZ, 0.0);
-                p1.Location = Vehicle.ToPosition(cx + box.Slots[3].X, cy + box.Slots[3].Y - 0.62, cz + box.FloorZ, Quaternion.Identity);
+                box.TryLoadWcid(2, PowerGeneratorDeployable.PowerGeneratorWeenieClassId, ignoreDoorState: true);
+                jack.SetWorldPose(cx + box.Slots[2].X, cy + box.Slots[2].Y, cz + box.FloorZ, 0.0);
+                p1.Location = Vehicle.ToPosition(cx + box.Slots[2].X, cy + box.Slots[2].Y - 0.62, cz + box.FloorZ, Quaternion.Identity);
 
                 Assert.AreEqual((uint)PalletJackEventReason.ContainerDoorsClosed, RunPj(s1, new VehiclePalletJackAction
                 {
                     PalletJackGuid = jack.Guid.Full,
                     TargetGuid = box.Guid.Full,
-                    SlotIndex = 3,
+                    SlotIndex = 2,
                     Action = (byte)PalletJackActionKind.PickContainerSlot,
                 }).Aux);
 
-                // Open doors, pick deep slot 0 blocked by slot 3 -> Aux 4 (LifoBlocked)
+                // Open doors, pick deep slot 0 blocked by slot 2 in left lane -> Aux 4 (LifoBlocked)
                 box.SetDoorProgress(1.0f);
                 jack.SetWorldPose(cx + box.Slots[0].X, cy + box.Slots[0].Y, cz + box.FloorZ, 0.0);
                 Assert.AreEqual((uint)PalletJackEventReason.LifoBlocked, RunPj(s1, new VehiclePalletJackAction

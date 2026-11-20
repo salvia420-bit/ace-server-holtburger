@@ -9,7 +9,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Vehicles.Deployables
 {
     /// <summary>
-    /// Mortar Turret (WCID 4000016, Half Pallet).
+    /// Mortar Turret (WCID 4000016, Unified ISO 6780 Full Pallet).
     /// Cued by Ground Radar, traverses and juts up, lobbing heavy mortars along a 50% current / 50% linear-lead
     /// parabolic trajectory with green smoke and 2 ground bounces before detonation.
     /// </summary>
@@ -27,7 +27,7 @@ namespace ACE.Server.Vehicles.Deployables
             : base(weenie, guid, parentVehicle, deployer)
         {
             Kind = DeployableKind.MortarTurret;
-            Pallet = PalletSize.Half;
+            Pallet = PalletSize.Full;
             OnlineFlags = DeployableOnlineFlags.Active;
         }
 

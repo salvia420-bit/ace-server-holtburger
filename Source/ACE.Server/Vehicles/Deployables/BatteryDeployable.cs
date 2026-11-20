@@ -6,7 +6,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Vehicles.Deployables
 {
     /// <summary>
-    /// Battery Capacitor Unit (WCID 4000013, Half Pallet).
+    /// Battery Capacitor Unit (WCID 4000013, Unified ISO 6780 Full Pallet).
     /// 600 kJ capacitor bank buffer with 5-bar state-of-charge display.
     /// Stores excess microgrid power and buffers night/cloud deficits and weapon firing spikes.
     /// </summary>
@@ -48,7 +48,7 @@ namespace ACE.Server.Vehicles.Deployables
             : base(weenie, guid, parentVehicle, deployer)
         {
             Kind = DeployableKind.BatteryUnit;
-            Pallet = PalletSize.Half;
+            Pallet = PalletSize.Full;
         }
 
         public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)

@@ -219,7 +219,7 @@ namespace ACE.Server.Tests.Vehicles
                     FloorZ = IsoContainerSpecifications.FloorElevationZ;
                     RoofZ = IsoContainerSpecifications.StandardRoofElevationZ;
                     MaxFullSlots = 10;
-                    MaxHalfSlots = 20;
+                    MaxHalfSlots = 10;
                     HasForkliftPockets = true;
                     ForkliftPocketDimensions = new Vector3(0.356f, 0f, 0.115f);
                     ForkliftPocketCenterDistance = 2.050f;
@@ -239,8 +239,8 @@ namespace ACE.Server.Tests.Vehicles
                     DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
                     FloorZ = IsoContainerSpecifications.FloorElevationZ;
                     RoofZ = IsoContainerSpecifications.StandardRoofElevationZ;
-                    MaxFullSlots = 21;
-                    MaxHalfSlots = 42;
+                    MaxFullSlots = 20;
+                    MaxHalfSlots = 20;
                     HasForkliftPockets = false; // Strictly prohibited per ISO 1496-1
                     HasGooseneckTunnel = false;
                     HasHazardChevrons = false;
@@ -258,8 +258,8 @@ namespace ACE.Server.Tests.Vehicles
                     DoorOpeningDimensions = new Vector2(2.340f, 2.585f);
                     FloorZ = IsoContainerSpecifications.FloorElevationZ;
                     RoofZ = IsoContainerSpecifications.HighCubeRoofElevationZ;
-                    MaxFullSlots = 21;
-                    MaxHalfSlots = 42;
+                    MaxFullSlots = 20;
+                    MaxHalfSlots = 20;
                     HasForkliftPockets = false;
                     HasGooseneckTunnel = true;
                     GooseneckTunnelDimensions = new Vector3(1.020f, 3.150f, 0.120f);
@@ -276,47 +276,35 @@ namespace ACE.Server.Tests.Vehicles
         private void Initialize20ftSlots()
         {
             Slots.Clear();
-            (float x, float y, char orient, float dx, float dy)[] rawSlots = new[]
+            foreach (var r in ContainerLogistics.PinwheelSlots20)
             {
-                (-0.5080f, +2.3889f, 'X', 1.2192f, 1.0160f),
-                (+0.6096f, +2.2873f, 'Y', 1.0160f, 1.2192f),
-                (+0.5080f, +1.1697f, 'X', 1.2192f, 1.0160f),
-                (-0.6096f, +1.2713f, 'Y', 1.0160f, 1.2192f),
-                (-0.5080f, +0.1016f, 'X', 1.2192f, 1.0160f),
-                (+0.6096f, -0.0000f, 'Y', 1.0160f, 1.2192f),
-                (+0.5080f, -1.1176f, 'X', 1.2192f, 1.0160f),
-                (-0.6096f, -1.0160f, 'Y', 1.0160f, 1.2192f),
-                (-0.5080f, -2.2873f, 'Y', 1.0160f, 1.2192f),
-                (+0.5080f, -2.2873f, 'Y', 1.0160f, 1.2192f),
-            };
-
-            for (int i = 0; i < rawSlots.Length; i++)
-            {
-                var r = rawSlots[i];
-                Slots.Add(new PinwheelBaySlot { SlotIndex = i, X = r.x, Y = r.y, Orient = r.orient, Dx = r.dx, Dy = r.dy });
+                Slots.Add(new PinwheelBaySlot
+                {
+                    SlotIndex = r.SlotIndex,
+                    X = (float)r.X,
+                    Y = (float)r.Y,
+                    Orient = r.Orient,
+                    Dx = (float)r.Dx,
+                    Dy = (float)r.Dy,
+                });
             }
         }
 
         private void Initialize40ftSlots()
         {
             Slots.Clear();
-            float[] quadCenters = new[] { +4.8768f, +2.6416f, +0.4064f, -1.8288f };
-            int idx = 0;
-            for (int q = 0; q < quadCenters.Length; q++)
+            foreach (var r in ContainerLogistics.PinwheelSlots40)
             {
-                float yc = quadCenters[q];
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5080f, Y = yc + 0.6096f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6096f, Y = yc + 0.5080f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.5080f, Y = yc - 0.6096f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.6096f, Y = yc - 0.5080f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
+                Slots.Add(new PinwheelBaySlot
+                {
+                    SlotIndex = r.SlotIndex,
+                    X = (float)r.X,
+                    Y = (float)r.Y,
+                    Orient = r.Orient,
+                    Dx = (float)r.Dx,
+                    Dy = (float)r.Dy,
+                });
             }
-
-            // Asymmetric rear tier (5 slots)
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -3.4544f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -4.4704f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -5.4864f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6384f, Y = -3.5560f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6384f, Y = -4.7752f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
         }
 
         public void SetDoorProgress(float progress)
@@ -397,38 +385,19 @@ namespace ACE.Server.Tests.Vehicles
             if (slotIndex < 0 || slotIndex >= Slots.Count)
                 return false;
 
+            if (palletSize != PalletSize.Full && palletSize != PalletSize.Half)
+                return false;
+
             var slot = Slots[slotIndex];
+            if (slot.Occupied || slot.OccupiedSubSlots != 0)
+                return false;
 
-            if (palletSize == PalletSize.Full)
-            {
-                // Full pallet requires entire slot free
-                if (slot.Occupied || slot.OccupiedSubSlots != 0)
-                    return false;
-
-                slot.Occupied = true;
-                slot.OccupiedWcids[0] = wcid;
-                slot.OccupiedWcids[1] = 0;
-                slot.OccupiedPalletSize = PalletSize.Full;
-                slot.OccupiedSubSlots = 0x03; // both subslots
-                return true;
-            }
-            else if (palletSize == PalletSize.Half)
-            {
-                // Half pallet occupies subslot 0 or 1
-                int sub = subSlot & 1;
-                byte mask = (byte)(1 << sub);
-                if ((slot.OccupiedSubSlots & mask) != 0 || (slot.OccupiedPalletSize == PalletSize.Full))
-                    return false;
-
-                slot.OccupiedSubSlots |= mask;
-                slot.OccupiedWcids[sub] = wcid;
-                slot.OccupiedPalletSize = PalletSize.Half;
-                if (slot.OccupiedSubSlots == 0x03)
-                    slot.Occupied = true;
-                return true;
-            }
-
-            return false;
+            slot.Occupied = true;
+            slot.OccupiedWcids[0] = wcid;
+            slot.OccupiedWcids[1] = 0;
+            slot.OccupiedPalletSize = PalletSize.Full;
+            slot.OccupiedSubSlots = 0x03;
+            return true;
         }
 
         public bool TryUnpackSlot(int slotIndex, out uint wcid, sbyte subSlot = -1)
@@ -444,44 +413,16 @@ namespace ACE.Server.Tests.Vehicles
             if (!slot.Occupied && slot.OccupiedSubSlots == 0)
                 return false;
 
-            if (slot.OccupiedPalletSize == PalletSize.Full)
-            {
-                wcid = slot.OccupiedWcids[0];
-                slot.Occupied = false;
-                slot.OccupiedWcids[0] = 0;
-                slot.OccupiedWcids[1] = 0;
-                slot.OccupiedPalletSize = PalletSize.None;
-                slot.OccupiedSubSlots = 0;
-                return true;
-            }
-            else if (slot.OccupiedPalletSize == PalletSize.Half)
-            {
-                int targetSub;
-                if (subSlot == 0 || subSlot == 1)
-                {
-                    targetSub = subSlot;
-                    if ((slot.OccupiedSubSlots & (1 << targetSub)) == 0)
-                        return false;
-                }
-                else
-                {
-                    targetSub = (slot.OccupiedSubSlots & 0x01) != 0 ? 0 : 1;
-                    if ((slot.OccupiedSubSlots & (1 << targetSub)) == 0)
-                        return false;
-                }
+            if (slot.OccupiedPalletSize == PalletSize.None)
+                return false;
 
-                wcid = slot.OccupiedWcids[targetSub];
-                slot.OccupiedWcids[targetSub] = 0;
-                slot.OccupiedSubSlots &= (byte)~(1 << targetSub);
-                slot.Occupied = false;
-                if (slot.OccupiedSubSlots == 0)
-                {
-                    slot.OccupiedPalletSize = PalletSize.None;
-                }
-                return true;
-            }
-
-            return false;
+            wcid = slot.OccupiedWcids[0] != 0 ? slot.OccupiedWcids[0] : slot.OccupiedWcids[1];
+            slot.Occupied = false;
+            slot.OccupiedWcids[0] = 0;
+            slot.OccupiedWcids[1] = 0;
+            slot.OccupiedPalletSize = PalletSize.None;
+            slot.OccupiedSubSlots = 0;
+            return true;
         }
 
         public int UnpackAll(out List<uint> unpackedWcids)
@@ -494,32 +435,15 @@ namespace ACE.Server.Tests.Vehicles
             {
                 if (slot.Occupied || slot.OccupiedSubSlots != 0)
                 {
-                    if (slot.OccupiedPalletSize == PalletSize.Full)
-                    {
-                        if (slot.OccupiedWcids[0] != 0)
-                            unpackedWcids.Add(slot.OccupiedWcids[0]);
+                    uint wcid = slot.OccupiedWcids[0] != 0 ? slot.OccupiedWcids[0] : slot.OccupiedWcids[1];
+                    if (wcid != 0)
+                        unpackedWcids.Add(wcid);
 
-                        slot.Occupied = false;
-                        slot.OccupiedWcids[0] = 0;
-                        slot.OccupiedWcids[1] = 0;
-                        slot.OccupiedPalletSize = PalletSize.None;
-                        slot.OccupiedSubSlots = 0;
-                    }
-                    else if (slot.OccupiedPalletSize == PalletSize.Half)
-                    {
-                        for (int i = 0; i < 2; i++)
-                        {
-                            if ((slot.OccupiedSubSlots & (1 << i)) != 0 && slot.OccupiedWcids[i] != 0)
-                            {
-                                unpackedWcids.Add(slot.OccupiedWcids[i]);
-                                slot.OccupiedWcids[i] = 0;
-                            }
-                        }
-
-                        slot.Occupied = false;
-                        slot.OccupiedPalletSize = PalletSize.None;
-                        slot.OccupiedSubSlots = 0;
-                    }
+                    slot.Occupied = false;
+                    slot.OccupiedWcids[0] = 0;
+                    slot.OccupiedWcids[1] = 0;
+                    slot.OccupiedPalletSize = PalletSize.None;
+                    slot.OccupiedSubSlots = 0;
                 }
             }
 
@@ -782,17 +706,17 @@ namespace ACE.Server.Tests.Vehicles
             var c40 = new MockIsoContainer(IsoContainerSpecifications.Wcid40ft);
             var c40hc = new MockIsoContainer(IsoContainerSpecifications.Wcid40ftHC);
 
-            Assert.AreEqual(10, c20.MaxFullSlots, "20ft holds 10 Full GMA pallets");
-            Assert.AreEqual(20, c20.MaxHalfSlots, "20ft holds 20 Half GMA pallets");
+            Assert.AreEqual(10, c20.MaxFullSlots, "20ft holds 10 unified ISO 6780 pallets");
+            Assert.AreEqual(10, c20.MaxHalfSlots, "20ft MaxHalfSlots mirrors unified 10 slots");
             Assert.AreEqual(10, c20.Slots.Count, "20ft floor grid has 10 defined slot locations");
 
-            Assert.AreEqual(21, c40.MaxFullSlots, "40ft holds 21 Full GMA pallets");
-            Assert.AreEqual(42, c40.MaxHalfSlots, "40ft holds 42 Half GMA pallets");
-            Assert.AreEqual(21, c40.Slots.Count, "40ft floor grid has 21 defined slot locations");
+            Assert.AreEqual(20, c40.MaxFullSlots, "40ft holds 20 unified ISO 6780 pallets");
+            Assert.AreEqual(20, c40.MaxHalfSlots, "40ft MaxHalfSlots mirrors unified 20 slots");
+            Assert.AreEqual(20, c40.Slots.Count, "40ft floor grid has 20 defined slot locations");
 
-            Assert.AreEqual(21, c40hc.MaxFullSlots, "40HC holds 21 Full GMA pallets");
-            Assert.AreEqual(42, c40hc.MaxHalfSlots, "40HC holds 42 Half GMA pallets");
-            Assert.AreEqual(21, c40hc.Slots.Count, "40HC floor grid has 21 defined slot locations");
+            Assert.AreEqual(20, c40hc.MaxFullSlots, "40HC holds 20 unified ISO 6780 pallets");
+            Assert.AreEqual(20, c40hc.MaxHalfSlots, "40HC MaxHalfSlots mirrors unified 20 slots");
+            Assert.AreEqual(20, c40hc.Slots.Count, "40HC floor grid has 20 defined slot locations");
         }
 
         [TestMethod]
@@ -1104,16 +1028,7 @@ namespace ACE.Server.Tests.Vehicles
             var c20 = new MockIsoContainer(IsoContainerSpecifications.Wcid20ft);
             c20.SetDoorProgress(1.0f); // Doors must be open
 
-            // 9 Deployables from specification:
-            // 4000002 AN/TPS-1 Mobile Radar (Full)
-            // 4000010 Flux Pod (Full)
-            // 4000011 Solar Panels (Full)
-            // 4000012 Power Generator (Full)
-            // 4000013 Battery Unit (Half)
-            // 4000014 Missile Turret (Full)
-            // 4000015 Ground Radar (Half)
-            // 4000016 Mortar Turret (Half)
-            // 4000017 Heavy Laser Turret (Half)
+            // 9 Deployables all unified on ISO 6780 Full pallets:
             uint[] deployables = new uint[]
             {
                 4000002, // AN/TPS-1 Radar
@@ -1130,10 +1045,8 @@ namespace ACE.Server.Tests.Vehicles
             for (int i = 0; i < deployables.Length; i++)
             {
                 uint wcid = deployables[i];
-                bool isFull = (wcid == 4000002 || wcid == 4000010 || wcid == 4000011 || wcid == 4000012 || wcid == 4000014);
-                PalletSize pSize = isFull ? PalletSize.Full : PalletSize.Half;
-
-                bool loaded = c20.TryLoadWcid(i, wcid, pSize);
+                Assert.AreEqual(PalletSize.Full, IsoDeployable.DeterminePalletSize(wcid), $"WCID {wcid} must use unified PalletSize.Full");
+                bool loaded = c20.TryLoadWcid(i, wcid, PalletSize.Full);
                 Assert.IsTrue(loaded, $"Deployable {wcid} must load successfully into slot {i}");
             }
 
@@ -1150,26 +1063,26 @@ namespace ACE.Server.Tests.Vehicles
         {
             var c20 = new MockIsoContainer(IsoContainerSpecifications.Wcid20ft);
             float doorHeight = c20.DoorOpeningDimensions.Y; // 2.280m
-            float palletHeight = 0.1397f;                  // ANSI MH1 GMA pallet
+            float jackLiftM = 0.077f;                      // +7.7cm raised pallet jack clearance
 
             (uint wcid, string name, float stowedH)[] catalog = new[]
             {
-                (4000002u, "AN/TPS-1 Mobile Radar", 2.10f),
-                (4000010u, "Flux Pod", 1.45f),
-                (4000011u, "Solar Panels", 1.10f),
-                (4000012u, "Power Generator", 1.60f),
-                (4000013u, "Battery Unit", 1.20f),
-                (4000014u, "Missile Turret", 1.25f),
-                (4000015u, "Ground Radar", 1.80f),
-                (4000016u, "Mortar Turret", 1.15f),
-                (4000017u, "Heavy Laser Turret", 1.05f),
+                (4000002u, "AN/TPS-1 Mobile Radar", 2.04f),
+                (4000010u, "Flux Pod", 1.72f),
+                (4000011u, "Solar Panels", 1.38f),
+                (4000012u, "Power Generator", 1.38f),
+                (4000013u, "Battery Unit", 1.24f),
+                (4000014u, "Missile Turret", 1.62f),
+                (4000015u, "Ground Radar", 1.18f),
+                (4000016u, "Mortar Turret", 1.22f),
+                (4000017u, "Heavy Laser Turret", 1.32f),
             };
 
             foreach (var item in catalog)
             {
-                Assert.IsTrue(item.stowedH <= 2.14f, $"{item.name} stowed height ({item.stowedH}m) must be <= 2.14m");
-                float totalHeight = item.stowedH + palletHeight;
-                Assert.IsTrue(totalHeight <= doorHeight, $"{item.name} total stack height ({totalHeight:F4}m) must clear door ({doorHeight}m)");
+                Assert.IsTrue(item.stowedH <= 2.05f, $"{item.name} total stowed height ({item.stowedH}m) must be <= 2.05m");
+                float raisedHeight = item.stowedH + jackLiftM;
+                Assert.IsTrue(raisedHeight <= doorHeight, $"{item.name} jack-lifted height ({raisedHeight:F4}m) must clear door ({doorHeight}m)");
             }
         }
 
@@ -1198,14 +1111,14 @@ namespace ACE.Server.Tests.Vehicles
             var c40 = new MockIsoContainer(IsoContainerSpecifications.Wcid40ft);
             c40.SetDoorProgress(1.0f);
 
-            // Fill all 21 slots with Full pallets
-            for (int i = 0; i < 21; i++)
+            // Fill all 20 slots with Full pallets (2x10 grid)
+            for (int i = 0; i < 20; i++)
             {
                 Assert.IsTrue(c40.TryLoadWcid(i, 4000010, PalletSize.Full));
             }
 
-            // Attempting to load a 22nd full pallet fails
-            Assert.IsFalse(c40.TryLoadWcid(21, 4000010, PalletSize.Full));
+            // Attempting to load a 21st full pallet fails
+            Assert.IsFalse(c40.TryLoadWcid(20, 4000010, PalletSize.Full));
         }
 
         [TestMethod]
@@ -1214,18 +1127,15 @@ namespace ACE.Server.Tests.Vehicles
             var c20 = new MockIsoContainer(IsoContainerSpecifications.Wcid20ft);
             c20.SetDoorProgress(1.0f);
 
-            // Load half pallet into SubSlot 0
+            // Legacy PalletSize.Half normalizes to unified Full occupancy on slot 0
             Assert.IsTrue(c20.TryLoadWcid(0, 4000013, PalletSize.Half, subSlot: 0));
+            Assert.IsTrue(c20.Slots[0].Occupied);
+            Assert.AreEqual(PalletSize.Full, c20.Slots[0].OccupiedPalletSize);
 
-            // Attempting to load a Full pallet into slot 0 must fail because SubSlot 0 is occupied
+            // Attempting any second load into slot 0 (Full or Half, subSlot 0 or 1) must fail
             Assert.IsFalse(c20.TryLoadWcid(0, 4000010, PalletSize.Full));
-
-            // Loading a second half pallet into SubSlot 1 succeeds
-            Assert.IsTrue(c20.TryLoadWcid(0, 4000015, PalletSize.Half, subSlot: 1));
-
-            // Slot is now completely full (both subslots occupied)
+            Assert.IsFalse(c20.TryLoadWcid(0, 4000015, PalletSize.Half, subSlot: 1));
             Assert.IsFalse(c20.TryLoadWcid(0, 4000016, PalletSize.Half, subSlot: 0));
-            Assert.IsFalse(c20.TryLoadWcid(0, 4000017, PalletSize.Half, subSlot: 1));
         }
 
         [TestMethod]
@@ -1287,48 +1197,36 @@ namespace ACE.Server.Tests.Vehicles
             var container = new IsoDeployable(IsoDeployable.Wcid20ft);
             container.SetDoorProgress(1.0f);
 
-            // Load subslot 0: Battery Unit (4000013)
-            bool loaded0 = container.TryLoadWcid(3, 4000013, PalletSize.Half, subSlot: 0);
-            Assert.IsTrue(loaded0, "Battery Unit must load into slot 3 subslot 0");
+            // Legacy PalletSize.Half request normalizes to unified Full pallet on slot 3 (subSlot = 0)
+            bool loaded0 = container.TryLoadWcid(3, 4000013, PalletSize.Half, subSlot: 1);
+            Assert.IsTrue(loaded0, "Battery Unit must load into slot 3 normalized to Full");
 
-            // Load subslot 1: Ground Radar (4000015)
+            // Attempting to co-locate another pallet in slot 3 must fail
             bool loaded1 = container.TryLoadWcid(3, 4000015, PalletSize.Half, subSlot: 1);
-            Assert.IsTrue(loaded1, "Ground Radar must load into slot 3 subslot 1");
+            Assert.IsFalse(loaded1, "Unified 1-pallet-per-slot bay must reject second unit in slot 3");
 
-            // Verify both WCIDs are preserved simultaneously in slot 3
             var slot3 = container.Slots[3];
-            Assert.AreEqual(4000013u, slot3.OccupiedWcids[0], "Slot 3 subslot 0 must retain Battery Unit WCID 4000013");
-            Assert.AreEqual(4000015u, slot3.OccupiedWcids[1], "Slot 3 subslot 1 must retain Ground Radar WCID 4000015");
-            Assert.AreEqual(0x03, slot3.OccupiedSubSlots, "Both subslots 0 and 1 must be marked occupied (mask 0x03)");
-            Assert.IsTrue(slot3.Occupied, "Slot 3 must be marked fully occupied");
-            Assert.AreEqual(PalletSize.Half, slot3.OccupiedPalletSize);
+            Assert.AreEqual(4000013u, slot3.OccupiedWcids[0]);
+            Assert.AreEqual(0u, slot3.OccupiedWcids[1]);
+            Assert.AreEqual(0x03, slot3.OccupiedSubSlots);
+            Assert.IsTrue(slot3.Occupied);
+            Assert.AreEqual(PalletSize.Full, slot3.OccupiedPalletSize);
 
-            // Verify CreateContainerStateMsg emits two distinct wire records for slot 3
+            // Verify CreateContainerStateMsg emits 1 unified Full wire record with SubSlot == 0
             var stateMsg = container.CreateContainerStateMsg();
             var slot3WireRecords = stateMsg.Slots.Where(s => s.SlotIndex == 3).ToList();
-            Assert.AreEqual(2, slot3WireRecords.Count, "State wire message must contain exactly 2 records for co-located slot 3");
+            Assert.AreEqual(1, slot3WireRecords.Count, "Unified bay emits 1 wire record for slot 3");
+            Assert.AreEqual((byte)PalletSize.Full, slot3WireRecords[0].PalletSize);
+            Assert.AreEqual((byte)0, slot3WireRecords[0].SubSlot);
+            Assert.AreEqual(4000013u, slot3WireRecords[0].CargoWcid);
 
-            var rec0 = slot3WireRecords.First(s => s.SubSlot == 0);
-            Assert.AreEqual((byte)PalletSize.Half, rec0.PalletSize);
-            Assert.AreEqual(4000013u, rec0.CargoWcid);
-
-            var rec1 = slot3WireRecords.First(s => s.SubSlot == 1);
-            Assert.AreEqual((byte)PalletSize.Half, rec1.PalletSize);
-            Assert.AreEqual(4000015u, rec1.CargoWcid);
-
-            // Verify individual subslot unpacking without data loss
+            // Verify unpacking clears slot completely
             Assert.IsTrue(container.TryUnpackSlot(3, out uint unpacked0, subSlot: 0));
             Assert.AreEqual(4000013u, unpacked0);
-            Assert.AreEqual(0u, slot3.OccupiedWcids[0], "Subslot 0 must be cleared");
-            Assert.AreEqual(4000015u, slot3.OccupiedWcids[1], "Subslot 1 must remain intact with WCID 4000015");
-            Assert.AreEqual(0x02, slot3.OccupiedSubSlots, "Subslot 1 mask bit must remain active");
-            Assert.IsFalse(slot3.Occupied, "Slot 3 is no longer fully occupied");
-
-            Assert.IsTrue(container.TryUnpackSlot(3, out uint unpacked1, subSlot: 1));
-            Assert.AreEqual(4000015u, unpacked1);
-            Assert.AreEqual(0u, slot3.OccupiedWcids[1], "Subslot 1 must now be cleared");
-            Assert.AreEqual(0x00, slot3.OccupiedSubSlots, "Slot 3 subslots mask must be 0");
+            Assert.AreEqual(0u, slot3.OccupiedWcids[0]);
+            Assert.AreEqual(0x00, slot3.OccupiedSubSlots);
             Assert.AreEqual(PalletSize.None, slot3.OccupiedPalletSize);
+            Assert.IsFalse(slot3.Occupied);
         }
 
         [TestMethod]
@@ -1337,20 +1235,16 @@ namespace ACE.Server.Tests.Vehicles
             var container = new IsoDeployable(IsoDeployable.Wcid20ft);
             container.SetDoorProgress(1.0f);
 
-            // Bay 0: Flux Pod (Full)
+            // Load 5 deployables across slots 0..4 (all unified Full)
             Assert.IsTrue(container.TryLoadWcid(0, 4000010, PalletSize.Full));
-
-            // Bay 3: Battery Unit (Half, subslot 0) & Ground Radar (Half, subslot 1)
-            Assert.IsTrue(container.TryLoadWcid(3, 4000013, PalletSize.Half, subSlot: 0));
-            Assert.IsTrue(container.TryLoadWcid(3, 4000015, PalletSize.Half, subSlot: 1));
-
-            // Bay 5: Mortar Turret (Half, subslot 0) & Laser Turret (Half, subslot 1)
-            Assert.IsTrue(container.TryLoadWcid(5, 4000016, PalletSize.Half, subSlot: 0));
-            Assert.IsTrue(container.TryLoadWcid(5, 4000017, PalletSize.Half, subSlot: 1));
+            Assert.IsTrue(container.TryLoadWcid(1, 4000013, PalletSize.Full));
+            Assert.IsTrue(container.TryLoadWcid(2, 4000015, PalletSize.Full));
+            Assert.IsTrue(container.TryLoadWcid(3, 4000016, PalletSize.Full));
+            Assert.IsTrue(container.TryLoadWcid(4, 4000017, PalletSize.Full));
 
             // Unpack all 5 items
             int count = container.UnpackAll(out List<uint> unpackedWcids);
-            Assert.AreEqual(5, count, "UnpackAll must recover all 5 deployables across full and shared half-bays");
+            Assert.AreEqual(5, count, "UnpackAll must recover all 5 deployables across unified bays");
             CollectionAssert.AreEquivalent(new uint[] { 4000010, 4000013, 4000015, 4000016, 4000017 }, unpackedWcids);
 
             // Verify all bays completely reset
@@ -1374,27 +1268,29 @@ namespace ACE.Server.Tests.Vehicles
             Assert.AreEqual(0.0f, container.DoorProgress);
             Assert.AreEqual(ACE.Server.Vehicles.Deployables.ContainerDoorState.Closed, container.DoorState);
 
-            // Load FOB20 preset with ignoreDoorState: true
-            Assert.IsTrue(container.TryLoadWcid(0, 4000010, subSlot: 0, ignoreDoorState: true)); // Flux Pod (Full)
-            Assert.IsTrue(container.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true)); // Solar Panels (Full)
-            Assert.IsTrue(container.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true)); // Power Generator (Full)
-            Assert.IsTrue(container.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true)); // Battery Unit (Half sub 0)
-            Assert.IsTrue(container.TryLoadWcid(3, 4000015, subSlot: 1, ignoreDoorState: true)); // Ground Radar (Half sub 1)
-            Assert.IsTrue(container.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true)); // Missile Turret (Full)
-            Assert.IsTrue(container.TryLoadWcid(5, 4000016, subSlot: 0, ignoreDoorState: true)); // Mortar Turret (Half sub 0)
-            Assert.IsTrue(container.TryLoadWcid(5, 4000017, subSlot: 1, ignoreDoorState: true)); // Laser Turret (Half sub 1)
-            Assert.IsTrue(container.TryLoadWcid(6, 4000002, subSlot: 0, ignoreDoorState: true)); // AN/TPS-1 Radar (Full)
+            // Load FOB20 preset across slots 0..8 (subSlot: 0) with ignoreDoorState: true
+            Assert.IsTrue(container.TryLoadWcid(0, 4000010, subSlot: 0, ignoreDoorState: true)); // Flux Pod
+            Assert.IsTrue(container.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true)); // Solar Panels
+            Assert.IsTrue(container.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true)); // Power Generator
+            Assert.IsTrue(container.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true)); // Battery Unit
+            Assert.IsTrue(container.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true)); // Missile Turret
+            Assert.IsTrue(container.TryLoadWcid(5, 4000015, subSlot: 0, ignoreDoorState: true)); // Ground Radar
+            Assert.IsTrue(container.TryLoadWcid(6, 4000016, subSlot: 0, ignoreDoorState: true)); // Mortar Turret
+            Assert.IsTrue(container.TryLoadWcid(7, 4000017, subSlot: 0, ignoreDoorState: true)); // Laser Turret
+            Assert.IsTrue(container.TryLoadWcid(8, 4000002, subSlot: 0, ignoreDoorState: true)); // AN/TPS-1 Radar
 
-            // Verify 7 full bays are occupied (out of 10)
-            Assert.AreEqual(7, container.OccupiedFullBayCount, "FOB20 loadout must occupy exactly 7 full bays");
+            // Verify 9 full bays are occupied (out of 10)
+            Assert.AreEqual(9, container.OccupiedFullBayCount, "FOB20 loadout must occupy 9 of 10 unified bays");
+            Assert.AreEqual(10, container.MaxFullSlots);
 
             // Doors must have remained closed during preset loading
             Assert.AreEqual(0.0f, container.DoorProgress);
             Assert.AreEqual(ACE.Server.Vehicles.Deployables.ContainerDoorState.Closed, container.DoorState);
 
-            // Verify network wire message contains all 9 distinct slot wire items
+            // Verify network wire message contains all 9 distinct slot wire items as Full / SubSlot=0
             var wireMsg = container.CreateContainerStateMsg();
             Assert.AreEqual(9, wireMsg.Slots.Count, "Wire message must serialize all 9 stowed cargo items");
+            Assert.IsTrue(wireMsg.Slots.All(s => s.PalletSize == (byte)PalletSize.Full && s.SubSlot == 0));
 
             // Verify that opening doors and unpacking recovers all 9 deployables
             container.SetDoorProgress(1.0f);
@@ -1410,22 +1306,23 @@ namespace ACE.Server.Tests.Vehicles
 
             Assert.AreEqual(0.0f, container.DoorProgress);
 
-            // Load FOB40 preset with ignoreDoorState: true
+            // Load FOB40 preset across slots 0..8 (subSlot: 0) with ignoreDoorState: true
             Assert.IsTrue(container.TryLoadWcid(0, 4000010, subSlot: 0, ignoreDoorState: true));
             Assert.IsTrue(container.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true));
             Assert.IsTrue(container.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true));
             Assert.IsTrue(container.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true));
-            Assert.IsTrue(container.TryLoadWcid(3, 4000015, subSlot: 1, ignoreDoorState: true));
             Assert.IsTrue(container.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true));
-            Assert.IsTrue(container.TryLoadWcid(5, 4000016, subSlot: 0, ignoreDoorState: true));
-            Assert.IsTrue(container.TryLoadWcid(5, 4000017, subSlot: 1, ignoreDoorState: true));
-            Assert.IsTrue(container.TryLoadWcid(6, 4000002, subSlot: 0, ignoreDoorState: true));
+            Assert.IsTrue(container.TryLoadWcid(5, 4000015, subSlot: 0, ignoreDoorState: true));
+            Assert.IsTrue(container.TryLoadWcid(6, 4000016, subSlot: 0, ignoreDoorState: true));
+            Assert.IsTrue(container.TryLoadWcid(7, 4000017, subSlot: 0, ignoreDoorState: true));
+            Assert.IsTrue(container.TryLoadWcid(8, 4000002, subSlot: 0, ignoreDoorState: true));
 
-            Assert.AreEqual(7, container.OccupiedFullBayCount, "FOB40 occupies 7 bays of 21");
-            Assert.AreEqual(21, container.MaxFullSlots);
+            Assert.AreEqual(9, container.OccupiedFullBayCount, "FOB40 occupies 9 bays of 20");
+            Assert.AreEqual(20, container.MaxFullSlots);
 
             var wireMsg = container.CreateContainerStateMsg();
             Assert.AreEqual(9, wireMsg.Slots.Count);
+            Assert.IsTrue(wireMsg.Slots.All(s => s.PalletSize == (byte)PalletSize.Full && s.SubSlot == 0));
 
             container.SetDoorProgress(1.0f);
             int unpackedCount = container.UnpackAll(out List<uint> unpackedWcids);
@@ -1677,10 +1574,9 @@ namespace ACE.Server.Tests.Vehicles
                 var fullState = new PalletCargoState { HasState = true, FuelRemaining = 123.5f };
                 Assert.IsTrue(container.TryLoadWcid(0, 4000012u, PalletSize.Full, 0, ignoreDoorState: true, fullState));
 
-                var halfState0 = new PalletCargoState { HasState = true, AmmoRemaining = 7 };
-                var halfState1 = new PalletCargoState { HasState = true, EnergyStoredJoules = 456789f };
-                Assert.IsTrue(container.TryLoadWcid(1, 4000016u, PalletSize.Half, 0, ignoreDoorState: true, halfState0));
-                Assert.IsTrue(container.TryLoadWcid(1, 4000013u, PalletSize.Half, 1, ignoreDoorState: true, halfState1));
+                // Passing legacy PalletSize.Half normalizes cleanly to PalletSize.Full with CargoState intact
+                var normalizedState = new PalletCargoState { HasState = true, AmmoRemaining = 7, EnergyStoredJoules = 456789f };
+                Assert.IsTrue(container.TryLoadWcid(1, 4000016u, PalletSize.Half, 1, ignoreDoorState: true, normalizedState));
 
                 Assert.IsTrue(container.TryLoadWcid(2, 4000002u, PalletSize.Full, 0, ignoreDoorState: true, null));
 
@@ -1694,22 +1590,15 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.IsTrue(container.Slots[0].CargoStates[0].HasState);
                 Assert.AreEqual(123.5f, container.Slots[0].CargoStates[0].FuelRemaining, 1e-4f);
 
-                Assert.IsFalse(container.TryUnpackSlot(1, out ACE.Server.WorldObjects.WorldObject sp1, 1));
+                Assert.IsFalse(container.TryUnpackSlot(1, out ACE.Server.WorldObjects.WorldObject sp1, 0));
                 Assert.IsNull(sp1);
                 Assert.IsTrue(container.Slots[1].Occupied);
                 Assert.AreEqual((byte)0x03, container.Slots[1].OccupiedSubSlots);
-                Assert.AreEqual(PalletSize.Half, container.Slots[1].OccupiedPalletSize);
+                Assert.AreEqual(PalletSize.Full, container.Slots[1].OccupiedPalletSize);
                 Assert.AreEqual(4000016u, container.Slots[1].OccupiedWcids[0]);
-                Assert.AreEqual(4000013u, container.Slots[1].OccupiedWcids[1]);
-                Assert.IsTrue(container.Slots[1].CargoStates[1].HasState);
-                Assert.AreEqual(456789f, container.Slots[1].CargoStates[1].EnergyStoredJoules, 1e-2f);
-
-                // Also verify half-pallet auto-select (subSlot = -1) rolls back into subSlot 0 with its state
-                Assert.IsFalse(container.TryUnpackSlot(1, out ACE.Server.WorldObjects.WorldObject sp1Auto, -1));
-                Assert.IsNull(sp1Auto);
-                Assert.AreEqual((byte)0x03, container.Slots[1].OccupiedSubSlots);
-                Assert.AreEqual(4000016u, container.Slots[1].OccupiedWcids[0]);
+                Assert.IsTrue(container.Slots[1].CargoStates[0].HasState);
                 Assert.AreEqual((ushort)7, container.Slots[1].CargoStates[0].AmmoRemaining);
+                Assert.AreEqual(456789f, container.Slots[1].CargoStates[0].EnergyStoredJoules, 1e-2f);
 
                 Assert.IsFalse(container.TryUnpackSlot(2, out ACE.Server.WorldObjects.WorldObject sp2));
                 Assert.IsNull(sp2);

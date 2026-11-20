@@ -11,7 +11,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Vehicles.Deployables
 {
     /// <summary>
-    /// Ground Radar (WCID 4000015, Half Pallet).
+    /// Ground Radar (WCID 4000015, Unified ISO 6780 Full Pallet).
     /// 600m spinning surface radar (30 RPM = 180 deg/s) tracking outdoor players and ground vehicles via IFF,
     /// with optional monster targeting. Broadcasts Vehicle_GroundContacts (0x090D).
     /// </summary>
@@ -39,7 +39,7 @@ namespace ACE.Server.Vehicles.Deployables
             : base(weenie, guid, parentVehicle, deployer)
         {
             Kind = DeployableKind.GroundRadar;
-            Pallet = PalletSize.Half;
+            Pallet = PalletSize.Full;
             OnlineFlags = DeployableOnlineFlags.Active;
             DeployerMonarchId = deployer?.MonarchId ?? deployer?.Allegiance?.MonarchId ?? 0;
             DeployerFellowshipId = deployer?.Fellowship != null ? (uint)deployer.Fellowship.GetHashCode() : 0;

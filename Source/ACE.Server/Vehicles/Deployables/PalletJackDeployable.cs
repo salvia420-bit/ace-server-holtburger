@@ -86,7 +86,7 @@ namespace ACE.Server.Vehicles.Deployables
                 WcidPalletJack,
                 "hbpallet_jack",
                 "ISO 3691-5 Walk-Behind Pallet Jack",
-                "Pedestrian low-lift pallet jack. Grab tiller with [B] to move GMA pallets.");
+                "Pedestrian low-lift pallet jack. Grab tiller with [B] to move ISO 6780 pallets.");
 
         public void SyncFromLocation()
         {
@@ -488,7 +488,7 @@ namespace ACE.Server.Vehicles.Deployables
 
             CarriedCargoState = target.CaptureCargoState();
             CarriedWcid = target.Wcid;
-            CarriedPalletSize = target.Pallet;
+            CarriedPalletSize = target.Pallet == PalletSize.Half ? PalletSize.Full : target.Pallet;
 
             target.Destroy();
 
@@ -672,7 +672,7 @@ namespace ACE.Server.Vehicles.Deployables
                 return false;
             }
 
-            var box = ContainerLogistics.GetSlotSubBox(in slotDefs[slotIndex], palletSize, subSlot);
+            var box = ContainerLogistics.GetSlotSubBox(in slotDefs[slotIndex], PalletSize.Full, 0);
             double distToSlot = Math.Sqrt((localX - box.X) * (localX - box.X) + (localY - box.Y) * (localY - box.Y));
             if (distToSlot > MaxSlotEngageDistanceM)
             {
@@ -728,18 +728,16 @@ namespace ACE.Server.Vehicles.Deployables
                 error = $"Invalid container bay slot {slotIndex}.";
                 return false;
             }
-            if (subSlot > 1)
+            if (subSlot != 0)
             {
                 error = $"Invalid sub-slot {subSlot}.";
                 return false;
             }
 
-            var slotObj = container.Slots[slotIndex];
-            var slotSize = slotObj.OccupiedPalletSize != PalletSize.None ? slotObj.OccupiedPalletSize : PalletSize.Full;
-            if (!IsNearContainerSlot(container, slotIndex, subSlot, slotSize, out error))
+            if (!IsNearContainerSlot(container, slotIndex, 0, PalletSize.Full, out error))
                 return false;
 
-            var lifo = ContainerLogistics.IsSlotReachableForUnload(container, slotIndex, subSlot);
+            var lifo = ContainerLogistics.IsSlotReachableForUnload(container, slotIndex, 0);
             if (!lifo.Reachable)
             {
                 error = lifo.BlockedBySlotIndex.HasValue
@@ -748,7 +746,7 @@ namespace ACE.Server.Vehicles.Deployables
                 return false;
             }
 
-            if (!container.TryUnpackSlot(slotIndex, out uint wcid, out PalletCargoState cargoState, (sbyte)subSlot))
+            if (!container.TryUnpackSlot(slotIndex, out uint wcid, out PalletCargoState cargoState, 0))
             {
                 error = $"Slot {slotIndex} is empty or unavailable.";
                 return false;
@@ -802,23 +800,23 @@ namespace ACE.Server.Vehicles.Deployables
             }
 
             var palletSize = CarriedPalletSize != PalletSize.None
-                ? CarriedPalletSize
+                ? (CarriedPalletSize == PalletSize.Half ? PalletSize.Full : CarriedPalletSize)
                 : IsoContainerDeployable.DeterminePalletSize(CarriedWcid);
             if (palletSize == PalletSize.None)
             {
-                error = "Carried cargo has no valid GMA pallet size.";
+                error = "Carried cargo has no valid ISO 6780 pallet size.";
                 return false;
             }
-            if (subSlot > 1 || (palletSize == PalletSize.Full && subSlot != 0))
+            if (subSlot != 0)
             {
                 error = $"Invalid sub-slot {subSlot} for {palletSize} pallet.";
                 return false;
             }
 
-            if (!IsNearContainerSlot(container, slotIndex, subSlot, palletSize, out error))
+            if (!IsNearContainerSlot(container, slotIndex, 0, palletSize, out error))
                 return false;
 
-            var lifo = ContainerLogistics.IsSlotReachableForLoad(container, slotIndex, subSlot, palletSize);
+            var lifo = ContainerLogistics.IsSlotReachableForLoad(container, slotIndex, 0, palletSize);
             if (!lifo.Reachable)
             {
                 if (lifo.Reason == "slot_occupied")
@@ -830,7 +828,7 @@ namespace ACE.Server.Vehicles.Deployables
                 return false;
             }
 
-            if (!container.TryLoadWcid(slotIndex, CarriedWcid, palletSize, subSlot, ignoreDoorState: false, cargoState: CarriedCargoState))
+            if (!container.TryLoadWcid(slotIndex, CarriedWcid, palletSize, 0, ignoreDoorState: false, cargoState: CarriedCargoState))
             {
                 error = $"Failed to load pallet into bay {slotIndex}.";
                 return false;

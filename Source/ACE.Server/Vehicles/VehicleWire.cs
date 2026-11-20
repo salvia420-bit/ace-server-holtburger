@@ -1092,6 +1092,7 @@ namespace ACE.Server.Vehicles
     public enum PalletSize : byte
     {
         None = 0,
+        /// <summary>Deprecated on HBV1 v7: all deployables now use unified ISO 6780 Full pallets; retained for wire enum stability.</summary>
         Half = 1,
         Full = 2,
     }

@@ -505,15 +505,15 @@ namespace ACE.Server.Vehicles
                         c.TryLoadWcid(0, 4000010, subSlot: 0, ignoreDoorState: true); // Flux Pod
                         c.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true); // Solar Panels
                         c.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true); // Power Generator
-                        c.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true); // Battery Unit (subslot 0)
-                        c.TryLoadWcid(3, 4000015, subSlot: 1, ignoreDoorState: true); // Ground Radar (subslot 1)
+                        c.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true); // Battery Unit
                         c.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true); // Missile Turret
-                        c.TryLoadWcid(5, 4000016, subSlot: 0, ignoreDoorState: true); // Mortar Turret (subslot 0)
-                        c.TryLoadWcid(5, 4000017, subSlot: 1, ignoreDoorState: true); // Laser Turret (subslot 1)
-                        c.TryLoadWcid(6, 4000002, subSlot: 0, ignoreDoorState: true); // AN/TPS-1 Radar Station
+                        c.TryLoadWcid(5, 4000015, subSlot: 0, ignoreDoorState: true); // Ground Radar
+                        c.TryLoadWcid(6, 4000016, subSlot: 0, ignoreDoorState: true); // Mortar Turret
+                        c.TryLoadWcid(7, 4000017, subSlot: 0, ignoreDoorState: true); // Laser Turret
+                        c.TryLoadWcid(8, 4000002, subSlot: 0, ignoreDoorState: true); // AN/TPS-1 Radar Station
                         c.BroadcastState();
 
-                        CommandHandlerHelper.WriteOutputInfo(session, $"spawned 20ft ISO container 0x{c.Guid.Full:X8} with FOB-in-a-Box preset (9 units stowed across 7/10 bays).");
+                        CommandHandlerHelper.WriteOutputInfo(session, $"spawned 20ft ISO container 0x{c.Guid.Full:X8} with FOB-in-a-Box preset (9 units stowed across 9/10 bays).");
                         return;
                     }
                     if (parameters.Length > 1 && parameters[1].Equals("fob40", StringComparison.OrdinalIgnoreCase))
@@ -537,14 +537,14 @@ namespace ACE.Server.Vehicles
                         c.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true);
                         c.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true);
                         c.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true);
-                        c.TryLoadWcid(3, 4000015, subSlot: 1, ignoreDoorState: true);
                         c.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true);
-                        c.TryLoadWcid(5, 4000016, subSlot: 0, ignoreDoorState: true);
-                        c.TryLoadWcid(5, 4000017, subSlot: 1, ignoreDoorState: true);
-                        c.TryLoadWcid(6, 4000002, subSlot: 0, ignoreDoorState: true);
+                        c.TryLoadWcid(5, 4000015, subSlot: 0, ignoreDoorState: true);
+                        c.TryLoadWcid(6, 4000016, subSlot: 0, ignoreDoorState: true);
+                        c.TryLoadWcid(7, 4000017, subSlot: 0, ignoreDoorState: true);
+                        c.TryLoadWcid(8, 4000002, subSlot: 0, ignoreDoorState: true);
                         c.BroadcastState();
 
-                        CommandHandlerHelper.WriteOutputInfo(session, $"spawned 40ft ISO container 0x{c.Guid.Full:X8} with FOB loadout (9 units stowed across 7/21 bays).");
+                        CommandHandlerHelper.WriteOutputInfo(session, $"spawned 40ft ISO container 0x{c.Guid.Full:X8} with FOB loadout (9 units stowed across 9/20 bays).");
                         return;
                     }
 
@@ -1250,11 +1250,11 @@ namespace ACE.Server.Vehicles
                         container.TryLoadWcid(1, 4000011, subSlot: 0, ignoreDoorState: true); // Solar Panels
                         container.TryLoadWcid(2, 4000012, subSlot: 0, ignoreDoorState: true); // Power Generator
                         container.TryLoadWcid(3, 4000013, subSlot: 0, ignoreDoorState: true); // Battery Unit
-                        container.TryLoadWcid(3, 4000015, subSlot: 1, ignoreDoorState: true); // Ground Radar
                         container.TryLoadWcid(4, 4000014, subSlot: 0, ignoreDoorState: true); // Missile Turret
-                        container.TryLoadWcid(5, 4000016, subSlot: 0, ignoreDoorState: true); // Mortar Turret
-                        container.TryLoadWcid(5, 4000017, subSlot: 1, ignoreDoorState: true); // Laser Turret
-                        container.TryLoadWcid(6, 4000002, subSlot: 0, ignoreDoorState: true); // Air Radar
+                        container.TryLoadWcid(5, 4000015, subSlot: 0, ignoreDoorState: true); // Ground Radar
+                        container.TryLoadWcid(6, 4000016, subSlot: 0, ignoreDoorState: true); // Mortar Turret
+                        container.TryLoadWcid(7, 4000017, subSlot: 0, ignoreDoorState: true); // Laser Turret
+                        container.TryLoadWcid(8, 4000002, subSlot: 0, ignoreDoorState: true); // Air Radar
                     }
 
                     trailer.TryMountContainer(container, 0, out _);

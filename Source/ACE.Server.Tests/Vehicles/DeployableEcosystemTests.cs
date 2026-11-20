@@ -464,34 +464,34 @@ namespace ACE.Server.Tests.Vehicles
 
         public static class PalletGeometry
         {
-            public static readonly float FullWidthM = 1.2192f;
-            public static readonly float FullLengthM = 1.0160f;
-            public static readonly float FullHeightM = 0.1397f;
+            public static readonly float FullWidthM = 1.100f;
+            public static readonly float FullLengthM = 1.100f;
+            public static readonly float FullHeightM = 0.145f;
             public static float FullDepthM => FullLengthM;
 
-            public static readonly float HalfWidthM = 0.6096f;
-            public static readonly float HalfLengthM = 1.0160f;
-            public static readonly float HalfHeightM = 0.1397f;
+            // Half-pallet retired: unified ISO 6780 1100mm square standard
+            public static readonly float HalfWidthM = 1.100f;
+            public static readonly float HalfLengthM = 1.100f;
+            public static readonly float HalfHeightM = 0.145f;
             public static float HalfDepthM => HalfLengthM;
 
             public static readonly float HalfSlot0XOffsetM = -0.3048f;
             public static readonly float HalfSlot1XOffsetM = +0.3048f;
 
-            public static readonly float ForkPocketWidthM = 0.25f;
-            public static readonly float ForkPocketHeightM = 0.10f;
+            public static readonly float ForkPocketWidthM = 0.300f;
+            public static readonly float ForkPocketHeightM = 0.105f;
 
             public static Vector3 FullBoundingBoxMin => new Vector3(-FullWidthM / 2f, -FullLengthM / 2f, 0.0f);
             public static Vector3 FullBoundingBoxMax => new Vector3(FullWidthM / 2f, FullLengthM / 2f, FullHeightM);
 
-            public static Vector3 HalfBoundingBoxMin => new Vector3(-HalfWidthM / 2f, -HalfLengthM / 2f, 0.0f);
-            public static Vector3 HalfBoundingBoxMax => new Vector3(HalfWidthM / 2f, HalfLengthM / 2f, HalfHeightM);
+            public static Vector3 HalfBoundingBoxMin => FullBoundingBoxMin;
+            public static Vector3 HalfBoundingBoxMax => FullBoundingBoxMax;
 
             public static Vector3 ComputeSideBySideCombinedFootprint(Vector3 posSlot0, Vector3 posSlot1)
             {
-                float minX = Math.Min(posSlot0.X - HalfWidthM / 2f, posSlot1.X - HalfWidthM / 2f);
-                float maxX = Math.Max(posSlot0.X + HalfWidthM / 2f, posSlot1.X + HalfWidthM / 2f);
-                float length = Math.Max(HalfLengthM, HalfLengthM);
-                return new Vector3(maxX - minX, length, FullHeightM);
+                float minX = Math.Min(posSlot0.X - FullWidthM / 2f, posSlot1.X - FullWidthM / 2f);
+                float maxX = Math.Max(posSlot0.X + FullWidthM / 2f, posSlot1.X + FullWidthM / 2f);
+                return new Vector3(maxX - minX, FullLengthM, FullHeightM);
             }
 
             public static Quaternion AlignToNormal(Vector3 normal)
@@ -529,7 +529,7 @@ namespace ACE.Server.Tests.Vehicles
         {
             var grid = new MockMicroGrid(new Vector3(1000, 2000, 100));
             var gen = new MockDeployable(0x70000102, 4000012, DeployableKind.PowerGenerator, PalletSize.Full, new Vector3(1010, 2000, 100)) { PowerWatts = 45000f };
-            var radar = new MockDeployable(0x70000103, 4000015, DeployableKind.GroundRadar, PalletSize.Half, new Vector3(1020, 2000, 100));
+            var radar = new MockDeployable(0x70000103, 4000015, DeployableKind.GroundRadar, PalletSize.Full, new Vector3(1020, 2000, 100));
             grid.Units.Add(gen);
             grid.Units.Add(radar);
 
@@ -543,7 +543,7 @@ namespace ACE.Server.Tests.Vehicles
         {
             var grid = new MockMicroGrid(new Vector3(1000, 2000, 100));
             var gen = new MockDeployable(0x70000102, 4000012, DeployableKind.PowerGenerator, PalletSize.Full, new Vector3(1005, 2000, 100)) { PowerWatts = 20000f };
-            var bat = new MockDeployable(0x70000104, 4000013, DeployableKind.BatteryUnit, PalletSize.Half, new Vector3(1008, 2000, 100)) { CapacitorJoules = 0f };
+            var bat = new MockDeployable(0x70000104, 4000013, DeployableKind.BatteryUnit, PalletSize.Full, new Vector3(1008, 2000, 100)) { CapacitorJoules = 0f };
             grid.Units.Add(gen);
             grid.Units.Add(bat);
 
@@ -569,7 +569,7 @@ namespace ACE.Server.Tests.Vehicles
             var grid = new MockMicroGrid(new Vector3(1000, 2000, 100));
             for (uint i = 0; i < 5; i++)
             {
-                grid.Units.Add(new MockDeployable(0x70000110 + i, 4000013, DeployableKind.BatteryUnit, PalletSize.Half, new Vector3(1000 + i * 2, 2000, 100)));
+                grid.Units.Add(new MockDeployable(0x70000110 + i, 4000013, DeployableKind.BatteryUnit, PalletSize.Full, new Vector3(1000 + i * 2, 2000, 100)));
             }
             Assert.AreEqual(5, grid.Units.Count);
         }
@@ -976,55 +976,70 @@ namespace ACE.Server.Tests.Vehicles
         }
 
         // -------------------------------------------------------------------------------------------------
-        // Feature 9: Standardized Pallets Geometry
+        // Feature 9: Standardized Pallets Geometry (Unified ISO 6780 1100mm x 1100mm x 145mm)
         // -------------------------------------------------------------------------------------------------
         [TestMethod]
         public void T1_9_PA_01_FullPalletDimensions_2_40m()
         {
-            Assert.AreEqual(1.2192f, PalletGeometry.FullWidthM, 1e-4f);
-            Assert.AreEqual(1.0160f, PalletGeometry.FullLengthM, 1e-4f);
-            Assert.AreEqual(0.1397f, PalletGeometry.FullHeightM, 1e-4f);
+            Assert.AreEqual(1.100f, PalletGeometry.FullWidthM, 1e-4f);
+            Assert.AreEqual(1.100f, PalletGeometry.FullLengthM, 1e-4f);
+            Assert.AreEqual(0.145f, PalletGeometry.FullHeightM, 1e-4f);
 
             var bboxSize = PalletGeometry.FullBoundingBoxMax - PalletGeometry.FullBoundingBoxMin;
-            Assert.AreEqual(1.2192f, bboxSize.X, 1e-4f);
-            Assert.AreEqual(1.0160f, bboxSize.Y, 1e-4f);
-            Assert.AreEqual(0.1397f, bboxSize.Z, 1e-4f);
+            Assert.AreEqual(1.100f, bboxSize.X, 1e-4f);
+            Assert.AreEqual(1.100f, bboxSize.Y, 1e-4f);
+            Assert.AreEqual(0.145f, bboxSize.Z, 1e-4f);
         }
 
         [TestMethod]
         public void T1_9_PA_02_HalfPalletDimensions_1_20m()
         {
-            Assert.AreEqual(0.6096f, PalletGeometry.HalfWidthM, 1e-4f);
-            Assert.AreEqual(1.0160f, PalletGeometry.HalfLengthM, 1e-4f);
-            Assert.AreEqual(0.1397f, PalletGeometry.HalfHeightM, 1e-4f);
+            // Half-pallet retired: all 9 real deployables unify onto ISO 6780 Full pallets (1.100 x 1.100 x 0.145 m)
+            Assert.AreEqual(0, ContainerLogistics.HalfPalletWcids.Count);
+            Assert.AreEqual(1.100, ContainerLogistics.PalletWidth, 1e-4);
+            Assert.AreEqual(1.100, ContainerLogistics.PalletDepth, 1e-4);
+            Assert.AreEqual(0.145, ContainerLogistics.PalletHeight, 1e-4);
 
-            var bboxSize = PalletGeometry.HalfBoundingBoxMax - PalletGeometry.HalfBoundingBoxMin;
-            Assert.AreEqual(0.6096f, bboxSize.X, 1e-4f);
-            Assert.AreEqual(1.0160f, bboxSize.Y, 1e-4f);
-            Assert.AreEqual(0.1397f, bboxSize.Z, 1e-4f);
+            var flux = new FluxPodDeployable(FluxPodDeployable.BuildWeenie(), new ObjectGuid(0x75009010u));
+            var solar = new SolarPanelsDeployable(SolarPanelsDeployable.BuildWeenie(), new ObjectGuid(0x75009011u));
+            var gen = new PowerGeneratorDeployable(PowerGeneratorDeployable.BuildWeenie(), new ObjectGuid(0x75009012u));
+            var bat = new BatteryDeployable(BatteryDeployable.BuildWeenie(), new ObjectGuid(0x75009013u));
+            var sam = new MissileTurretDeployable(MissileTurretDeployable.BuildWeenie(), new ObjectGuid(0x75009014u));
+            var gradar = new GroundRadarDeployable(GroundRadarDeployable.BuildWeenie(), new ObjectGuid(0x75009015u));
+            var mortar = new MortarTurretDeployable(MortarTurretDeployable.BuildWeenie(), new ObjectGuid(0x75009016u));
+            var laser = new LaserTurretDeployable(LaserTurretDeployable.BuildWeenie(), new ObjectGuid(0x75009017u));
+
+            Assert.AreEqual(PalletSize.Full, flux.Pallet);
+            Assert.AreEqual(PalletSize.Full, solar.Pallet);
+            Assert.AreEqual(PalletSize.Full, gen.Pallet);
+            Assert.AreEqual(PalletSize.Full, bat.Pallet);
+            Assert.AreEqual(PalletSize.Full, sam.Pallet);
+            Assert.AreEqual(PalletSize.Full, gradar.Pallet);
+            Assert.AreEqual(PalletSize.Full, mortar.Pallet);
+            Assert.AreEqual(PalletSize.Full, laser.Pallet);
+            Assert.AreEqual(PalletSize.Full, IsoContainerDeployable.DeterminePalletSize(4000002u));
         }
 
         [TestMethod]
         public void T1_9_PA_03_DualHalfPalletSideBySideFootprint()
         {
-            var slot0Pos = new Vector3(PalletGeometry.HalfSlot0XOffsetM, 0f, 0f);
-            var slot1Pos = new Vector3(PalletGeometry.HalfSlot1XOffsetM, 0f, 0f);
-            Assert.AreEqual(-0.3048f, slot0Pos.X, 1e-4f);
-            Assert.AreEqual(+0.3048f, slot1Pos.X, 1e-4f);
-
+            // Two unified 1.100m pallets side-by-side at x = +/-0.575m in a 2.352m container interior
+            var slot0Pos = new Vector3(-0.575f, 0f, 0f);
+            var slot1Pos = new Vector3(+0.575f, 0f, 0f);
             var combined = PalletGeometry.ComputeSideBySideCombinedFootprint(slot0Pos, slot1Pos);
-            Assert.AreEqual(PalletGeometry.FullWidthM, combined.X, 1e-4f, "Two Half Pallets side-by-side must equal one Full Pallet width");
-            Assert.AreEqual(PalletGeometry.FullLengthM, combined.Y, 1e-4f);
-            Assert.AreEqual(PalletGeometry.FullHeightM, combined.Z, 1e-4f);
+            Assert.AreEqual(2.250f, combined.X, 1e-4f, "Two 1.100m pallets at +/-0.575m span 2.250m (5cm center aisle, 5.1cm wall margin)");
+            Assert.AreEqual(1.100f, combined.Y, 1e-4f);
+            Assert.AreEqual(0.145f, combined.Z, 1e-4f);
+            Assert.IsTrue(combined.X < 2.352f, "Side-by-side footprint fits inside 2.352m ISO container width");
         }
 
         [TestMethod]
         public void T1_9_PA_04_ForkPocketClearance()
         {
-            Assert.AreEqual(0.25f, PalletGeometry.ForkPocketWidthM, 1e-4f);
-            Assert.AreEqual(0.10f, PalletGeometry.ForkPocketHeightM, 1e-4f);
-            Assert.IsTrue(PalletGeometry.ForkPocketWidthM > 0.20f, "Pocket width exceeds minimum fork prong width");
-            Assert.IsTrue(PalletGeometry.ForkPocketHeightM < PalletGeometry.FullHeightM, "Pocket height fits within 0.15m pallet profile");
+            Assert.AreEqual(0.300f, PalletGeometry.ForkPocketWidthM, 1e-4f);
+            Assert.AreEqual(0.105f, PalletGeometry.ForkPocketHeightM, 1e-4f);
+            Assert.IsTrue(PalletGeometry.ForkPocketWidthM > 0.20f, "4-way tunnel width exceeds 0.160m fork prong width");
+            Assert.IsTrue(PalletGeometry.ForkPocketHeightM < PalletGeometry.FullHeightM, "Tunnel height fits within 0.145m pallet profile");
         }
 
         [TestMethod]
@@ -1924,9 +1939,9 @@ namespace ACE.Server.Tests.Vehicles
         public void T3_6_INT_06_GridDeficitBrownoutLoadShedding()
         {
             var grid = new MockMicroGrid(new Vector3(1000, 2000, 100));
-            var laser = new MockDeployable(0x70000407, 4000017, DeployableKind.HeavyLaserTurret, PalletSize.Half, new Vector3(1010, 2000, 100));
-            var radar = new MockDeployable(0x70000408, 4000015, DeployableKind.GroundRadar, PalletSize.Half, new Vector3(1020, 2000, 100));
-            var bat = new MockDeployable(0x70000409, 4000013, DeployableKind.BatteryUnit, PalletSize.Half, new Vector3(1030, 2000, 100)) { CapacitorJoules = 0f };
+            var laser = new MockDeployable(0x70000407, 4000017, DeployableKind.HeavyLaserTurret, PalletSize.Full, new Vector3(1010, 2000, 100));
+            var radar = new MockDeployable(0x70000408, 4000015, DeployableKind.GroundRadar, PalletSize.Full, new Vector3(1020, 2000, 100));
+            var bat = new MockDeployable(0x70000409, 4000013, DeployableKind.BatteryUnit, PalletSize.Full, new Vector3(1030, 2000, 100)) { CapacitorJoules = 0f };
 
             grid.Units.Add(laser);
             grid.Units.Add(radar);
@@ -1965,8 +1980,8 @@ namespace ACE.Server.Tests.Vehicles
         public void T3_9_INT_09_MobileBasePackUpSequence()
         {
             var bed = new JeepCargoBedModel();
-            var mortar = new MockDeployable(0x70000410, 4000016, DeployableKind.MortarTurret, PalletSize.Half, Vector3.Zero);
-            var radar = new MockDeployable(0x70000411, 4000015, DeployableKind.GroundRadar, PalletSize.Half, Vector3.Zero);
+            var mortar = new MockDeployable(0x70000410, 4000016, DeployableKind.MortarTurret, PalletSize.Full, Vector3.Zero);
+            var radar = new MockDeployable(0x70000411, 4000015, DeployableKind.GroundRadar, PalletSize.Full, Vector3.Zero);
 
             mortar.IsPacked = true;
             radar.IsPacked = true;
@@ -1983,7 +1998,7 @@ namespace ACE.Server.Tests.Vehicles
             var solar1 = new MockDeployable(0x70000412, 4000011, DeployableKind.SolarPanels, PalletSize.Full, new Vector3(1010, 2000, 100)) { PowerWatts = 50000f };
             var solar2 = new MockDeployable(0x70000413, 4000011, DeployableKind.SolarPanels, PalletSize.Full, new Vector3(1020, 2000, 100)) { PowerWatts = 50000f };
             var gen = new MockDeployable(0x70000414, 4000012, DeployableKind.PowerGenerator, PalletSize.Full, new Vector3(1030, 2000, 100)) { PowerWatts = 45000f };
-            var bat = new MockDeployable(0x70000415, 4000013, DeployableKind.BatteryUnit, PalletSize.Half, new Vector3(1040, 2000, 100)) { CapacitorJoules = 550000f };
+            var bat = new MockDeployable(0x70000415, 4000013, DeployableKind.BatteryUnit, PalletSize.Full, new Vector3(1040, 2000, 100)) { CapacitorJoules = 550000f };
 
             grid.Units.Add(solar1);
             grid.Units.Add(solar2);
@@ -2026,7 +2041,7 @@ namespace ACE.Server.Tests.Vehicles
             grid.Units.Add(genUnit);
 
             // Step 4: Deploy Battery Unit
-            var batUnit = new MockDeployable(0x70000504, 4000013, DeployableKind.BatteryUnit, PalletSize.Half, baseCenter + new Vector3(0, 10, 0))
+            var batUnit = new MockDeployable(0x70000504, 4000013, DeployableKind.BatteryUnit, PalletSize.Full, baseCenter + new Vector3(0, 10, 0))
             {
                 CapacitorJoules = 100000f
             };
@@ -2034,7 +2049,7 @@ namespace ACE.Server.Tests.Vehicles
 
             // Step 5: Deploy Turrets
             var samTurret = new MockDeployable(0x70000505, 4000014, DeployableKind.MissileTurret, PalletSize.Full, baseCenter + new Vector3(20, 20, 0));
-            var radarUnit = new MockDeployable(0x70000506, 4000015, DeployableKind.GroundRadar, PalletSize.Half, baseCenter + new Vector3(-20, -20, 0));
+            var radarUnit = new MockDeployable(0x70000506, 4000015, DeployableKind.GroundRadar, PalletSize.Full, baseCenter + new Vector3(-20, -20, 0));
             grid.Units.Add(samTurret);
             grid.Units.Add(radarUnit);
 

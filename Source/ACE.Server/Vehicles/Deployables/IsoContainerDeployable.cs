@@ -217,7 +217,7 @@ namespace ACE.Server.Vehicles.Deployables
                     FloorZ = FloorElevationZ;
                     RoofZ = StandardRoofElevationZ;
                     MaxFullSlots = 10;
-                    MaxHalfSlots = 20;
+                    MaxHalfSlots = 10;
                     HasForkliftPockets = true;
                     ForkliftPocketDimensions = new Vector3(0.356f, 0f, 0.115f);
                     ForkliftPocketCenterDistance = 2.050f;
@@ -236,8 +236,8 @@ namespace ACE.Server.Vehicles.Deployables
                     DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
                     FloorZ = FloorElevationZ;
                     RoofZ = StandardRoofElevationZ;
-                    MaxFullSlots = 21;
-                    MaxHalfSlots = 42;
+                    MaxFullSlots = 20;
+                    MaxHalfSlots = 20;
                     HasForkliftPockets = false; // Prohibited per ISO 1496-1
                     HasGooseneckTunnel = false;
                     HasHazardChevrons = false;
@@ -254,8 +254,8 @@ namespace ACE.Server.Vehicles.Deployables
                     DoorOpeningDimensions = new Vector2(2.340f, 2.585f);
                     FloorZ = FloorElevationZ;
                     RoofZ = HighCubeRoofElevationZ;
-                    MaxFullSlots = 21;
-                    MaxHalfSlots = 42;
+                    MaxFullSlots = 20;
+                    MaxHalfSlots = 20;
                     HasForkliftPockets = false;
                     HasGooseneckTunnel = true;
                     GooseneckTunnelDimensions = new Vector3(1.020f, 3.150f, 0.120f);
@@ -272,47 +272,35 @@ namespace ACE.Server.Vehicles.Deployables
         private void Initialize20ftSlots()
         {
             Slots.Clear();
-            (float x, float y, char orient, float dx, float dy)[] rawSlots = new[]
+            foreach (var r in ContainerLogistics.PinwheelSlots20)
             {
-                (-0.5080f, +2.3889f, 'X', 1.2192f, 1.0160f),
-                (+0.6096f, +2.2873f, 'Y', 1.0160f, 1.2192f),
-                (+0.5080f, +1.1697f, 'X', 1.2192f, 1.0160f),
-                (-0.6096f, +1.2713f, 'Y', 1.0160f, 1.2192f),
-                (-0.5080f, +0.1016f, 'X', 1.2192f, 1.0160f),
-                (+0.6096f, -0.0000f, 'Y', 1.0160f, 1.2192f),
-                (+0.5080f, -1.1176f, 'X', 1.2192f, 1.0160f),
-                (-0.6096f, -1.0160f, 'Y', 1.0160f, 1.2192f),
-                (-0.5080f, -2.2873f, 'Y', 1.0160f, 1.2192f),
-                (+0.5080f, -2.2873f, 'Y', 1.0160f, 1.2192f),
-            };
-
-            for (int i = 0; i < rawSlots.Length; i++)
-            {
-                var r = rawSlots[i];
-                Slots.Add(new PinwheelBaySlot { SlotIndex = i, X = r.x, Y = r.y, Orient = r.orient, Dx = r.dx, Dy = r.dy });
+                Slots.Add(new PinwheelBaySlot
+                {
+                    SlotIndex = r.SlotIndex,
+                    X = (float)r.X,
+                    Y = (float)r.Y,
+                    Orient = r.Orient,
+                    Dx = (float)r.Dx,
+                    Dy = (float)r.Dy,
+                });
             }
         }
 
         private void Initialize40ftSlots()
         {
             Slots.Clear();
-            float[] quadCenters = new[] { +4.8768f, +2.6416f, +0.4064f, -1.8288f };
-            int idx = 0;
-            for (int q = 0; q < quadCenters.Length; q++)
+            foreach (var r in ContainerLogistics.PinwheelSlots40)
             {
-                float yc = quadCenters[q];
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5080f, Y = yc + 0.6096f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6096f, Y = yc + 0.5080f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.5080f, Y = yc - 0.6096f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-                Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.6096f, Y = yc - 0.5080f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
+                Slots.Add(new PinwheelBaySlot
+                {
+                    SlotIndex = r.SlotIndex,
+                    X = (float)r.X,
+                    Y = (float)r.Y,
+                    Orient = r.Orient,
+                    Dx = (float)r.Dx,
+                    Dy = (float)r.Dy,
+                });
             }
-
-            // Asymmetric rear tier (5 slots)
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -3.4544f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -4.4704f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = -0.5368f, Y = -5.4864f, Orient = 'X', Dx = 1.2192f, Dy = 1.0160f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6384f, Y = -3.5560f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
-            Slots.Add(new PinwheelBaySlot { SlotIndex = idx++, X = +0.6384f, Y = -4.7752f, Orient = 'Y', Dx = 1.0160f, Dy = 1.2192f });
         }
 
         public static Weenie BuildWeenie(uint wcid, Vehicle parentVehicle = null, Player deployer = null)
@@ -530,11 +518,11 @@ namespace ACE.Server.Vehicles.Deployables
             4000010 => PalletSize.Full, // FluxPod
             4000011 => PalletSize.Full, // SolarPanels
             4000012 => PalletSize.Full, // PowerGenerator
+            4000013 => PalletSize.Full, // BatteryUnit (unified ISO 6780)
             4000014 => PalletSize.Full, // MissileTurret
-            4000013 => PalletSize.Half, // BatteryUnit
-            4000015 => PalletSize.Half, // GroundRadar
-            4000016 => PalletSize.Half, // MortarTurret
-            4000017 => PalletSize.Half, // LaserTurret
+            4000015 => PalletSize.Full, // GroundRadar (unified ISO 6780)
+            4000016 => PalletSize.Full, // MortarTurret (unified ISO 6780)
+            4000017 => PalletSize.Full, // LaserTurret (unified ISO 6780)
             _ => PalletSize.None
         };
 
@@ -549,46 +537,29 @@ namespace ACE.Server.Vehicles.Deployables
             if (slotIndex < 0 || slotIndex >= Slots.Count)
                 return false;
 
+            if (palletSize != PalletSize.Full && palletSize != PalletSize.Half)
+                return false;
+
             var slot = Slots[slotIndex];
+            if (slot.Occupied || slot.OccupiedSubSlots != 0)
+                return false;
 
-            if (palletSize == PalletSize.Full)
-            {
-                if (slot.Occupied || slot.OccupiedSubSlots != 0)
-                    return false;
-
-                slot.Occupied = true;
-                slot.OccupiedWcids[0] = wcid;
-                slot.OccupiedWcids[1] = 0;
-                slot.OccupiedPalletSize = PalletSize.Full;
-                slot.OccupiedSubSlots = 0x03;
-                slot.CargoStates[0] = cargoState ?? default;
-                slot.CargoStates[1] = default;
-                return true;
-            }
-            else if (palletSize == PalletSize.Half)
-            {
-                int sub = subSlot & 1;
-                byte mask = (byte)(1 << sub);
-                if ((slot.OccupiedSubSlots & mask) != 0 || (slot.OccupiedPalletSize == PalletSize.Full))
-                    return false;
-
-                slot.OccupiedSubSlots |= mask;
-                slot.OccupiedWcids[sub] = wcid;
-                slot.CargoStates[sub] = cargoState ?? default;
-                slot.OccupiedPalletSize = PalletSize.Half;
-                if (slot.OccupiedSubSlots == 0x03)
-                    slot.Occupied = true;
-                return true;
-            }
-
-            return false;
+            // Normalize any legacy Half pallet request onto unified Full slot (subSlot = 0)
+            slot.Occupied = true;
+            slot.OccupiedWcids[0] = wcid;
+            slot.OccupiedWcids[1] = 0;
+            slot.OccupiedPalletSize = PalletSize.Full;
+            slot.OccupiedSubSlots = 0x03;
+            slot.CargoStates[0] = cargoState ?? default;
+            slot.CargoStates[1] = default;
+            return true;
         }
 
         public bool TryLoadWcid(int slotIndex, uint wcid, byte subSlot = 0, bool ignoreDoorState = false)
         {
             var pallet = DeterminePalletSize(wcid);
             if (pallet == PalletSize.None) return false;
-            return TryLoadWcid(slotIndex, wcid, pallet, subSlot, ignoreDoorState);
+            return TryLoadWcid(slotIndex, wcid, pallet, 0, ignoreDoorState);
         }
 
         public bool TryPackDeployable(uint deployableGuid)
@@ -630,68 +601,28 @@ namespace ACE.Server.Vehicles.Deployables
             var dep = DeployableManager.GetDeployable(deployableGuid);
             if (dep != null)
             {
-                if (dep.IsDestroyed || dep.IsPacked)
+                if (dep.IsDestroyed || dep.IsPacked || dep.Pallet == PalletSize.None)
                     return false;
                 var (dx, dy, dz) = dep.Location != null ? Vehicle.ToGlobal(dep.Location) : (0.0, 0.0, 0.0);
                 var dPos = new Vector3((float)dx, (float)dy, (float)dz);
                 if (Vector3.Distance(Position, dPos) > 15.0f)
                     return false;
 
-                var pallet = dep.Pallet;
-                if (pallet == PalletSize.Full)
+                for (int i = 0; i < Slots.Count; i++)
                 {
-                    for (int i = 0; i < Slots.Count; i++)
+                    var slot = Slots[i];
+                    if (!slot.Occupied && slot.OccupiedSubSlots == 0)
                     {
-                        var slot = Slots[i];
-                        if (!slot.Occupied && slot.OccupiedSubSlots == 0)
-                        {
-                            slot.Occupied = true;
-                            slot.OccupiedWcids[0] = dep.Wcid;
-                            slot.OccupiedWcids[1] = 0;
-                            slot.OccupiedPalletSize = PalletSize.Full;
-                            slot.OccupiedSubSlots = 0x03;
-                            slot.CargoStates[0] = dep.CaptureCargoState();
-                            slot.CargoStates[1] = default;
+                        slot.Occupied = true;
+                        slot.OccupiedWcids[0] = dep.Wcid;
+                        slot.OccupiedWcids[1] = 0;
+                        slot.OccupiedPalletSize = PalletSize.Full;
+                        slot.OccupiedSubSlots = 0x03;
+                        slot.CargoStates[0] = dep.CaptureCargoState();
+                        slot.CargoStates[1] = default;
 
-                            dep.Destroy();
-                            return true;
-                        }
-                    }
-                }
-                else if (pallet == PalletSize.Half)
-                {
-                    for (int i = 0; i < Slots.Count; i++)
-                    {
-                        var slot = Slots[i];
-                        if (slot.OccupiedPalletSize == PalletSize.Half && slot.OccupiedSubSlots != 0x03)
-                        {
-                            byte sub = (byte)((slot.OccupiedSubSlots & 0x01) == 0 ? 0 : 1);
-                            slot.OccupiedSubSlots |= (byte)(1 << sub);
-                            slot.OccupiedWcids[sub] = dep.Wcid;
-                            slot.CargoStates[sub] = dep.CaptureCargoState();
-                            if (slot.OccupiedSubSlots == 0x03)
-                                slot.Occupied = true;
-
-                            dep.Destroy();
-                            return true;
-                        }
-                    }
-
-                    for (int i = 0; i < Slots.Count; i++)
-                    {
-                        var slot = Slots[i];
-                        if (!slot.Occupied && slot.OccupiedSubSlots == 0)
-                        {
-                            slot.OccupiedPalletSize = PalletSize.Half;
-                            slot.OccupiedSubSlots = 0x01;
-                            slot.OccupiedWcids[0] = dep.Wcid;
-                            slot.OccupiedWcids[1] = 0;
-                            slot.CargoStates[0] = dep.CaptureCargoState();
-                            slot.CargoStates[1] = default;
-
-                            dep.Destroy();
-                            return true;
-                        }
+                        dep.Destroy();
+                        return true;
                     }
                 }
             }
@@ -715,50 +646,20 @@ namespace ACE.Server.Vehicles.Deployables
             var slot = Slots[slotIndex];
             if (!slot.Occupied && slot.OccupiedSubSlots == 0)
                 return false;
+            if (slot.OccupiedPalletSize == PalletSize.None)
+                return false;
 
-            if (slot.OccupiedPalletSize == PalletSize.Full)
-            {
-                wcid = slot.OccupiedWcids[0];
-                cargoState = slot.CargoStates[0];
-                slot.Occupied = false;
-                slot.OccupiedWcids[0] = 0;
-                slot.OccupiedWcids[1] = 0;
-                slot.CargoStates[0] = default;
-                slot.CargoStates[1] = default;
-                slot.OccupiedPalletSize = PalletSize.None;
-                slot.OccupiedSubSlots = 0;
-                return true;
-            }
-            else if (slot.OccupiedPalletSize == PalletSize.Half)
-            {
-                int targetSub;
-                if (subSlot == 0 || subSlot == 1)
-                {
-                    targetSub = subSlot;
-                    if ((slot.OccupiedSubSlots & (1 << targetSub)) == 0)
-                        return false;
-                }
-                else
-                {
-                    targetSub = (slot.OccupiedSubSlots & 0x01) != 0 ? 0 : 1;
-                    if ((slot.OccupiedSubSlots & (1 << targetSub)) == 0)
-                        return false;
-                }
-
-                wcid = slot.OccupiedWcids[targetSub];
-                cargoState = slot.CargoStates[targetSub];
-                slot.OccupiedWcids[targetSub] = 0;
-                slot.CargoStates[targetSub] = default;
-                slot.OccupiedSubSlots &= (byte)~(1 << targetSub);
-                slot.Occupied = false;
-                if (slot.OccupiedSubSlots == 0)
-                {
-                    slot.OccupiedPalletSize = PalletSize.None;
-                }
-                return true;
-            }
-
-            return false;
+            bool useZero = slot.OccupiedWcids[0] != 0;
+            wcid = useZero ? slot.OccupiedWcids[0] : slot.OccupiedWcids[1];
+            cargoState = useZero ? slot.CargoStates[0] : slot.CargoStates[1];
+            slot.Occupied = false;
+            slot.OccupiedWcids[0] = 0;
+            slot.OccupiedWcids[1] = 0;
+            slot.CargoStates[0] = default;
+            slot.CargoStates[1] = default;
+            slot.OccupiedPalletSize = PalletSize.None;
+            slot.OccupiedSubSlots = 0;
+            return true;
         }
 
         public bool TryUnpackSlot(int slotIndex, out WorldObject spawned, sbyte subSlot = -1)
@@ -770,30 +671,10 @@ namespace ACE.Server.Vehicles.Deployables
             var slot = Slots[slotIndex];
             if (!slot.Occupied && slot.OccupiedSubSlots == 0)
                 return false;
-
-            PalletSize palletSize = slot.OccupiedPalletSize;
-            byte resolvedSubSlot = 0;
-            if (palletSize == PalletSize.Half)
-            {
-                if (subSlot == 0 || subSlot == 1)
-                {
-                    if ((slot.OccupiedSubSlots & (1 << subSlot)) == 0)
-                        return false;
-                    resolvedSubSlot = (byte)subSlot;
-                }
-                else
-                {
-                    resolvedSubSlot = (slot.OccupiedSubSlots & 0x01) != 0 ? (byte)0 : (byte)1;
-                    if ((slot.OccupiedSubSlots & (1 << resolvedSubSlot)) == 0)
-                        return false;
-                }
-            }
-            else if (palletSize != PalletSize.Full)
-            {
+            if (slot.OccupiedPalletSize == PalletSize.None)
                 return false;
-            }
 
-            if (!TryUnpackSlot(slotIndex, out uint wcid, out PalletCargoState cargoState, subSlot))
+            if (!TryUnpackSlot(slotIndex, out uint wcid, out PalletCargoState cargoState, 0))
                 return false;
 
             var (spawnPos, _) = ComputeUnpackSpawnLocation();
@@ -813,7 +694,7 @@ namespace ACE.Server.Vehicles.Deployables
                 if (!DeployableManager.TryEnterWorld(station))
                 {
                     try { GuidManager.RecycleDynamicGuid(guid); } catch (NullReferenceException) { }
-                    TryLoadWcid(slotIndex, wcid, palletSize, resolvedSubSlot, ignoreDoorState: true, cargoState);
+                    TryLoadWcid(slotIndex, wcid, PalletSize.Full, 0, ignoreDoorState: true, cargoState);
                     return false;
                 }
                 AirDefenseManager.RegisterStation(station);
@@ -826,7 +707,7 @@ namespace ACE.Server.Vehicles.Deployables
                 var dep = DeployableManager.SpawnDeployable(wcid, spawnPos, player);
                 if (dep == null)
                 {
-                    TryLoadWcid(slotIndex, wcid, palletSize, resolvedSubSlot, ignoreDoorState: true, cargoState);
+                    TryLoadWcid(slotIndex, wcid, PalletSize.Full, 0, ignoreDoorState: true, cargoState);
                     return false;
                 }
                 if (cargoState.HasState)
@@ -849,35 +730,17 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 if (slot.Occupied || slot.OccupiedSubSlots != 0)
                 {
-                    if (slot.OccupiedPalletSize == PalletSize.Full)
-                    {
-                        if (slot.OccupiedWcids[0] != 0)
-                            unpackedWcids.Add(slot.OccupiedWcids[0]);
+                    uint wcid = slot.OccupiedWcids[0] != 0 ? slot.OccupiedWcids[0] : slot.OccupiedWcids[1];
+                    if (wcid != 0)
+                        unpackedWcids.Add(wcid);
 
-                        slot.Occupied = false;
-                        slot.OccupiedWcids[0] = 0;
-                        slot.OccupiedWcids[1] = 0;
-                        slot.CargoStates[0] = default;
-                        slot.CargoStates[1] = default;
-                        slot.OccupiedPalletSize = PalletSize.None;
-                        slot.OccupiedSubSlots = 0;
-                    }
-                    else if (slot.OccupiedPalletSize == PalletSize.Half)
-                    {
-                        for (int i = 0; i < 2; i++)
-                        {
-                            if ((slot.OccupiedSubSlots & (1 << i)) != 0 && slot.OccupiedWcids[i] != 0)
-                            {
-                                unpackedWcids.Add(slot.OccupiedWcids[i]);
-                                slot.OccupiedWcids[i] = 0;
-                                slot.CargoStates[i] = default;
-                            }
-                        }
-
-                        slot.Occupied = false;
-                        slot.OccupiedPalletSize = PalletSize.None;
-                        slot.OccupiedSubSlots = 0;
-                    }
+                    slot.Occupied = false;
+                    slot.OccupiedWcids[0] = 0;
+                    slot.OccupiedWcids[1] = 0;
+                    slot.CargoStates[0] = default;
+                    slot.CargoStates[1] = default;
+                    slot.OccupiedPalletSize = PalletSize.None;
+                    slot.OccupiedSubSlots = 0;
                 }
             }
 
@@ -1035,34 +898,15 @@ namespace ACE.Server.Vehicles.Deployables
             {
                 if (s.Occupied || s.OccupiedSubSlots != 0)
                 {
-                    if (s.OccupiedPalletSize == PalletSize.Full)
+                    if (s.OccupiedPalletSize == PalletSize.None) continue;
+                    msg.Slots.Add(new ContainerSlotWire
                     {
-                        msg.Slots.Add(new ContainerSlotWire
-                        {
-                            SlotIndex = (byte)s.SlotIndex,
-                            PalletSize = (byte)PalletSize.Full,
-                            SubSlot = 0,
-                            Reserved = 0,
-                            CargoWcid = s.OccupiedWcids[0],
-                        });
-                    }
-                    else if (s.OccupiedPalletSize == PalletSize.Half)
-                    {
-                        for (int i = 0; i < 2; i++)
-                        {
-                            if ((s.OccupiedSubSlots & (1 << i)) != 0)
-                            {
-                                msg.Slots.Add(new ContainerSlotWire
-                                {
-                                    SlotIndex = (byte)s.SlotIndex,
-                                    PalletSize = (byte)PalletSize.Half,
-                                    SubSlot = (byte)i,
-                                    Reserved = 0,
-                                    CargoWcid = s.OccupiedWcids[i],
-                                });
-                            }
-                        }
-                    }
+                        SlotIndex = (byte)s.SlotIndex,
+                        PalletSize = (byte)PalletSize.Full,
+                        SubSlot = 0,
+                        Reserved = 0,
+                        CargoWcid = s.OccupiedWcid,
+                    });
                 }
             }
 

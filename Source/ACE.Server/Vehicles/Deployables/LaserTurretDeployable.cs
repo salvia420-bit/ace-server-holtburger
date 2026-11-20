@@ -10,7 +10,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Vehicles.Deployables
 {
     /// <summary>
-    /// Heavy Laser Turret (WCID 4000017, Half Pallet).
+    /// Heavy Laser Turret (WCID 4000017, Unified ISO 6780 Full Pallet).
     /// Cued by Air Radar and Ground Radar (850m line of sight).
     /// Fires instant hitscan burst of red laser light consuming 120 kJ grid energy per shot via Vehicle_DeployableFire (0x090C).
     /// </summary>
@@ -29,7 +29,7 @@ namespace ACE.Server.Vehicles.Deployables
             : base(weenie, guid, parentVehicle, deployer)
         {
             Kind = DeployableKind.HeavyLaserTurret;
-            Pallet = PalletSize.Half;
+            Pallet = PalletSize.Full;
             OnlineFlags = DeployableOnlineFlags.Active;
         }
 

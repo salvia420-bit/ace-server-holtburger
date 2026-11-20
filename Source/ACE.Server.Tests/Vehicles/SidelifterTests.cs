@@ -574,7 +574,7 @@ namespace ACE.Server.Tests.Vehicles
 
             var spawnedContainer = DeployableManager.GetDeployable(spawnedTrailer.MountedContainerGuid) as IsoContainerDeployable;
             Assert.IsNotNull(spawnedContainer);
-            Assert.AreEqual(7, spawnedContainer.OccupiedFullBayCount, "sidelifter40 preset must preload 9 FOB units across 7 bays");
+            Assert.AreEqual(9, spawnedContainer.OccupiedFullBayCount, "sidelifter40 preset must preload 9 FOB units across 9 bays");
 
             // Destroy trailer drops stowed jack safely to ground
             uint jackGuid = spawnedTrailer.StowedPalletJackGuid;

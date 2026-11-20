@@ -203,6 +203,8 @@ namespace ACE.Server.Tests.Vehicles
             var blk6 = ContainerLogistics.IsSlotReachableForUnload(c20, 6);
             Assert.IsFalse(blk6.Reachable);
             Assert.AreEqual(8, blk6.BlockedBySlotIndex);
+            // Independent right lane: unloading slot 9 unlocks slot 7 even while slot 8 remains occupied
+            Assert.IsTrue(ContainerLogistics.IsSlotReachableForUnload(c20, 7).Reachable);
 
             int peel20 = 0;
             while (c20.OccupiedFullBayCount > 0)
@@ -215,14 +217,14 @@ namespace ACE.Server.Tests.Vehicles
             }
             Assert.AreEqual(9, peel20);
 
-            // 2) 40ft full-pallet peel (21 -> 0)
+            // 2) 40ft full-pallet peel (20 -> 0)
             var c40 = new IsoContainerDeployable(IsoContainerDeployable.BuildWeenie(IsoContainerDeployable.Wcid40ftHC), new ObjectGuid(0x75007002u));
             c40.SetDoorProgress(1.0f);
-            for (int i = 0; i < 21; i++)
+            for (int i = 0; i < 20; i++)
                 Assert.IsTrue(c40.TryLoadWcid(i, 4000011, PalletSize.Full, 0));
 
             var init40 = ContainerLogistics.ComputeReachableUnloadSlots(c40);
-            CollectionAssert.AreEqual(new[] { 18, 20 }, init40.Reachable.Select(r => r.SlotIndex).OrderBy(x => x).ToArray());
+            CollectionAssert.AreEqual(new[] { 18, 19 }, init40.Reachable.Select(r => r.SlotIndex).OrderBy(x => x).ToArray());
 
             int peel40 = 0;
             while (c40.OccupiedFullBayCount > 0)
@@ -233,42 +235,70 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.IsTrue(c40.TryUnpackSlot(pick.SlotIndex, out uint _, (sbyte)pick.SubSlot));
                 peel40++;
             }
-            Assert.AreEqual(21, peel40);
+            Assert.AreEqual(20, peel40);
 
-            // 3) 'Y' (+90 deg) subSlot 0 blocks subSlot 1; 0.685m pallet jack pinch blocks 16:1 between 18:0 and 20
-            var slot8 = ContainerLogistics.PinwheelSlots20[8];
-            var s8_0 = ContainerLogistics.GetSlotSubBox(in slot8, PalletSize.Half, 0);
-            var s8_1 = ContainerLogistics.GetSlotSubBox(in slot8, PalletSize.Half, 1);
-            Assert.IsTrue(s8_0.Y < s8_1.Y);
+            // 3) Independent Left/Right LIFO lanes: filling entire Left lane keeps entire Right lane reachable
+            var c20Lane = new IsoContainerDeployable(IsoContainerDeployable.BuildWeenie(IsoContainerDeployable.Wcid20ft), new ObjectGuid(0x75007003u));
+            c20Lane.SetDoorProgress(1.0f);
+            for (int slot = 0; slot < 10; slot += 2) // Left lane: 0, 2, 4, 6, 8
+                Assert.IsTrue(c20Lane.TryLoadWcid(slot, 4000013, PalletSize.Full, 0));
 
-            var occY = new[]
+            var loadRight = ContainerLogistics.ComputeReachableLoadSlots(c20Lane, PalletSize.Full);
+            CollectionAssert.AreEquivalent(new[] { 1, 3, 5, 7, 9 }, loadRight.Reachable.Select(r => r.SlotIndex).ToArray());
+            var unloadLeft = ContainerLogistics.ComputeReachableUnloadSlots(c20Lane);
+            CollectionAssert.AreEqual(new[] { 8 }, unloadLeft.Reachable.Select(r => r.SlotIndex).ToArray());
+
+            var c40Lane = new IsoContainerDeployable(IsoContainerDeployable.BuildWeenie(IsoContainerDeployable.Wcid40ft), new ObjectGuid(0x75007004u));
+            c40Lane.SetDoorProgress(1.0f);
+            for (int slot = 0; slot < 20; slot += 2) // Left lane: 0, 2, ..., 18
+                Assert.IsTrue(c40Lane.TryLoadWcid(slot, 4000014, PalletSize.Full, 0));
+            var loadRight40 = ContainerLogistics.ComputeReachableLoadSlots(c40Lane, PalletSize.Full);
+            CollectionAssert.AreEquivalent(new[] { 1, 3, 5, 7, 9, 11, 13, 15, 17, 19 }, loadRight40.Reachable.Select(r => r.SlotIndex).ToArray());
+
+            // 4) Client-parity 2-wide grid geometry invariants
+            Assert.AreEqual(1.100, ContainerLogistics.PalletWidth, 1e-6);
+            Assert.AreEqual(1.100, ContainerLogistics.PalletDepth, 1e-6);
+            Assert.AreEqual(0.145, ContainerLogistics.PalletHeight, 1e-6);
+            Assert.AreEqual(0, ContainerLogistics.HalfPalletWcids.Count);
+            Assert.AreEqual(10, ContainerLogistics.PinwheelSlots20.Length);
+            Assert.AreEqual(20, ContainerLogistics.PinwheelSlots40.Length);
+
+            foreach (var s in ContainerLogistics.PinwheelSlots20)
             {
-                s8_0,
-                s8_1,
-            };
-            Assert.IsTrue(ContainerLogistics.IsSlotReachableForUnload(DeployableKind.IsoContainer20, occY, 8, 0).Reachable);
-            var yBlk = ContainerLogistics.IsSlotReachableForUnload(DeployableKind.IsoContainer20, occY, 8, 1);
-            Assert.IsFalse(yBlk.Reachable);
-            Assert.AreEqual(8, yBlk.BlockedBySlotIndex);
-            Assert.AreEqual(0, yBlk.BlockedBySubSlot);
-
-            var pinchOcc = new[]
+                Assert.AreEqual('Y', s.Orient);
+                Assert.AreEqual(1.100, s.Dx, 1e-6);
+                Assert.AreEqual(1.100, s.Dy, 1e-6);
+                Assert.AreEqual(s.SlotIndex % 2 == 0 ? -0.575 : +0.575, s.X, 1e-6);
+                Assert.IsTrue(Math.Abs(s.X) + s.Dx * 0.5 <= ContainerLogistics.Spec20ft.HalfW - 0.050);
+                Assert.IsTrue(Math.Abs(s.Y) + s.Dy * 0.5 <= ContainerLogistics.Spec20ft.HalfL - 0.078);
+            }
+            for (int i = 0; i < ContainerLogistics.PinwheelSlots40.Length; i++)
             {
-                ContainerLogistics.GetSlotSubBox(in ContainerLogistics.PinwheelSlots40[18], PalletSize.Half, 0),
-                ContainerLogistics.GetSlotSubBox(in ContainerLogistics.PinwheelSlots40[20], PalletSize.Full, 0),
-                ContainerLogistics.GetSlotSubBox(in ContainerLogistics.PinwheelSlots40[16], PalletSize.Half, 1),
-            };
-            Assert.IsFalse(ContainerLogistics.IsSlotReachableForUnload(DeployableKind.IsoContainer40, pinchOcc, 16, 1).Reachable);
+                var s = ContainerLogistics.PinwheelSlots40[i];
+                int row = i / 2;
+                Assert.AreEqual('Y', s.Orient);
+                Assert.AreEqual(1.100, s.Dx, 1e-6);
+                Assert.AreEqual(1.100, s.Dy, 1e-6);
+                Assert.AreEqual(i % 2 == 0 ? -0.575 : +0.575, s.X, 1e-6);
+                Assert.AreEqual((4.5 - row) * 1.180, s.Y, 1e-6);
+                Assert.IsTrue(Math.Abs(s.X) + s.Dx * 0.5 <= ContainerLogistics.Spec40ft.HalfW - 0.050);
+                Assert.IsTrue(Math.Abs(s.Y) + s.Dy * 0.5 <= ContainerLogistics.Spec40ft.HalfL - 0.155);
+            }
 
-            // 4) Deepest-first load (+Y -> -Y) and strict bounds checks (no subSlot & 1 aliasing)
+            // 5) Deepest-first load (+Y -> -Y) and strict bounds/size checks
             var loadInit = ContainerLogistics.ComputeReachableLoadSlots(DeployableKind.IsoContainer20, Array.Empty<SlotBox>(), PalletSize.Full);
             Assert.AreEqual(10, loadInit.Reachable.Count);
             Assert.IsTrue(loadInit.Reachable[0].Y >= loadInit.Reachable[^1].Y);
+            Assert.AreEqual(0, ContainerLogistics.ComputeReachableLoadSlots(DeployableKind.IsoContainer20, Array.Empty<SlotBox>(), PalletSize.Half).Reachable.Count);
 
             Assert.AreEqual("invalid_slot", ContainerLogistics.IsSlotReachableForLoad(c20, -1, 0, PalletSize.Full).Reason);
             Assert.AreEqual("invalid_slot", ContainerLogistics.IsSlotReachableForLoad(c20, 10, 0, PalletSize.Full).Reason);
-            Assert.AreEqual("invalid_subslot", ContainerLogistics.IsSlotReachableForLoad(c20, 0, 2, PalletSize.Half).Reason);
+            Assert.AreEqual("invalid_slot", ContainerLogistics.IsSlotReachableForLoad(c40, 20, 0, PalletSize.Full).Reason);
             Assert.AreEqual("invalid_subslot", ContainerLogistics.IsSlotReachableForLoad(c20, 0, 1, PalletSize.Full).Reason);
+            Assert.AreEqual("invalid_subslot", ContainerLogistics.IsSlotReachableForLoad(c20, 0, 2, PalletSize.Half).Reason);
+            Assert.AreEqual("invalid_pallet_size", ContainerLogistics.IsSlotReachableForLoad(c20, 0, 0, PalletSize.Half).Reason);
+            Assert.AreEqual("invalid_pallet_size", ContainerLogistics.IsSlotReachableForLoad(c20, 0, 0, PalletSize.None).Reason);
+            Assert.AreEqual("invalid_subslot", ContainerLogistics.IsSlotReachableForUnload(c20, 0, 1).Reason);
             Assert.AreEqual("invalid_subslot", ContainerLogistics.IsSlotReachableForUnload(c20, 0, 3).Reason);
         }
 
@@ -452,7 +482,7 @@ namespace ACE.Server.Tests.Vehicles
                 bat.SetStowed(true);
                 DeployableManager.Register(bat);
 
-                // Move jack to ground units, pick & load SAM into deepest slot 0, Gen into slot 9 (blocks slot 6!), Battery into slot 8 sub 0
+                // Move jack to ground units, pick & load SAM into deepest slot 0, Gen into slot 9, Battery into slot 8 (blocks slot 0!)
                 void MoveJack(double tx, double ty, double tz)
                 {
                     var p = Vehicle.ToPosition(tx, ty, tz, Quaternion.Identity);
@@ -463,26 +493,30 @@ namespace ACE.Server.Tests.Vehicles
 
                 MoveJack(cx, cy - 4.0, 40.0);
                 Assert.IsTrue(jack.TryPickGroundDeployable(player, sam.Guid.Full, out var e1), e1);
-                MoveJack(cx - 0.5080, cy + 2.3889, 40.162);
+                MoveJack(cx - 0.575, cy + 2.320, 40.162);
                 Assert.IsTrue(jack.TryLoadContainerSlot(player, c20.Guid.Full, 0, 0, out var l1), l1);
 
                 MoveJack(cx + 0.5, cy - 4.0, 40.0);
                 Assert.IsTrue(jack.TryPickGroundDeployable(player, gen.Guid.Full, out var e2), e2);
-                MoveJack(cx + 0.5080, cy - 2.2873, 40.162);
+                MoveJack(cx + 0.575, cy - 2.320, 40.162);
                 Assert.IsTrue(jack.TryLoadContainerSlot(player, c20.Guid.Full, 9, 0, out var l2), l2);
 
                 MoveJack(cx - 0.5, cy - 4.0, 40.0);
+                Assert.AreEqual(PalletSize.Full, bat.Pallet);
                 Assert.IsTrue(jack.TryPickGroundDeployable(player, bat.Guid.Full, out var e3), e3);
-                MoveJack(cx - 0.5080, cy - 2.2873 - 0.3048, 40.162);
+                Assert.AreEqual(PalletSize.Full, jack.CarriedPalletSize);
+                MoveJack(cx - 0.575, cy - 2.320, 40.162);
+                Assert.IsFalse(jack.TryLoadContainerSlot(player, c20.Guid.Full, 8, 1, out var subLoadErr), "subSlot != 0 must be rejected");
+                StringAssert.Contains(subLoadErr, "sub-slot", StringComparison.OrdinalIgnoreCase);
                 Assert.IsTrue(jack.TryLoadContainerSlot(player, c20.Guid.Full, 8, 0, out var l3), l3);
 
-                // Slot 0 is now LIFO-blocked by slot 9/8!
-                MoveJack(cx - 0.5080, cy + 2.3889, 40.162);
+                // Slot 0 is now LIFO-blocked by slot 8 in the left lane!
+                MoveJack(cx - 0.575, cy + 2.320, 40.162);
                 Assert.IsFalse(jack.TryPickContainerSlot(player, c20.Guid.Full, 0, 0, out var lifoErr));
                 StringAssert.Contains(lifoErr, "LIFO");
 
-                // Unload slot 9 (Gen), slot 8:0 (Bat), then slot 0 (SAM) and drop back onto ground -> state preserved!
-                MoveJack(cx + 0.5080, cy - 2.2873, 40.162);
+                // Unload slot 9 (Gen), slot 8 (Bat), then slot 0 (SAM) and drop back onto ground -> state preserved!
+                MoveJack(cx + 0.575, cy - 2.320, 40.162);
                 Assert.IsTrue(jack.TryPickContainerSlot(player, c20.Guid.Full, 9, 0, out var u1), u1);
                 MoveJack(cx, cy - 5.0, 40.0);
                 Assert.IsTrue(jack.TryDropToGround(player, out var genOutObj, out var d1, activateOnDrop: true), d1);
@@ -490,7 +524,9 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.IsNotNull(genOut);
                 Assert.AreEqual(42.5, genOut.FuelSecondsRemaining, 1e-4, "FuelSecondsRemaining must survive container round-trip");
 
-                MoveJack(cx - 0.5080, cy - 2.2873 - 0.3048, 40.162);
+                MoveJack(cx - 0.575, cy - 2.320, 40.162);
+                Assert.IsFalse(jack.TryPickContainerSlot(player, c20.Guid.Full, 8, 1, out var subPickErr), "subSlot != 0 must be rejected");
+                StringAssert.Contains(subPickErr, "sub-slot", StringComparison.OrdinalIgnoreCase);
                 Assert.IsTrue(jack.TryPickContainerSlot(player, c20.Guid.Full, 8, 0, out var u2), u2);
                 MoveJack(cx - 1.5, cy - 5.0, 40.0);
                 Assert.IsTrue(jack.TryDropToGround(player, out var batOutObj, out var d2, activateOnDrop: true), d2);
@@ -498,7 +534,7 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.IsNotNull(batOut);
                 Assert.AreEqual(250000.0f, batOut.CapacitorJoules, 1e-2f, "CapacitorJoules must survive container round-trip");
 
-                MoveJack(cx - 0.5080, cy + 2.3889, 40.162);
+                MoveJack(cx - 0.575, cy + 2.320, 40.162);
                 Assert.IsTrue(jack.TryPickContainerSlot(player, c20.Guid.Full, 0, 0, out var u3), u3);
                 MoveJack(cx + 1.5, cy - 5.0, 40.0);
                 Assert.IsTrue(jack.TryDropToGround(player, out var samOutObj, out var d3, activateOnDrop: true), d3);
@@ -635,10 +671,10 @@ namespace ACE.Server.Tests.Vehicles
             box.SetDoorProgress(1.0f);
             DeployableManager.Register(box);
 
-            // Slot 20 rear-left bay in container local coordinates: lx = -0.585, ly = -5.35
+            // Slot 19 rear-right bay in container local coordinates: lx = +0.575, ly = -5.310
             Assert.IsTrue(ContainerLogistics.ResolveSpec(DeployableKind.IsoContainer40, out _, out var slotDefs));
-            var slot20 = ContainerLogistics.GetSlotSubBox(in slotDefs[20], PalletSize.Full, 0);
-            var (wxOff, wyOff, _) = TrailerKinematics.RotateByOrientation(heading, 0.0, 0.0, slot20.X, slot20.Y, 0.0);
+            var slot19 = ContainerLogistics.GetSlotSubBox(in slotDefs[19], PalletSize.Full, 0);
+            var (wxOff, wyOff, _) = TrailerKinematics.RotateByOrientation(heading, 0.0, 0.0, slot19.X, slot19.Y, 0.0);
             double jx = cx + wxOff;
             double jy = cy + wyOff;
 
@@ -655,7 +691,7 @@ namespace ACE.Server.Tests.Vehicles
                 Assert.IsTrue(pj.TryGrab(player, out var gErr), gErr);
                 pj.CarriedWcid = 4000014;
                 pj.CarriedPalletSize = PalletSize.Full;
-                Assert.IsTrue(pj.TryLoadContainerSlot(player, box.Guid.Full, 20, 0, out var lErr), lErr);
+                Assert.IsTrue(pj.TryLoadContainerSlot(player, box.Guid.Full, 19, 0, out var lErr), lErr);
             }
             finally
             {

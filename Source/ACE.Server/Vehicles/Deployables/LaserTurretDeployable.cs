@@ -45,15 +45,16 @@ namespace ACE.Server.Vehicles.Deployables
         public bool TryFire(uint targetGuid, Vector3 targetPos)
         {
             if (Location == null) return false;
-            float range = Vector3.Distance(Position, targetPos);
+            float range = Vector3.Distance(GlobalPosition, targetPos);
             if (range > MaxRangeM) return false;
 
             // Must have connected MicroGrid with at least 120 kJ stored energy
             if (Grid == null || !Grid.TryDischargeEnergy(EnergyCostJoules))
                 return false;
 
-            var muzzlePos = Position + new Vector3(0f, 0f, 0.7f);
-            var dir = targetPos - muzzlePos;
+            var muzzleLocal = Position + new Vector3(0f, 0f, 0.7f);
+            var muzzleGlobal = GlobalPosition + new Vector3(0f, 0f, 0.7f);
+            var dir = targetPos - muzzleGlobal;
             var normDir = dir.LengthSquared() > 0.001f ? Vector3.Normalize(dir) : Vector3.UnitY;
 
             YawRad = (float)Math.Atan2(normDir.X, normDir.Y);
@@ -66,7 +67,7 @@ namespace ACE.Server.Vehicles.Deployables
                 Step = 0,
                 TargetGuid = targetGuid,
                 Cell = Location != null ? Location.Cell : 0,
-                Muzzle = muzzlePos,
+                Muzzle = muzzleLocal,
                 TargetPos = targetPos,
                 Velocity = normDir * 299792458.0f, // Instant hitscan
                 EnergyJoules = EnergyCostJoules,
@@ -74,7 +75,7 @@ namespace ACE.Server.Vehicles.Deployables
             };
 
             var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
-            VehicleManager.BroadcastNear(Location, 1500.0f, deployer, () => msg);
+            VehicleManager.BroadcastNear(Location, 2000.0f, deployer, () => msg);
             BroadcastState();
             return true;
         }
@@ -82,7 +83,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive) return;
+            if (IsPacked || !IsActive || IsStowed) return;
 
             if (_fireCooldownS > 0.0)
             {
@@ -91,7 +92,7 @@ namespace ACE.Server.Vehicles.Deployables
             }
 
             // Dual sensor cueing: Air radar first, then Ground radar
-            var airHostile = AirDefenseRegistry.FindNearestHostile(Position, MaxRangeM);
+            var airHostile = AirDefenseRegistry.FindNearestHostile(GlobalPosition, MaxRangeM);
             if (airHostile.HasValue)
             {
                 if (TryFire(airHostile.Value.VehicleGuid, airHostile.Value.WorldPos))
@@ -105,11 +106,11 @@ namespace ACE.Server.Vehicles.Deployables
             GroundRadarDeployable groundRadar = null;
             if (Grid != null)
             {
-                groundRadar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => !r.IsPacked && r.IsActive);
+                groundRadar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => !r.IsPacked && r.IsActive && !r.IsStowed);
             }
             if (groundRadar == null)
             {
-                groundRadar = DeployableManager.FindNearby<GroundRadarDeployable>(Position, MaxRangeM);
+                groundRadar = DeployableManager.FindNearby<GroundRadarDeployable>(GlobalPosition, MaxRangeM);
             }
 
             if (groundRadar != null && groundRadar.FindNearestGroundContact(out var targetGuid, out var targetPos, out _, MaxRangeM))

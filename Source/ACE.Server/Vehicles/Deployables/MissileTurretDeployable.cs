@@ -63,7 +63,7 @@ namespace ACE.Server.Vehicles.Deployables
 
         public void CueTarget(Vector3 targetPos)
         {
-            var dir = targetPos - Position;
+            var dir = targetPos - GlobalPosition;
             if (dir.LengthSquared() > 0.001f)
             {
                 dir = Vector3.Normalize(dir);
@@ -86,8 +86,9 @@ namespace ACE.Server.Vehicles.Deployables
             AmmoRemaining = 0;
             ReloadTimerS = ReloadDurationS;
 
-            var muzzlePos = Position + new Vector3(0f, 0f, ElevationM + 0.5f);
-            var dir = targetPos - muzzlePos;
+            var muzzleLocal = Position + new Vector3(0f, 0f, ElevationM + 0.5f);
+            var muzzleGlobal = GlobalPosition + new Vector3(0f, 0f, ElevationM + 0.5f);
+            var dir = targetPos - muzzleGlobal;
             var vel = dir.LengthSquared() > 0.001f ? Vector3.Normalize(dir) * 250.0f : Vector3.UnitY * 250.0f;
 
             var msg = new VehicleDeployableFireMsg
@@ -97,7 +98,7 @@ namespace ACE.Server.Vehicles.Deployables
                 Step = 0,
                 TargetGuid = targetGuid,
                 Cell = Location != null ? Location.Cell : 0,
-                Muzzle = muzzlePos,
+                Muzzle = muzzleLocal,
                 TargetPos = targetPos,
                 Velocity = vel,
                 EnergyJoules = 0f,
@@ -113,7 +114,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive) return;
+            if (IsPacked || !IsActive || IsStowed) return;
 
             if (ReloadTimerS > 0.0f)
             {
@@ -126,7 +127,7 @@ namespace ACE.Server.Vehicles.Deployables
             }
 
             // Autonomous cueing via AirDefenseRegistry
-            var hostile = AirDefenseRegistry.FindNearestHostile(Position, 32187.0f);
+            var hostile = AirDefenseRegistry.FindNearestHostile(GlobalPosition, 32187.0f);
             if (hostile.HasValue)
             {
                 AdvanceRise((float)elapsedSeconds);

@@ -32,7 +32,7 @@ namespace ACE.Server.Vehicles.Deployables
         public MicroGrid(FluxPodDeployable pod)
         {
             Pod = pod;
-            Center = pod != null ? pod.Position : Vector3.Zero;
+            Center = pod != null ? pod.GlobalPosition : Vector3.Zero;
         }
 
         public MicroGrid(Vector3 center)
@@ -117,7 +117,7 @@ namespace ACE.Server.Vehicles.Deployables
         {
             bool podActive = Pod == null || (!Pod.IsPacked && Pod.IsActive && !Pod.IsStowed);
             if (podActive && Pod != null && Pod.Location != null)
-                Center = Pod.Position;
+                Center = Pod.GlobalPosition;
 
             float netWatts = NetPowerBalanceWatts();
             float netJoules = netWatts * deltaSeconds;

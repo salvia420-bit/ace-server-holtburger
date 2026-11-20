@@ -46,6 +46,16 @@ namespace ACE.Server.Vehicles.Deployables
             ? new Vector3((float)Location.Pos.X, (float)Location.Pos.Y, (float)Location.Pos.Z)
             : Vector3.Zero;
 
+        public virtual Vector3 GlobalPosition
+        {
+            get
+            {
+                if (Location == null) return Vector3.Zero;
+                var (gx, gy, gz) = Vehicle.ToGlobal(Location);
+                return new Vector3((float)gx, (float)gy, (float)gz);
+            }
+        }
+
         public float Heading => Location != null
             ? (float)VehicleManager.HeadingOf(Location.Rotation)
             : 0.0f;

@@ -47,7 +47,7 @@ namespace ACE.Server.Vehicles.Deployables
             private set { _headingRad = GroundModel.WrapHeading(value); _hasPose = true; YawRad = (float)_headingRad; }
         }
 
-        public Vector3 GlobalPosition
+        public override Vector3 GlobalPosition
         {
             get
             {

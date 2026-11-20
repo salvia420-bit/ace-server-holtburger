@@ -48,7 +48,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive) return;
+            if (IsPacked || !IsActive || IsStowed) return;
 
             SweepAngleDeg = (SweepAngleDeg + DegreesPerSecond * (float)elapsedSeconds) % 360.0f;
             YawRad = (float)(SweepAngleDeg * Math.PI / 180.0);
@@ -65,13 +65,14 @@ namespace ACE.Server.Vehicles.Deployables
         {
             if (Location == null) return;
             var contacts = new List<GroundContactWire>();
-            var center = Position;
+            var center = GlobalPosition;
 
             // 1. Scan online outdoor players
             foreach (var p in PlayerManager.GetAllOnline())
             {
                 if (p == null || p.Location == null || p.Guid.Full == DeployerPlayerGuid) continue;
-                var pPos = new Vector3((float)p.Location.Pos.X, (float)p.Location.Pos.Y, (float)p.Location.Pos.Z);
+                var (px, py, pz) = Vehicle.ToGlobal(p.Location);
+                var pPos = new Vector3((float)px, (float)py, (float)pz);
                 float dist = Vector3.Distance(center, pPos);
                 if (dist <= MaxRangeM)
                 {
@@ -192,7 +193,7 @@ namespace ACE.Server.Vehicles.Deployables
                     {
                         bestDistSq = distSq;
                         targetGuid = c.TargetGuid;
-                        targetPos = Position + new Vector3(c.DxM, c.DyM, c.DzM);
+                        targetPos = GlobalPosition + new Vector3(c.DxM, c.DyM, c.DzM);
                         float speed = c.SpeedMpsU8;
                         float headingRad = (float)(c.HeadingU8 / 255.0 * 2.0 * Math.PI);
                         targetVel = new Vector3((float)Math.Sin(headingRad) * speed, (float)Math.Cos(headingRad) * speed, 0f);

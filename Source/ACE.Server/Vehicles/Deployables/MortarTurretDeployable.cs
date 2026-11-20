@@ -49,11 +49,12 @@ namespace ACE.Server.Vehicles.Deployables
         public bool FireMortar(uint targetGuid, Vector3 targetPos, Vector3 velocity)
         {
             if (Location == null) return false;
-            var muzzlePos = Position + new Vector3(0f, 0f, 0.8f);
+            var muzzleLocal = Position + new Vector3(0f, 0f, 0.8f);
+            var muzzleGlobal = GlobalPosition + new Vector3(0f, 0f, 0.8f);
             var tof = 3.0f; // nominal time of flight
             var aimPoint = ComputeAimPoint(targetPos, velocity, tof);
 
-            var dir = aimPoint - muzzlePos;
+            var dir = aimPoint - muzzleGlobal;
             if (dir.LengthSquared() > 0.001f)
             {
                 var norm = Vector3.Normalize(dir);
@@ -75,7 +76,7 @@ namespace ACE.Server.Vehicles.Deployables
                 Step = 0,
                 TargetGuid = targetGuid,
                 Cell = Location != null ? Location.Cell : 0,
-                Muzzle = muzzlePos,
+                Muzzle = muzzleLocal,
                 TargetPos = aimPoint,
                 Velocity = launchVel,
                 EnergyJoules = 0f,
@@ -91,7 +92,7 @@ namespace ACE.Server.Vehicles.Deployables
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
-            if (IsPacked || !IsActive) return;
+            if (IsPacked || !IsActive || IsStowed) return;
 
             if (_fireCooldownS > 0.0)
             {
@@ -103,11 +104,11 @@ namespace ACE.Server.Vehicles.Deployables
             GroundRadarDeployable radar = null;
             if (Grid != null)
             {
-                radar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => !r.IsPacked && r.IsActive);
+                radar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => !r.IsPacked && r.IsActive && !r.IsStowed);
             }
             if (radar == null)
             {
-                radar = DeployableManager.FindNearby<GroundRadarDeployable>(Position, 600.0f);
+                radar = DeployableManager.FindNearby<GroundRadarDeployable>(GlobalPosition, 600.0f);
             }
 
             if (radar != null && radar.FindNearestGroundContact(out var targetGuid, out var targetPos, out var targetVel, 500.0f))

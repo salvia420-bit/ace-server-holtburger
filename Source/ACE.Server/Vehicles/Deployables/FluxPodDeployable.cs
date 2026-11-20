@@ -36,7 +36,7 @@ namespace ACE.Server.Vehicles.Deployables
             var result = base.EnterWorld();
             if (result && Grid != null)
             {
-                Grid.Center = Position;
+                Grid.Center = GlobalPosition;
                 DeployableManager.RegisterGrid(Grid);
             }
             return result;
@@ -61,7 +61,7 @@ namespace ACE.Server.Vehicles.Deployables
             }
             if (Grid != null)
             {
-                Grid.Center = Position;
+                Grid.Center = GlobalPosition;
                 PowerWatts = Grid.NetPowerBalanceWatts();
             }
         }

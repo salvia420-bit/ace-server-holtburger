@@ -76,7 +76,7 @@ namespace ACE.Server.Vehicles.Deployables
             foreach (var d in _deployables.Values.OfType<T>())
             {
                 if (d.IsPacked || !d.IsActive) continue;
-                float distSq = Vector3.DistanceSquared(pos, d.Position);
+                float distSq = Vector3.DistanceSquared(pos, d.GlobalPosition);
                 if (distSq < bestDistSq)
                 {
                     bestDistSq = distSq;
@@ -230,7 +230,7 @@ namespace ACE.Server.Vehicles.Deployables
                 {
                     foreach (var g in _grids)
                     {
-                        if (g.Contains(deployable.Position))
+                        if (g.Contains(deployable.GlobalPosition))
                         {
                             g.Register(deployable);
                             break;
@@ -287,14 +287,14 @@ namespace ACE.Server.Vehicles.Deployables
                     deployable.Pallet != PalletSize.None &&
                     !deployable.IsStowed)
                 {
-                    if (deployable.Grid == null || !deployable.Grid.Contains(deployable.Position))
+                    if (deployable.Grid == null || !deployable.Grid.Contains(deployable.GlobalPosition))
                     {
                         if (deployable.Grid != null)
                             deployable.Grid.Unregister(deployable);
 
                         foreach (var g in activeGrids)
                         {
-                            if (g.Contains(deployable.Position))
+                            if (g.Contains(deployable.GlobalPosition))
                             {
                                 g.Register(deployable);
                                 break;

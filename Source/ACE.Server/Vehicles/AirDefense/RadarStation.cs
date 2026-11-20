@@ -35,9 +35,15 @@ namespace ACE.Server.Vehicles.AirDefense
         public IAirDefenseSensor Sensor { get; set; }
         public GuildRadarPolicy Policy { get; set; }
 
-        public Vector3 Position => Location != null
-            ? new Vector3((float)Location.Pos.X, (float)Location.Pos.Y, (float)Location.Pos.Z)
-            : Vector3.Zero;
+        public Vector3 Position
+        {
+            get
+            {
+                if (Location == null) return Vector3.Zero;
+                var (gx, gy, gz) = Vehicle.ToGlobal(Location);
+                return new Vector3((float)gx, (float)gy, (float)gz);
+            }
+        }
 
         public RadarStation(Weenie weenie, ObjectGuid guid, Vehicle parentVehicle, Player deployer)
             : base(weenie, guid)

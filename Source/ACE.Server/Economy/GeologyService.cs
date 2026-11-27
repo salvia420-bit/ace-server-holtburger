@@ -784,6 +784,11 @@ namespace ACE.Server.Economy
 
                 if (msg.Position != Vector3.Zero)
                 {
+                    if (!float.IsFinite(msg.Position.X) || !float.IsFinite(msg.Position.Y) || !float.IsFinite(msg.Position.Z))
+                    {
+                        error = "Prospecting position coordinates must be finite.";
+                        return null;
+                    }
                     targetPos = new Position(
                         msg.Cell,
                         Math.Clamp(msg.Position.X, 0f, 191.999f),

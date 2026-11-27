@@ -1056,8 +1056,16 @@ namespace ACE.Server.Economy
                 if (item == null)
                     return (422, new { error = $"Actor inventory does not contain WCID {itemWcid}." });
 
-                if (!TownEconomyManager.CanHandleTrophyTurnIn(npc, item, out var precheckErr))
+                if (!TownEconomyManager.CanHandleTrophyTurnIn(npc, item, out var precheckErr, out var expectedPayout))
                     return (422, new { error = precheckErr });
+
+                if (expectedPayout > 0)
+                {
+                    int neededSlots = (int)((expectedPayout + 24_999L) / 25_000L);
+                    int freedSlots = (item.StackSize ?? 1) <= 1 ? 1 : 0;
+                    if (actor.Inventory == null || actor.GetFreeInventorySlots() + freedSlots < neededSlots)
+                        return (422, new { error = $"Inventory full: need {neededSlots} free slot(s) to receive {expectedPayout:N0}p payout." });
+                }
 
                 if (!TryConsumeOneTrophyUnit(actor, item, out var removedWholeItem, out int originalStackSize, out var consumeErr))
                     return (422, new { error = consumeErr });
@@ -1069,6 +1077,13 @@ namespace ACE.Server.Economy
                     return (422, new { error = feedback });
                 }
 
+                if (payout > 0 && !TryGrantPyrealsToPlayer(actor, payout, out var payoutErr))
+                {
+                    TownEconomyManager.RefundTrophyTurnIn(npc, turnInItem.WeenieClassId, payout, 1);
+                    RefundOneTrophyUnit(actor, item, removedWholeItem, originalStackSize);
+                    return (422, new { error = payoutErr });
+                }
+
                 if (removedWholeItem != null)
                 {
                     if (actor.Session?.Network != null)
@@ -1078,9 +1093,6 @@ namespace ACE.Server.Economy
                         try { removedWholeItem.Destroy(false); } catch (NullReferenceException) { }
                     }
                 }
-
-                if (payout > 0)
-                    GrantPyrealsToPlayer(actor, payout);
 
                 return (200, new { ok = true, payoutPyreals = payout, message = feedback });
             }
@@ -1181,9 +1193,13 @@ namespace ACE.Server.Economy
                 rewardOrCapPyreals = (ulong)tillCap;
             }
 
+            ulong requestedOrderId = GetJsonULong(body, "orderId");
+            if (requestedOrderId > TownEconomyManager.MaxSafeJsUInt53)
+                return (422, new { error = $"orderId exceeds safe 53-bit integer bound ({TownEconomyManager.MaxSafeJsUInt53})." });
+
             var msg = new EconomyMonarchOrder
             {
-                OrderId = GetJsonULong(body, "orderId"),
+                OrderId = requestedOrderId,
                 TownId = townId,
                 Action = orderAction,
                 TargetGuid = GetJsonUInt(body, "targetMonarchId"),
@@ -1339,12 +1355,23 @@ namespace ACE.Server.Economy
                 item.StackSize = originalStackSize;
         }
 
-        private static void GrantPyrealsToPlayer(Player actor, long totalPyreals)
+        private static bool TryGrantPyrealsToPlayer(Player actor, long totalPyreals, out string error)
         {
+            error = null;
             if (actor == null || totalPyreals <= 0)
-                return;
+                return true;
 
+            int neededSlots = (int)((totalPyreals + 24_999L) / 25_000L);
+            if (actor.Inventory == null || actor.GetFreeInventorySlots() < neededSlots)
+            {
+                error = $"Inventory full: need {neededSlots} free slot(s) to receive {totalPyreals:N0}p payout.";
+                return false;
+            }
+
+            var addedStacks = new List<WorldObject>();
             long remaining = totalPyreals;
+            bool failed = false;
+
             while (remaining > 0)
             {
                 WorldObject coinStack = null;
@@ -1390,25 +1417,48 @@ namespace ACE.Server.Economy
                 int stackAmt = (int)Math.Min(remaining, maxStack);
                 coinStack.SetStackSize(stackAmt);
 
+                bool inserted;
                 if (actor.Session?.Network != null)
                 {
-                    if (!actor.TryCreateInInventoryWithNetworking(coinStack))
-                        coinStack.Destroy();
+                    inserted = actor.TryCreateInInventoryWithNetworking(coinStack);
                 }
                 else
                 {
-                    if (!actor.TryAddToInventory(coinStack, out _, burdenCheck: false))
-                    {
-                        try { coinStack.Destroy(false); } catch (NullReferenceException) { }
-                    }
-                    else
-                    {
+                    inserted = actor.TryAddToInventory(coinStack, out _, burdenCheck: false);
+                    if (inserted)
                         actor.CoinValue = actor.GetInventoryItemsOfTypeWeenieType(WeenieType.Coin).Sum(c => c.Value ?? 0);
-                    }
                 }
 
+                if (!inserted)
+                {
+                    try { coinStack.Destroy(false); } catch (NullReferenceException) { }
+                    failed = true;
+                    break;
+                }
+
+                addedStacks.Add(coinStack);
                 remaining -= stackAmt;
             }
+
+            if (failed)
+            {
+                foreach (var stack in addedStacks)
+                {
+                    if (actor.Session?.Network != null)
+                        actor.TryConsumeFromInventoryWithNetworking(stack, stack.StackSize ?? 1);
+                    else
+                    {
+                        actor.TryRemoveFromInventory(stack.Guid, out _);
+                        try { stack.Destroy(false); } catch (NullReferenceException) { }
+                    }
+                }
+                if (actor.Session?.Network == null)
+                    actor.CoinValue = actor.GetInventoryItemsOfTypeWeenieType(WeenieType.Coin).Sum(c => c.Value ?? 0);
+                error = "Inventory full: unable to hold Pyreal payout (treasury and trophy refunded).";
+                return false;
+            }
+
+            return true;
         }
 
         private static async Task HandleWebSocketAsync(HttpListenerContext ctx, CancellationToken ct)

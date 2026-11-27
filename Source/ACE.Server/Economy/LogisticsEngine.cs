@@ -222,6 +222,7 @@ namespace ACE.Server.Economy
         public const double MarineHfoLitersPerUnit = 5_000.0;
 
         public const double InterdictionRangeM = 150.0;
+        public const ulong MaxSafeJsUInt53 = TownEconomyManager.MaxSafeJsUInt53;
 
         private static readonly ConcurrentDictionary<ulong, LogisticsConvoyState> _convoys = new();
         private static readonly List<Player> _testObservers = new();
@@ -262,7 +263,7 @@ namespace ACE.Server.Economy
                     foreach (var row in rows)
                     {
                         if (row == null || row.ConvoyId == 0) continue;
-                        if (row.ConvoyId > maxId) maxId = row.ConvoyId;
+                        if (row.ConvoyId <= MaxSafeJsUInt53 && row.ConvoyId > maxId) maxId = row.ConvoyId;
 
                         if (!Enum.TryParse<LogisticsConvoyStatus>(row.Status, true, out var parsedStatus))
                             parsedStatus = LogisticsConvoyStatus.EnRoute;
@@ -275,7 +276,7 @@ namespace ACE.Server.Economy
                             continue;
                         _convoys[state.ConvoyId] = state;
                     }
-                    if (maxId >= _nextConvoyId)
+                    if (maxId >= _nextConvoyId && maxId < MaxSafeJsUInt53)
                         _nextConvoyId = maxId + 1;
                 }
             }
@@ -312,6 +313,19 @@ namespace ACE.Server.Economy
             ConvoyRadarDetected = null;
             ConvoyInterdicted = null;
             ConvoyDelivered = null;
+        }
+
+        private static ulong AllocateSafeConvoyIdLocked()
+        {
+            for (int attempts = 0; attempts < 10_000; attempts++)
+            {
+                if (_nextConvoyId == 0 || _nextConvoyId > MaxSafeJsUInt53)
+                    _nextConvoyId = 1;
+                ulong candidate = _nextConvoyId++;
+                if (!_convoys.ContainsKey(candidate))
+                    return candidate;
+            }
+            throw new InvalidOperationException("Exhausted safe 53-bit ConvoyId space.");
         }
 
         public static void RegisterObserverForTesting(Player player)
@@ -503,6 +517,11 @@ namespace ACE.Server.Economy
                 ulong convoyId;
                 if (explicitConvoyId.HasValue && explicitConvoyId.Value != 0)
                 {
+                    if (explicitConvoyId.Value > MaxSafeJsUInt53)
+                    {
+                        error = $"ConvoyId {explicitConvoyId.Value} exceeds safe 53-bit integer bound ({MaxSafeJsUInt53}).";
+                        return null;
+                    }
                     convoyId = explicitConvoyId.Value;
                     if (_convoys.TryGetValue(convoyId, out var existing))
                     {
@@ -529,14 +548,12 @@ namespace ACE.Server.Economy
                             existing.LodState = LogisticsLodState.Macro;
                         }
                     }
-                    if (convoyId >= _nextConvoyId)
+                    if (convoyId >= _nextConvoyId && convoyId < MaxSafeJsUInt53)
                         _nextConvoyId = convoyId + 1;
                 }
                 else
                 {
-                    convoyId = _nextConvoyId++;
-                    while (_convoys.ContainsKey(convoyId))
-                        convoyId = _nextConvoyId++;
+                    convoyId = AllocateSafeConvoyIdLocked();
                 }
 
                 convoy = new LogisticsConvoyState
@@ -659,6 +676,11 @@ namespace ACE.Server.Economy
                 ulong convoyId;
                 if (explicitConvoyId.HasValue && explicitConvoyId.Value != 0)
                 {
+                    if (explicitConvoyId.Value > MaxSafeJsUInt53)
+                    {
+                        error = $"ConvoyId {explicitConvoyId.Value} exceeds safe 53-bit integer bound ({MaxSafeJsUInt53}).";
+                        return null;
+                    }
                     convoyId = explicitConvoyId.Value;
                     if (_convoys.TryGetValue(convoyId, out var existing))
                     {
@@ -680,14 +702,12 @@ namespace ACE.Server.Economy
                             existing.LodState = LogisticsLodState.Macro;
                         }
                     }
-                    if (convoyId >= _nextConvoyId)
+                    if (convoyId >= _nextConvoyId && convoyId < MaxSafeJsUInt53)
                         _nextConvoyId = convoyId + 1;
                 }
                 else
                 {
-                    convoyId = _nextConvoyId++;
-                    while (_convoys.ContainsKey(convoyId))
-                        convoyId = _nextConvoyId++;
+                    convoyId = AllocateSafeConvoyIdLocked();
                 }
 
                 convoy = new LogisticsConvoyState
@@ -1768,6 +1788,11 @@ namespace ACE.Server.Economy
                     }
 
                     // Prevent cross-faction or duplicate ConvoyId hijack/overwrite via client 0x0915
+                    if (order.ConvoyId > MaxSafeJsUInt53)
+                    {
+                        error = $"Convoy ID {order.ConvoyId} exceeds safe 53-bit integer bound ({MaxSafeJsUInt53}).";
+                        return null;
+                    }
                     if (order.ConvoyId != 0 && _convoys.ContainsKey(order.ConvoyId))
                     {
                         error = $"Convoy ID {order.ConvoyId} already exists.";

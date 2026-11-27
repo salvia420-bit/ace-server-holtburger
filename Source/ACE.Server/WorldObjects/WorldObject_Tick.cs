@@ -102,7 +102,7 @@ namespace ACE.Server.WorldObjects
 
             if (IsLifespanSpent)
                 DeleteObject();
-            else if (Economy.PerishableDecay.IsPerishable(this) && Economy.PerishableDecay.TickItem(this, CachedHeartbeatInterval, false))
+            else if (Economy.PerishableDecay.IsPerishable(this) && Economy.PerishableDecay.TickItem(this, CachedHeartbeatInterval, Economy.PerishableDecay.IsInsidePoweredReefer(this, null)))
                 DeleteObject();
 
             SetProperty(PropertyFloat.HeartbeatTimestamp, currentUnixTime);

@@ -296,13 +296,27 @@ namespace ACE.Server.Tests.Economy
             // Restore reserve after BeginZeroNoticeBreachForTesting
             lock (state.SyncRoot) { state.Control.ClearinghouseReservePyreals = 20_000L; }
 
-            SiegeManager.TickForTesting(299.0);
-            var s299 = SiegeManager.GetSiegeState(1u);
-            Assert.AreEqual("CONTROLLED", s299.State);
-            Assert.AreEqual(0L, s299.EscrowPyreals);
-            Assert.AreEqual(0, alertsFired, "Zero advance notice: no alert may fire before 300s breach gate");
+            var hydrated1 = SiegeManager.EnsureTownEntitiesHydrated(1u);
+            var node1 = DeployableManager.GetDeployable(hydrated1.NodeGuid) as TownControlNodeDeployable;
+            Assert.IsNotNull(node1);
+            var liveAttacker = CreateTestPlayer(200u, 0xA9B40001u, 50, 50, 10, monarchId: 200u);
+            liveAttacker.Location = new Position(node1.Location);
+            var onlineDict = (Dictionary<uint, Player>)typeof(PlayerManager).GetField("onlinePlayers", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            lock (onlineDict) { onlineDict[liveAttacker.Guid.Full] = liveAttacker; }
+            try
+            {
+                SiegeManager.TickForTesting(299.0);
+                var s299 = SiegeManager.GetSiegeState(1u);
+                Assert.AreEqual("CONTROLLED", s299.State);
+                Assert.AreEqual(0L, s299.EscrowPyreals);
+                Assert.AreEqual(0, alertsFired, "Zero advance notice: no alert may fire before 300s breach gate");
 
-            SiegeManager.TickForTesting(1.0);
+                SiegeManager.TickForTesting(1.0);
+            }
+            finally
+            {
+                lock (onlineDict) { onlineDict.Remove(liveAttacker.Guid.Full); }
+            }
             var s300 = SiegeManager.GetSiegeState(1u);
             Assert.AreEqual("CONTESTED_HOLD", s300.State);
             Assert.AreEqual(100_000L, s300.EscrowPyreals, "Only spendable treasury (120k - 20k reserve = 100k) freezes into escrow");

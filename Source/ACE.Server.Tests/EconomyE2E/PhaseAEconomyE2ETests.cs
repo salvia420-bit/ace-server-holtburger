@@ -97,6 +97,29 @@ namespace ACE.Server.Tests.EconomyE2E
             var method = typeof(WorldObject).GetMethod("IsDynamicThatShouldPersistToShard",
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             Assert.IsNotNull(method, "WorldObject.IsDynamicThatShouldPersistToShard must exist");
+
+            DeployableManager.Clear();
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+            try
+            {
+                var pos = new ACE.Entity.Position(0xA9B40001u, 50f, 50f, 10f, 0, 0, 0, 1);
+                var instances = new DeployableBase[]
+                {
+                    DeployableManager.SpawnDeployable(TownControlNodeDeployable.TownControlNodeWeenieClassId, pos),
+                    DeployableManager.SpawnDeployable(ForwardSiegeBeaconDeployable.ForwardSiegeBeaconWeenieClassId, pos),
+                    DeployableManager.SpawnDeployable(IsoContainerDeployable.WcidReefer20, pos),
+                };
+                foreach (var dep in instances)
+                {
+                    Assert.IsNotNull(dep, "SpawnDeployable must return concrete DeployableBase subclass");
+                    Assert.IsTrue(dep.IsExcludedFromBiotaPersistence, $"{dep.GetType().Name} ({dep.WeenieClassId}) must have IsExcludedFromBiotaPersistence == true");
+                    Assert.IsFalse(dep.IsDynamicThatShouldPersistToShard(), $"{dep.GetType().Name} ({dep.WeenieClassId}) must return IsDynamicThatShouldPersistToShard() == false");
+                }
+            }
+            finally
+            {
+                DeployableManager.Clear();
+            }
         }
 
         [TestMethod]
@@ -211,6 +234,29 @@ namespace ACE.Server.Tests.EconomyE2E
                 || typeof(DeployableBase).IsSubclassOf(typeof(WorldObject)),
                 "DeployableBase must inherit WorldObject");
 
+            DeployableManager.Clear();
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+            try
+            {
+                var pos = new ACE.Entity.Position(0xA9B40001u, 50f, 50f, 10f, 0, 0, 0, 1);
+                var tcn = DeployableManager.SpawnDeployable(4_000_090u, pos);
+                var reefer = DeployableManager.SpawnDeployable(4_000_060u, pos);
+                Assert.IsNotNull(tcn);
+                Assert.IsNotNull(reefer);
+                Assert.IsTrue(tcn.IsExcludedFromBiotaPersistence);
+                Assert.IsFalse(tcn.IsDynamicThatShouldPersistToShard());
+                Assert.IsTrue(reefer.IsExcludedFromBiotaPersistence);
+                Assert.IsFalse(reefer.IsDynamicThatShouldPersistToShard());
+
+                var customNonDeployable = CreateTestItem(4_000_099u, WeenieType.Generic, ItemType.Misc, 10, name: "CustomEconomyItem");
+                Assert.IsTrue(customNonDeployable.IsExcludedFromBiotaPersistence);
+                Assert.IsFalse(customNonDeployable.IsDynamicThatShouldPersistToShard());
+            }
+            finally
+            {
+                DeployableManager.Clear();
+            }
+
             var shardType = typeof(ShardDbContext);
             var props = shardType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
             var requiredDbSets = new[]
@@ -317,6 +363,26 @@ namespace ACE.Server.Tests.EconomyE2E
 
                     if (getState != null)
                         Assert.AreEqual(0L, ReadTreasuryBalance(getState.Invoke(null, new object[] { townId })));
+
+                    // Also enforce SetTownTillCap refusal & negative clamp
+                    var setCap = FindMethod(econType, "SetTownTillCap", 2);
+                    var getCap = FindMethod(econType, "GetTownTillCap", 1);
+                    RequireOrInconclusive(setCap, "TownEconomyManager.SetTownTillCap(townId, tillCapPyreals)");
+                    RequireOrInconclusive(getCap, "TownEconomyManager.GetTownTillCap(townId)");
+
+                    SeedTownTillHelper(econType, townId, 500L);
+                    setCap.Invoke(null, new object[] { townId, 50L });
+                    Assert.AreEqual(50L, Convert.ToInt64(getCap.Invoke(null, new object[] { townId })));
+                    Assert.IsFalse(InvokeBool(trySellToTown, null, new object[] { vendor, sellDict, 100, null }),
+                        "Vendor buyback MUST fail when payout > SetTownTillCap even if TreasuryPyreals >= payout");
+
+                    setCap.Invoke(null, new object[] { townId, 100L });
+                    Assert.IsTrue(InvokeBool(trySellToTown, null, new object[] { vendor, sellDict, 100, null }),
+                        "Vendor buyback MUST succeed once SetTownTillCap >= payout");
+
+                    setCap.Invoke(null, new object[] { townId, -50L });
+                    Assert.AreEqual(0L, Convert.ToInt64(getCap.Invoke(null, new object[] { townId })),
+                        "Negative till cap input MUST clamp to 0");
                     return;
                 }
 

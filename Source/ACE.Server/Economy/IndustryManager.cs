@@ -542,6 +542,34 @@ namespace ACE.Server.Economy
                 return false;
             }
 
+            if (!depositToTreasury && actor != null)
+            {
+                if (actor.Inventory == null)
+                {
+                    error = "Player inventory is unavailable to receive minted Pyreal coins.";
+                    return false;
+                }
+                int neededSlots = (int)((totalPyreals + 24_999L) / 25_000L);
+                int invCount = actor.GetNumInventoryItemsOfWCID(bullionWcid);
+                int freedSlots = 0;
+                if (invCount >= quantity)
+                {
+                    int rem = quantity;
+                    foreach (var invItem in actor.GetInventoryItemsOfWCID(bullionWcid))
+                    {
+                        if (rem <= 0) break;
+                        int st = invItem.StackSize ?? 1;
+                        if (st <= rem) freedSlots++;
+                        rem -= Math.Min(rem, st);
+                    }
+                }
+                if (actor.GetFreeInventorySlots() + freedSlots < neededSlots)
+                {
+                    error = $"Inventory full: need {neededSlots} free slot(s) to receive {totalPyreals:N0} minted Pyreals.";
+                    return false;
+                }
+            }
+
             bool consumedFromInventory = TryConsumePlayerInventoryItem(actor, bullionWcid, quantity);
 
             if (!consumedFromInventory && !TownEconomyManager.TryConsumeWarehouseStock(tid, whCommodity, quantity, out _))
@@ -557,18 +585,61 @@ namespace ACE.Server.Economy
             }
             else if (actor != null)
             {
+                var addedCoins = new List<WorldObject>();
                 long remainingCoins = mintedPyreals;
+                bool coinFailed = false;
                 while (remainingCoins > 0)
                 {
                     int stackAmt = (int)Math.Min(remainingCoins, 25_000L);
-                    var coin = WorldObjectFactory.CreateNewWorldObject(TownEconomyManager.PyrealWcid);
-                    if (coin != null)
+                    var coin = CreateCraftedOutputObject(TownEconomyManager.PyrealWcid, "Pyreal", WeenieType.Coin, ItemType.Money, 1, 25_000);
+                    if (coin == null)
                     {
-                        coin.SetStackSize(stackAmt);
-                        actor.TryCreateInInventoryWithNetworking(coin);
+                        coinFailed = true;
+                        break;
                     }
+                    coin.SetStackSize(stackAmt);
+                    bool inserted = actor.Session?.Network != null
+                        ? actor.TryCreateInInventoryWithNetworking(coin)
+                        : actor.TryAddToInventory(coin, out _, burdenCheck: false);
+                    if (!inserted)
+                    {
+                        try { coin.Destroy(false); } catch (NullReferenceException) { }
+                        coinFailed = true;
+                        break;
+                    }
+                    addedCoins.Add(coin);
                     remainingCoins -= stackAmt;
                 }
+
+                if (coinFailed)
+                {
+                    foreach (var added in addedCoins)
+                    {
+                        if (actor.Session?.Network != null)
+                            actor.TryConsumeFromInventoryWithNetworking(added, added.StackSize ?? 1);
+                        else
+                        {
+                            actor.TryRemoveFromInventory(added.Guid, out _);
+                            try { added.Destroy(false); } catch (NullReferenceException) { }
+                        }
+                    }
+
+                    if (consumedFromInventory)
+                    {
+                        GiveCraftedStarterItem(actor, bullionWcid, whCommodity, quantity, WeenieType.Stackable, ItemType.Misc, 100, 100);
+                    }
+                    else
+                    {
+                        TownEconomyManager.SeedWarehouseStock(tid, whCommodity, quantity);
+                    }
+
+                    mintedPyreals = 0;
+                    error = "Inventory full: unable to hold minted Pyreals (bullion refunded).";
+                    return false;
+                }
+
+                if (actor.Session?.Network == null)
+                    actor.CoinValue = actor.GetInventoryItemsOfTypeWeenieType(WeenieType.Coin).Sum(c => c.Value ?? 0);
             }
 
             RecordFacilityState(mint, tid, 0, $"mint_{bullionWcid}");

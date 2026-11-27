@@ -82,6 +82,7 @@ namespace ACE.Server.Economy
         public const uint AquaIncantaWcid = 4748;
         public const uint TradeNote250kWcid = 20630;
         public const uint PrismaticTaperWcid = 20631;
+        public const ulong MaxSafeJsUInt53 = 9_007_199_254_740_991UL;
 
         private static readonly HashSet<uint> DisabledVendorWcids = new() { 70263, 5765, 5767 };
 
@@ -168,67 +169,8 @@ namespace ACE.Server.Economy
                     {
                         var seedRows = towns.Values.Select(t => CloneControl(t.Control)).ToList();
                         var (controls, ledgers, warehouses) = shardDb.SeedAndLoadTownEconomy(seedRows);
-
-                        foreach (var ctrl in controls)
-                        {
-                            if (towns.TryGetValue(ctrl.TownId, out var state))
-                            {
-                                lock (state.SyncRoot)
-                                    state.Control = CloneControl(ctrl);
-                            }
-                        }
-
-                        foreach (var ledger in ledgers)
-                        {
-                            if (towns.TryGetValue(ledger.TownId, out var state))
-                            {
-                                lock (state.SyncRoot)
-                                    state.Ledgers[(ledger.VendorGuid, ledger.ItemWcid)] = CloneLedger(ledger);
-                            }
-                        }
-
-                        foreach (var wh in warehouses)
-                        {
-                            if (towns.TryGetValue(wh.TownId, out var state))
-                            {
-                                lock (state.SyncRoot)
-                                    state.Warehouses[(wh.CommodityId, wh.GradeBps, wh.PoweredReefer)] = CloneWarehouse(wh);
-                            }
-                        }
-
                         var loadedOrders = shardDb.LoadMonarchOrders();
-                        ulong maxOrderId = 0;
-                        foreach (var ord in loadedOrders)
-                        {
-                            if (ord == null || ord.OrderId == 0) continue;
-                            if (ord.OrderId > maxOrderId) maxOrderId = ord.OrderId;
-                            var cloned = CloneMonarchOrder(ord);
-                            monarchOrders[cloned.OrderId] = cloned;
-
-                            if (string.Equals(cloned.Status, "Open", StringComparison.OrdinalIgnoreCase) &&
-                                cloned.RemainingQty > 0 &&
-                                cloned.ItemWcid != 0 &&
-                                towns.TryGetValue(cloned.TownId, out var state))
-                            {
-                                lock (state.SyncRoot)
-                                {
-                                    state.Bounties[cloned.ItemWcid] = new ProcurementBounty
-                                    {
-                                        OrderId = cloned.OrderId,
-                                        MonarchId = cloned.MonarchId,
-                                        TownId = cloned.TownId,
-                                        ItemWcid = cloned.ItemWcid,
-                                        CommodityId = string.IsNullOrWhiteSpace(cloned.CommodityId) ? $"trophy_{cloned.ItemWcid}" : cloned.CommodityId,
-                                        RewardPyreals = Math.Max(0L, cloned.RewardPyreals),
-                                        TargetQty = Math.Max(0, cloned.TargetQty),
-                                        RemainingQty = Math.Max(0, cloned.RemainingQty),
-                                        CreatedUtc = cloned.CreatedUtc,
-                                    };
-                                }
-                            }
-                        }
-                        if (maxOrderId > (ulong)Interlocked.Read(ref _nextOrderId))
-                            Interlocked.Exchange(ref _nextOrderId, (long)Math.Min(long.MaxValue, maxOrderId));
+                        ApplyLoadedEconomyRowsLocked(controls, ledgers, warehouses, loadedOrders);
 
                         log.Info($"[ECONOMY] TownEconomyManager initialized with {towns.Count} towns and {monarchOrders.Count} monarch orders from ace_shard.");
                     }
@@ -241,6 +183,89 @@ namespace ACE.Server.Economy
                 initialized = true;
             }
             GeologyService.Initialize();
+        }
+
+        public static void ApplyLoadedEconomyRowsLocked(
+            IEnumerable<TownControl> controls,
+            IEnumerable<TownVendorLedger> ledgers,
+            IEnumerable<TownWarehouseStock> warehouses,
+            IEnumerable<MonarchOrder> loadedOrders)
+        {
+            if (controls != null)
+            {
+                foreach (var ctrl in controls)
+                {
+                    if (ctrl != null && towns.TryGetValue(ctrl.TownId, out var state))
+                    {
+                        lock (state.SyncRoot)
+                            state.Control = CloneControl(ctrl);
+                    }
+                }
+            }
+
+            if (ledgers != null)
+            {
+                foreach (var ledger in ledgers)
+                {
+                    if (ledger != null && towns.TryGetValue(ledger.TownId, out var state))
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            state.Ledgers[(ledger.VendorGuid, ledger.ItemWcid)] = CloneLedger(ledger);
+                            state.TownTillCapPyreals = Math.Max(state.TownTillCapPyreals, ledger.TillCapPyreals);
+                        }
+                    }
+                }
+            }
+
+            if (warehouses != null)
+            {
+                foreach (var wh in warehouses)
+                {
+                    if (wh != null && towns.TryGetValue(wh.TownId, out var state))
+                    {
+                        lock (state.SyncRoot)
+                            state.Warehouses[(wh.CommodityId, wh.GradeBps, wh.PoweredReefer)] = CloneWarehouse(wh);
+                    }
+                }
+            }
+
+            if (loadedOrders != null)
+            {
+                ulong maxOrderId = 0;
+                foreach (var ord in loadedOrders)
+                {
+                    if (ord == null || ord.OrderId == 0) continue;
+                    if (ord.OrderId <= MaxSafeJsUInt53 && ord.OrderId > maxOrderId)
+                        maxOrderId = ord.OrderId;
+                    var cloned = CloneMonarchOrder(ord);
+                    monarchOrders[cloned.OrderId] = cloned;
+
+                    if (string.Equals(cloned.Status, "Open", StringComparison.OrdinalIgnoreCase) &&
+                        cloned.RemainingQty > 0 &&
+                        cloned.ItemWcid != 0 &&
+                        towns.TryGetValue(cloned.TownId, out var state))
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            state.Bounties[cloned.ItemWcid] = new ProcurementBounty
+                            {
+                                OrderId = cloned.OrderId,
+                                MonarchId = cloned.MonarchId,
+                                TownId = cloned.TownId,
+                                ItemWcid = cloned.ItemWcid,
+                                CommodityId = string.IsNullOrWhiteSpace(cloned.CommodityId) ? $"trophy_{cloned.ItemWcid}" : cloned.CommodityId,
+                                RewardPyreals = Math.Max(0L, cloned.RewardPyreals),
+                                TargetQty = Math.Max(0, cloned.TargetQty),
+                                RemainingQty = Math.Max(0, cloned.RemainingQty),
+                                CreatedUtc = cloned.CreatedUtc,
+                            };
+                        }
+                    }
+                }
+                if (maxOrderId > (ulong)Interlocked.Read(ref _nextOrderId))
+                    Interlocked.Exchange(ref _nextOrderId, (long)Math.Min((long)MaxSafeJsUInt53, (long)maxOrderId));
+            }
         }
 
         public static void OnEconomyEnabledRuntime()
@@ -405,6 +430,10 @@ namespace ACE.Server.Economy
             lock (state.SyncRoot)
             {
                 state.TownTillCapPyreals = clampedCap;
+                if (state.Ledgers.Count == 0 && clampedCap > 0)
+                {
+                    GetOrCreateLedgerLocked(state, 0u, 0u);
+                }
                 foreach (var ledger in state.Ledgers.Values)
                 {
                     ledger.TillCapPyreals = clampedCap;
@@ -1033,8 +1062,11 @@ namespace ACE.Server.Economy
         {
             if (explicitOrderId != 0)
             {
+                if (explicitOrderId > MaxSafeJsUInt53)
+                    throw new ArgumentOutOfRangeException(nameof(explicitOrderId), $"OrderId {explicitOrderId} exceeds safe 53-bit integer bound ({MaxSafeJsUInt53}).");
+
                 long cur;
-                long target = (long)Math.Min(long.MaxValue, explicitOrderId);
+                long target = (long)explicitOrderId;
                 do
                 {
                     cur = Interlocked.Read(ref _nextOrderId);
@@ -1043,7 +1075,14 @@ namespace ACE.Server.Economy
                 while (Interlocked.CompareExchange(ref _nextOrderId, target, cur) != cur);
                 return explicitOrderId;
             }
-            return (ulong)Interlocked.Increment(ref _nextOrderId);
+
+            long next = Interlocked.Increment(ref _nextOrderId);
+            if ((ulong)next > MaxSafeJsUInt53)
+            {
+                long wrapped = (long)(((ulong)next - 1UL) % MaxSafeJsUInt53) + 1L;
+                return (ulong)wrapped;
+            }
+            return (ulong)next;
         }
 
         public static void SetProcurementBounty(uint townId, uint itemWcid, string commodityId, long rewardPyreals, int maxQty)
@@ -1733,6 +1772,11 @@ namespace ACE.Server.Economy
                             error = "Town treasury is frozen in siege escrow.";
                             return false;
                         }
+                        if (state.TownTillCapPyreals > 0 && regularPayout > state.TownTillCapPyreals)
+                        {
+                            error = $"Vendor buyback exceeds town till cap ({state.TownTillCapPyreals:N0}p).";
+                            return false;
+                        }
                         var spendable = Math.Max(0L, state.Control.TreasuryPyreals - state.Control.ClearinghouseReservePyreals);
                         if (state.Control.TreasuryPyreals <= 0 || state.Control.TreasuryPyreals < payoutCoinAmount || spendable < regularPayout)
                         {
@@ -1760,6 +1804,11 @@ namespace ACE.Server.Economy
                     long actualCrossTownNeeded = 0;
                     lock (state.SyncRoot)
                     {
+                        if (state.TownTillCapPyreals > 0 && regularPayout > state.TownTillCapPyreals)
+                        {
+                            error = $"Vendor buyback exceeds town till cap ({state.TownTillCapPyreals:N0}p).";
+                            return false;
+                        }
                         var spendable = Math.Max(0L, state.Control.TreasuryPyreals - state.Control.ClearinghouseReservePyreals);
                         if (state.Control.TreasuryPyreals <= 0 || state.Control.TreasuryPyreals < payoutCoinAmount || spendable < regularPayout)
                         {
@@ -1964,8 +2013,12 @@ namespace ACE.Server.Economy
         /// Non-mutating pre-check for repeatable Trophy Collector turn-ins before removing 1 item from player inventory.
         /// </summary>
         public static bool CanHandleTrophyTurnIn(WorldObject npc, WorldObject itemToGive, out string feedback)
+            => CanHandleTrophyTurnIn(npc, itemToGive, out feedback, out _);
+
+        public static bool CanHandleTrophyTurnIn(WorldObject npc, WorldObject itemToGive, out string feedback, out long expectedPayout)
         {
             EnsureInitialized();
+            expectedPayout = 0;
 
             if (npc == null || itemToGive == null)
             {
@@ -2007,9 +2060,96 @@ namespace ACE.Server.Economy
                     return false;
                 }
 
+                expectedPayout = bounty.RewardPyreals;
                 feedback = null;
                 return true;
             }
+        }
+
+        public static bool RefundTrophyTurnIn(WorldObject npc, uint itemWcid, long payoutPyreals, int count = 1)
+        {
+            if (npc == null || itemWcid == 0 || payoutPyreals < 0 || count <= 0)
+                return false;
+
+            var townId = ResolveTownId(npc);
+            if (townId == 0)
+                return false;
+
+            var state = GetTownState(townId);
+            if (state == null)
+                return false;
+
+            TownControl ctrlSnap;
+            TownWarehouseStock whSnap = null;
+            MonarchOrder orderSnap = null;
+            var now = DateTime.UtcNow;
+
+            lock (state.SyncRoot)
+            {
+                state.Control.TreasuryPyreals += payoutPyreals;
+                state.Control.UpdatedUtc = now;
+
+                string commodityId = $"trophy_{itemWcid}";
+                if (state.Bounties.TryGetValue(itemWcid, out var activeBounty))
+                {
+                    activeBounty.RemainingQty += count;
+                    commodityId = activeBounty.CommodityId;
+                    if (activeBounty.OrderId != 0 && monarchOrders.TryGetValue(activeBounty.OrderId, out var ord))
+                    {
+                        var updated = CloneMonarchOrder(ord);
+                        updated.RemainingQty += count;
+                        updated.Status = "Open";
+                        updated.UpdatedUtc = now;
+                        monarchOrders[updated.OrderId] = CloneMonarchOrder(updated);
+                        orderSnap = updated;
+                    }
+                }
+                else
+                {
+                    var matchingOrder = monarchOrders.Values
+                        .Where(o => o.TownId == townId && o.ItemWcid == itemWcid &&
+                                    string.Equals(o.OrderType, "ProcurementBounty", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(o => o.UpdatedUtc)
+                        .FirstOrDefault();
+                    if (matchingOrder != null)
+                    {
+                        commodityId = string.IsNullOrWhiteSpace(matchingOrder.CommodityId) ? commodityId : matchingOrder.CommodityId;
+                        var restoredOrder = CloneMonarchOrder(matchingOrder);
+                        restoredOrder.RemainingQty += count;
+                        restoredOrder.Status = "Open";
+                        restoredOrder.UpdatedUtc = now;
+                        monarchOrders[restoredOrder.OrderId] = CloneMonarchOrder(restoredOrder);
+                        orderSnap = restoredOrder;
+
+                        state.Bounties[itemWcid] = new ProcurementBounty
+                        {
+                            OrderId = restoredOrder.OrderId,
+                            MonarchId = restoredOrder.MonarchId,
+                            TownId = townId,
+                            ItemWcid = itemWcid,
+                            CommodityId = commodityId,
+                            RewardPyreals = Math.Max(0L, restoredOrder.RewardPyreals),
+                            TargetQty = Math.Max(restoredOrder.TargetQty, restoredOrder.RemainingQty),
+                            RemainingQty = restoredOrder.RemainingQty,
+                            CreatedUtc = restoredOrder.CreatedUtc,
+                        };
+                    }
+                }
+
+                var key = (commodityId, 10000, false);
+                if (state.Warehouses.TryGetValue(key, out var wh))
+                {
+                    wh.Qty = Math.Max(0, wh.Qty - count);
+                    whSnap = CloneWarehouse(wh);
+                }
+
+                ctrlSnap = CloneControl(state.Control);
+            }
+
+            PersistTownControl(ctrlSnap);
+            if (whSnap != null) PersistWarehouseStock(whSnap);
+            if (orderSnap != null) PersistMonarchOrder(orderSnap);
+            return true;
         }
 
         public static bool IsProcurementDeskNpc(WorldObject target)
@@ -2262,6 +2402,11 @@ namespace ACE.Server.Economy
                     if (!TownCommands.CanModifyTownPolicy(player, msg.TownId))
                     {
                         error = "Rejected: Only the owning Allegiance Monarch may post procurement bounties.";
+                        return null;
+                    }
+                    if (msg.OrderId > MaxSafeJsUInt53)
+                    {
+                        error = $"OrderId exceeds safe 53-bit integer bound ({MaxSafeJsUInt53}).";
                         return null;
                     }
                     if (msg.ItemWcid == 0 || msg.Quantity == 0 || msg.RewardPyreals == 0)
@@ -2844,7 +2989,7 @@ namespace ACE.Server.Economy
                     ItemWcid = itemWcid,
                     StockQty = 0,
                     TillPyreals = 0,
-                    TillCapPyreals = 0,
+                    TillCapPyreals = state.TownTillCapPyreals,
                     UnitPriceOverride = null,
                 };
                 state.Ledgers[(vendorGuid, itemWcid)] = ledger;

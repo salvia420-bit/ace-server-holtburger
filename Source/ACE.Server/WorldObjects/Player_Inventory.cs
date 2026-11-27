@@ -3428,7 +3428,7 @@ namespace ACE.Server.WorldObjects
                     if (TownEconomyManager.Enabled && !acceptAll &&
                         (isDynamicBountyTurnIn || (emoteResult != null && TownEconomyManager.IsRepeatableCoinEmote(emoteResult, out _, out _))))
                     {
-                        if (!TownEconomyManager.CanHandleTrophyTurnIn(target, item, out var precheckFeedback))
+                        if (!TownEconomyManager.CanHandleTrophyTurnIn(target, item, out var precheckFeedback, out var expectedPayout))
                         {
                             if (Session != null)
                             {
@@ -3439,22 +3439,65 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        if (expectedPayout > 0)
+                        {
+                            int neededSlots = (int)((expectedPayout + 24_999L) / 25_000L);
+                            int freedSlots = (item.StackSize ?? 1) <= 1 ? 1 : 0;
+                            if (GetFreeInventorySlots() + freedSlots < neededSlots)
+                            {
+                                const string fullMsg = "Your inventory is full and cannot hold the Pyreal payout.";
+                                if (Session != null)
+                                {
+                                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, fullMsg));
+                                    Session.Network.EnqueueSend(new GameMessageSystemChat(fullMsg, ChatMessageType.Broadcast));
+                                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                                }
+                                return;
+                            }
+                        }
+
                         if (RemoveItemForGive(item, itemFoundInContainer, itemWasEquipped, itemRootOwner, 1, out WorldObject turnedInItem))
                         {
                             if (TownEconomyManager.TryHandleTrophyTurnInForPlayer(target, turnedInItem, Guid.Full, out var payoutPyreals, out var feedback, turnedInCount: 1))
                             {
-                                if (item == turnedInItem && Session != null)
-                                    Session.Network.EnqueueSend(new GameEventItemServerSaysContainId(Session, item, target));
-
                                 if (payoutPyreals > 0)
                                 {
                                     var stacks = CreatePayoutCoinStacks((int)Math.Min(int.MaxValue, payoutPyreals));
+                                    var addedStacks = new List<WorldObject>();
+                                    bool coinFailed = false;
                                     foreach (var coinStack in stacks)
                                     {
                                         if (!TryCreateInInventoryWithNetworking(coinStack))
+                                        {
                                             coinStack.Destroy();
+                                            coinFailed = true;
+                                            break;
+                                        }
+                                        addedStacks.Add(coinStack);
+                                    }
+
+                                    if (coinFailed)
+                                    {
+                                        foreach (var added in addedStacks)
+                                            TryConsumeFromInventoryWithNetworking(added, added.StackSize ?? 1);
+
+                                        TownEconomyManager.RefundTrophyTurnIn(target, turnedInItem.WeenieClassId, payoutPyreals, 1);
+                                        if (!TryCreateInInventoryWithNetworking(turnedInItem))
+                                            turnedInItem.Destroy();
+
+                                        const string fullMsg = "Your inventory is full and cannot hold the Pyreal payout.";
+                                        if (Session != null)
+                                        {
+                                            Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, fullMsg));
+                                            Session.Network.EnqueueSend(new GameMessageSystemChat(fullMsg, ChatMessageType.Broadcast));
+                                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                                        }
+                                        return;
                                     }
                                 }
+
+                                if (item == turnedInItem && Session != null)
+                                    Session.Network.EnqueueSend(new GameEventItemServerSaysContainId(Session, item, target));
 
                                 Session?.Network.EnqueueSend(new GameMessageSystemChat(feedback, ChatMessageType.Broadcast));
                                 target.EnqueueBroadcast(new GameMessageSound(target.Guid, Sound.ReceiveItem));

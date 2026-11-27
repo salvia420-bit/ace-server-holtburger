@@ -1,9 +1,15 @@
 using System;
+using System.Collections.Generic;
+using System.Numerics;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ACE.Entity;
+using ACE.Server.Economy;
+using ACE.Server.Managers;
 using ACE.Server.Vehicles;
 using ACE.Server.Vehicles.AirDefense;
 using ACE.Server.Vehicles.Deployables;
+using ACE.Server.WorldObjects;
 using static ACE.Server.Tests.EconomyE2E.EconomyE2EReflectionHelpers;
 
 namespace ACE.Server.Tests.EconomyE2E
@@ -44,17 +50,43 @@ namespace ACE.Server.Tests.EconomyE2E
             RequireOrInconclusive(getSiege, "SiegeManager.GetSiegeState(townId)");
 
             startAssault.Invoke(null, new object[] { 10u, 200u, 100000L });
-            tick.Invoke(null, new object[] { 299.0 });
-            var s299 = getSiege.Invoke(null, new object[] { 10u });
-            Assert.AreNotEqual("CONTESTED_HOLD", Convert.ToString(GetPropOrField(s299, "State")),
-                "At 299s breach gate must NOT yet enter CONTESTED_HOLD");
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+            var hydrated = SiegeManager.EnsureTownEntitiesHydrated(10u);
+            Assert.IsNotNull(hydrated);
+            var node = DeployableManager.GetDeployable(hydrated.NodeGuid) as TownControlNodeDeployable;
+            Assert.IsNotNull(node);
 
-            tick.Invoke(null, new object[] { 1.0 });
-            var s300 = getSiege.Invoke(null, new object[] { 10u });
-            Assert.AreEqual("CONTESTED_HOLD", Convert.ToString(GetPropOrField(s300, "State")),
-                "At 300s breach gate MUST enter CONTESTED_HOLD");
-            Assert.AreEqual(100000L, Convert.ToInt64(GetPropOrField(s300, "EscrowPyreals")),
-                "Entering CONTESTED_HOLD must freeze Defender Treasury into escrow_pyreals");
+            var attacker = CreateTestPlayer(200u, node.Location.Cell, node.Location.Pos.X, node.Location.Pos.Y, node.Location.Pos.Z, monarchId: 200u);
+            attacker.Location = new Position(node.Location);
+            var onlineDict = (Dictionary<uint, Player>)typeof(PlayerManager)
+                .GetField("onlinePlayers", BindingFlags.Static | BindingFlags.NonPublic)
+                ?.GetValue(null);
+            Assert.IsNotNull(onlineDict);
+            lock (onlineDict)
+                onlineDict[attacker.Guid.Full] = attacker;
+
+            try
+            {
+                tick.Invoke(null, new object[] { 299.0 });
+                var s299 = getSiege.Invoke(null, new object[] { 10u });
+                Assert.AreNotEqual("CONTESTED_HOLD", Convert.ToString(GetPropOrField(s299, "State")),
+                    "At 299s breach gate must NOT yet enter CONTESTED_HOLD");
+
+                tick.Invoke(null, new object[] { 1.0 });
+                var s300 = getSiege.Invoke(null, new object[] { 10u });
+                Assert.AreEqual("CONTESTED_HOLD", Convert.ToString(GetPropOrField(s300, "State")),
+                    "At 300s breach gate MUST enter CONTESTED_HOLD");
+                Assert.AreEqual(100000L, Convert.ToInt64(GetPropOrField(s300, "EscrowPyreals")),
+                    "Entering CONTESTED_HOLD must freeze Defender Treasury into escrow_pyreals");
+            }
+            finally
+            {
+                lock (onlineDict)
+                    onlineDict.Remove(attacker.Guid.Full);
+                DeployableManager.Clear();
+                SiegeManager.ResetForTesting();
+                TownEconomyManager.ResetForTesting();
+            }
         }
 
         [TestMethod]
@@ -253,6 +285,67 @@ namespace ACE.Server.Tests.EconomyE2E
                     "Sworn Allegiance vassal MUST retain flat logistics/siege execution rights");
                 Assert.IsFalse(InvokeBool(canExec, null, outsider, 1u),
                     "Foreign non-allegiance player MUST NOT execute owning guild ops");
+            }
+        }
+
+        [TestMethod]
+        public void F8_SiegeManager_SyncTownRadarIff_DirectFlip()
+        {
+            TownEconomyManager.EnabledOverride = true;
+            TownEconomyManager.ResetForTesting();
+            SiegeManager.ResetForTesting();
+            DeployableManager.Clear();
+            DeployableManager.EnterWorldOverrideForTesting = _ => true;
+            AirDefenseManager.ClearStations();
+            RadarIff.ResetPolicies();
+
+            try
+            {
+                TownEconomyManager.SetTownOwner(1u, 100u, "CONTROLLED");
+                var holtburg = TownRegistry.GetById(1u);
+                var pos = Vehicle.ToPosition(holtburg.WorldX, holtburg.WorldY, holtburg.WorldZ, Quaternion.Identity);
+
+                var monarchA = CreateTestPlayer(100u, holtburg.AnchorLandblock, 50f, 50f, 10f, monarchId: 100u);
+                var monarchB = CreateTestPlayer(200u, holtburg.AnchorLandblock, 50f, 50f, 10f, monarchId: 200u);
+
+                var airRadar = new RadarStation(RadarStation.BuildWeenie(null, monarchA), new ObjectGuid(AllocTestGuid()), null, monarchA)
+                {
+                    Location = pos,
+                    AffiliatedTownId = 1u,
+                    OwnerMonarchId = 100u,
+                };
+                AirDefenseManager.RegisterStation(airRadar);
+
+                var groundRadar = (GroundRadarDeployable)DeployableManager.SpawnDeployable(
+                    GroundRadarDeployable.GroundRadarWeenieClassId, pos, monarchA);
+                groundRadar.AffiliatedTownId = 1u;
+                groundRadar.OwnerMonarchId = 100u;
+
+                var turret = (MissileTurretDeployable)DeployableManager.SpawnDeployable(
+                    MissileTurretDeployable.MissileTurretWeenieClassId, pos, monarchA);
+                turret.AffiliatedTownId = 1u;
+                turret.OwnerMonarchId = 100u;
+
+                Assert.AreEqual(IffStanding.Friendly, groundRadar.ResolvePlayerStanding(monarchA));
+                Assert.AreEqual(IffStanding.Hostile, groundRadar.ResolvePlayerStanding(monarchB));
+
+                TownEconomyManager.SetTownOwner(1u, 200u, "CONTROLLED");
+                SiegeManager.SyncTownRadarIff(1u, 200u, 100u);
+
+                Assert.AreEqual(200u, airRadar.OwnerMonarchId);
+                Assert.AreEqual(200u, groundRadar.OwnerMonarchId);
+                Assert.AreEqual(200u, turret.OwnerMonarchId);
+                Assert.AreEqual(IffStanding.Hostile, groundRadar.ResolvePlayerStanding(monarchA));
+                Assert.AreEqual(IffStanding.Friendly, groundRadar.ResolvePlayerStanding(monarchB));
+            }
+            finally
+            {
+                AirDefenseManager.ClearStations();
+                DeployableManager.Clear();
+                RadarIff.ResetPolicies();
+                SiegeManager.ResetForTesting();
+                TownEconomyManager.EnabledOverride = null;
+                TownEconomyManager.ResetForTesting();
             }
         }
 

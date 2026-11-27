@@ -124,7 +124,7 @@ namespace ACE.Server.Economy
             {
                 lbX = (originLandblockId >> 8) & 0xFFu;
                 lbY = originLandblockId & 0xFFu;
-                isDericost = def.ContinentId == 1;
+                isDericost = false;
             }
 
             double ox = lbX * 192.0 + 96.0;
@@ -173,7 +173,15 @@ namespace ACE.Server.Economy
         {
             if (originLandblockId == 0)
                 return false;
-            return ComputeDistanceFromOriginToTownM(originLandblockId, siegedTownId) >= MinProvenanceDistanceM;
+            var def = TownRegistry.GetById(siegedTownId);
+            if (def == null)
+                return false;
+            bool isPacked32Bit = originLandblockId > 0xFFFFu ||
+                originLandblockId == 0x00000001u ||
+                originLandblockId == 0x00008001u;
+            if (def.ContinentId == 1 && !isPacked32Bit)
+                return false;
+            return ComputeDistanceFromOriginToTownM(originLandblockId, siegedTownId, isPacked32Bit) >= MinProvenanceDistanceM;
         }
 
         public static void ResetForTesting()
@@ -443,7 +451,12 @@ namespace ACE.Server.Economy
                         stateStr = state.Control.State;
                 }
 
-                if (stateStr is "CONTESTED_HOLD" or "STARVING")
+                bool hasActiveClaimOrBreach;
+                lock (state.SyncRoot)
+                {
+                    hasActiveClaimOrBreach = state.ClaimMonarchId != 0 || state.BreachMonarchId != 0;
+                }
+                if (stateStr is "CONTESTED_HOLD" or "STARVING" || hasActiveClaimOrBreach)
                 {
                     KeepSiegedLandblockActive(townId);
                 }
@@ -548,7 +561,7 @@ namespace ACE.Server.Economy
                         {
                             if (state.ClaimMonarchId != 0)
                             {
-                                if (!liveRingHolder.HasValue || liveRingHolder.Value == state.ClaimMonarchId)
+                                if (liveRingHolder.HasValue && liveRingHolder.Value == state.ClaimMonarchId)
                                 {
                                     state.ClaimElapsedSec += dt;
                                     if (state.ClaimElapsedSec >= ClaimDurationSec)
@@ -580,14 +593,12 @@ namespace ACE.Server.Economy
                         {
                             if (state.BreachMonarchId != 0)
                             {
+                                // When liveRingHolder.HasValue is true, AdvanceRingHoldCore already advanced or reset BreachElapsedSec.
+                                // When liveRingHolder is null (nobody in ring / TCN unloaded), do NOT advance BreachElapsedSec; reset cleanly.
                                 if (!liveRingHolder.HasValue)
                                 {
-                                    state.BreachElapsedSec += dt;
-                                    if (state.BreachElapsedSec >= BreachGateSec)
-                                    {
-                                        EnterContestedHoldLocked(state, state.BreachMonarchId, now, out alertTitle, out alertBody);
-                                        snapToPersist = TownEconomyManager.CloneControlSnapshot(state.Control);
-                                    }
+                                    state.BreachMonarchId = 0;
+                                    state.BreachElapsedSec = 0.0;
                                 }
                             }
                             else

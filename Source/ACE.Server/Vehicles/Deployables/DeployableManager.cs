@@ -286,7 +286,7 @@ namespace ACE.Server.Vehicles.Deployables
                     };
                     break;
                 }
-                case TownControlNodeDeployable.TownControlNodeWeenieClassId:
+                case TownControlNodeDeployable.TownControlNodeWeenieClassId: // WCID 4000090
                 {
                     var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
                     deployable = new TownControlNodeDeployable(
@@ -298,7 +298,7 @@ namespace ACE.Server.Vehicles.Deployables
                     };
                     break;
                 }
-                case TownDepotDeployable.TownDepotWeenieClassId:
+                case TownDepotDeployable.TownDepotWeenieClassId: // WCID 4000091
                 {
                     var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
                     deployable = new TownDepotDeployable(
@@ -310,7 +310,7 @@ namespace ACE.Server.Vehicles.Deployables
                     };
                     break;
                 }
-                case ForwardSiegeBeaconDeployable.ForwardSiegeBeaconWeenieClassId:
+                case ForwardSiegeBeaconDeployable.ForwardSiegeBeaconWeenieClassId: // WCID 4000092
                     deployable = new ForwardSiegeBeaconDeployable(ForwardSiegeBeaconDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
                     break;
                 case 4000093:

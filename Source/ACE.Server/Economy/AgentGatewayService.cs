@@ -1543,6 +1543,7 @@ namespace ACE.Server.Economy
         {
             byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, JsonOpts));
             resp.StatusCode = statusCode;
+            resp.KeepAlive = false;
             resp.ContentType = "application/json; charset=utf-8";
             resp.ContentLength64 = bytes.Length;
             await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length, ct).ConfigureAwait(false);

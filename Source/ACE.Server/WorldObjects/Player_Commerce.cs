@@ -4,6 +4,7 @@ using System.Linq;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Server.Economy;
 using ACE.Server.Entity;
 using ACE.Server.Factories;
 using ACE.Server.Managers;
@@ -160,13 +161,17 @@ namespace ACE.Server.WorldObjects
             }
 
             // calculate pyreals to receive
-            var payoutCoinAmount = vendor.CalculatePayoutCoinAmount(sellList);
+            var ecoEnabled = TownEconomyManager.Enabled;
+            var townId = ecoEnabled ? TownEconomyManager.ResolveTownId(vendor) : 0u;
+            var payoutCoinAmount = ecoEnabled && townId > 0
+                ? vendor.CalculatePayoutCoinAmount(sellList, townId)
+                : vendor.CalculatePayoutCoinAmount(sellList);
 
-            if (payoutCoinAmount < 0)
+            if (payoutCoinAmount < 0 || (ecoEnabled && townId > 0 && payoutCoinAmount <= 0))
             {
                 log.Warn($"[VENDOR] {Name} (0x({Guid}) tried to sell something to {vendor.Name} (0x{vendor.Guid}) resulting in a payout of {payoutCoinAmount} pyreals.");
 
-                SendTransientError("Transaction failed.");
+                SendTransientError(payoutCoinAmount == 0 ? "This vendor is not purchasing items right now." : "Transaction failed.");
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, Guid.Full));
 
                 SendUseDoneEvent();
@@ -188,6 +193,15 @@ namespace ACE.Server.WorldObjects
 
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, Guid.Full));
                 SendUseDoneEvent();     // WeenieError.FullInventoryLocation?
+                return;
+            }
+
+            if (ecoEnabled && !TownEconomyManager.TryExecuteVendorSellToTown(vendor, sellList, payoutCoinAmount, out var sellError))
+            {
+                if (Session != null && !string.IsNullOrEmpty(sellError))
+                    SendTransientError(sellError);
+                Session?.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, Guid.Full));
+                SendUseDoneEvent();
                 return;
             }
 

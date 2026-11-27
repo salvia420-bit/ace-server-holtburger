@@ -102,6 +102,8 @@ namespace ACE.Server.WorldObjects
 
             if (IsLifespanSpent)
                 DeleteObject();
+            else if (Economy.PerishableDecay.IsPerishable(this) && Economy.PerishableDecay.TickItem(this, CachedHeartbeatInterval, false))
+                DeleteObject();
 
             SetProperty(PropertyFloat.HeartbeatTimestamp, currentUnixTime);
             NextHeartbeatTime = currentUnixTime + CachedHeartbeatInterval;

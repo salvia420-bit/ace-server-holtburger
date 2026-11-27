@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
 
 using log4net;
 
@@ -10,11 +13,14 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
+using ACE.Server.Economy;
 using ACE.Server.Entity;
 using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
 using ACE.Server.Network.GameEvent.Events;
+using ACE.Server.Network.Sequence;
 using ACE.Server.Managers;
+using ACE.Server.WorldObjects.Managers;
 
 namespace ACE.Server.WorldObjects
 {
@@ -76,6 +82,9 @@ namespace ACE.Server.WorldObjects
 
         private bool ValidateVendorRequirements()
         {
+            if (TownEconomyManager.Enabled && TownEconomyManager.IsDisabledVendorWcid(WeenieClassId))
+                return false;
+
             var success = true;
 
             var currencyWCID = AlternateCurrency ?? (uint)ACE.Entity.Enum.WeenieClassName.W_COINSTACK_CLASS;
@@ -120,6 +129,8 @@ namespace ACE.Server.WorldObjects
             return success;
         }
 
+        private static int _syntheticDefaultListingSeq;
+
         /// <summary>
         /// Populates this vendor's DefaultItemsForSale
         /// </summary>
@@ -138,12 +149,118 @@ namespace ACE.Server.WorldObjects
             //        LoadInventoryItem(itemsForSale, item.WeenieClassId, (int?)item.PaletteId, item.Shade, item.StackSize);
             //}
 
+            if (TownEconomyManager.Enabled)
+                TownEconomyManager.SyncVendorDefaultListings(this);
+
             inventoryloaded = true;
+        }
+
+        public void EnsureBoughtBackDefaultListing(uint weenieClassId, WorldObject templateSource = null)
+        {
+            if (TownEconomyManager.Enabled && weenieClassId == TownEconomyManager.PyrealWcid)
+                return;
+
+            if (DefaultItemsForSale.Values.Any(d => d.WeenieClassId == weenieClassId))
+                return;
+
+            WorldObject listing = null;
+
+            if (DatabaseManager.Shard != null && DatabaseManager.World != null)
+            {
+                try
+                {
+                    if (DatabaseManager.World.GetCachedWeenie(weenieClassId) != null)
+                    {
+                        listing = WorldObjectFactory.CreateNewWorldObject(weenieClassId);
+                        if (listing != null)
+                        {
+                            if (TownEconomyManager.Enabled && listing.WeenieType == WeenieType.Coin)
+                            {
+                                listing.Destroy();
+                                return;
+                            }
+                            listing.ContainerId = Guid.Full;
+                            listing.CalculateObjDesc();
+                            listing.VendorShopCreateListStackSize = -1;
+                            DefaultItemsForSale[listing.Guid] = listing;
+                            return;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Offline test or uninitialized DB context: fall back to template clone below
+                }
+            }
+
+            if (templateSource == null)
+                return;
+
+            if (TownEconomyManager.Enabled && templateSource.WeenieType == WeenieType.Coin)
+                return;
+
+            var seq = (uint)Interlocked.Increment(ref _syntheticDefaultListingSeq);
+            var syntheticGuid = 0x7F000000u + (seq & 0x00FFFFFFu);
+            var clone = (WorldObject)RuntimeHelpers.GetUninitializedObject(templateSource.GetType());
+            var srcBiota = templateSource.Biota;
+            var stackSize = Math.Max(1, templateSource.StackSize ?? 1);
+            var unitVal = templateSource.StackUnitValue ?? Math.Max(1, (templateSource.Value ?? 1) / stackSize);
+
+            var biota = new Biota
+            {
+                Id = syntheticGuid,
+                WeenieClassId = weenieClassId,
+                WeenieType = templateSource.WeenieType,
+                PropertiesInt = srcBiota?.PropertiesInt != null
+                    ? new Dictionary<PropertyInt, int>(srcBiota.PropertiesInt)
+                    : new Dictionary<PropertyInt, int>(),
+                PropertiesFloat = srcBiota?.PropertiesFloat != null
+                    ? new Dictionary<PropertyFloat, double>(srcBiota.PropertiesFloat)
+                    : new Dictionary<PropertyFloat, double>(),
+                PropertiesBool = srcBiota?.PropertiesBool != null
+                    ? new Dictionary<PropertyBool, bool>(srcBiota.PropertiesBool)
+                    : new Dictionary<PropertyBool, bool>(),
+                PropertiesDID = srcBiota?.PropertiesDID != null
+                    ? new Dictionary<PropertyDataId, uint>(srcBiota.PropertiesDID)
+                    : new Dictionary<PropertyDataId, uint>(),
+                PropertiesString = srcBiota?.PropertiesString != null
+                    ? new Dictionary<PropertyString, string>(srcBiota.PropertiesString)
+                    : new Dictionary<PropertyString, string>(),
+                PropertiesPosition = new Dictionary<PositionType, PropertiesPosition>(),
+            };
+            biota.PropertiesInt[PropertyInt.Value] = unitVal;
+            if (biota.PropertiesInt.ContainsKey(PropertyInt.MaxStackSize))
+            {
+                biota.PropertiesInt[PropertyInt.StackSize] = 1;
+                biota.PropertiesInt[PropertyInt.StackUnitValue] = unitVal;
+            }
+
+            typeof(WorldObject).GetField("<Guid>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(clone, new ObjectGuid(syntheticGuid));
+            typeof(WorldObject).GetField("<WeenieClassId>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(clone, weenieClassId);
+            typeof(WorldObject).GetField("<Biota>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(clone, biota);
+            typeof(WorldObject).GetField("ephemeralPositions", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(clone, new Dictionary<PositionType, Position>());
+            typeof(WorldObject).GetField("positionCache", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(clone, new Dictionary<PositionType, Position>());
+            typeof(WorldObject).GetField("BiotaDatabaseLock", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.SetValue(clone, new ReaderWriterLockSlim());
+            typeof(WorldObject).GetField("<Sequences>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(clone, new SequenceManager());
+            clone.EnchantmentManager = new EnchantmentManagerWithCaching(clone);
+            clone.ContainerId = Guid.Full;
+            clone.VendorShopCreateListStackSize = -1;
+            DefaultItemsForSale[clone.Guid] = clone;
         }
 
         private void LoadInventoryItem(Dictionary<(uint weenieClassId, int paletteTemplate, double shade), uint> itemsForSale,
             uint weenieClassId, int? palette, float? shade, int? stackSize)
         {
+            if (TownEconomyManager.Enabled)
+            {
+                if (weenieClassId == TownEconomyManager.PyrealWcid)
+                    return;
+
+                var cached = DatabaseManager.World?.GetCachedWeenie(weenieClassId);
+                if (cached != null && cached.WeenieType == WeenieType.Coin)
+                    return;
+            }
+
             //var itemProfile = (weenieClassId, palette ?? 0, shade ?? 0);
 
             // let's skip dupes if there are any
@@ -153,6 +270,12 @@ namespace ACE.Server.WorldObjects
             var wo = WorldObjectFactory.CreateNewWorldObject(weenieClassId);
 
             if (wo == null) return;
+
+            if (TownEconomyManager.Enabled && wo.WeenieType == WeenieType.Coin)
+            {
+                wo.Destroy();
+                return;
+            }
 
             if (palette > 0)
                 wo.PaletteTemplate = palette;
@@ -239,7 +362,8 @@ namespace ACE.Server.WorldObjects
 
             if (!OpenForBusiness || !ValidateVendorRequirements())
             {
-                // should there be some sort of feedback to player here?
+                if (TownEconomyManager.Enabled && TownEconomyManager.IsDisabledVendorWcid(WeenieClassId) && player.Session != null)
+                    player.SendTransientError("This vendor is closed.");
                 return;
             }
 
@@ -437,8 +561,17 @@ namespace ACE.Server.WorldObjects
             // where only 1 item has an error from a large purchase set,
             // this might not be the most convenient for the player.
 
+            var ecoEnabled = TownEconomyManager.Enabled;
+            if (ecoEnabled && TownEconomyManager.IsDisabledVendorWcid(WeenieClassId))
+            {
+                if (player.Session != null)
+                    player.SendTransientError("This vendor is disabled in physical economy mode.");
+                return false;
+            }
+
             var defaultItemProfiles = new List<ItemProfile>();
             var uniqueItems = new List<WorldObject>();
+            var seenUniqueGuids = new HashSet<uint>();
 
             // find item profiles in default and unique items
             foreach (var itemProfile in itemProfiles)
@@ -446,7 +579,8 @@ namespace ACE.Server.WorldObjects
                 if (!itemProfile.IsValidAmount)
                 {
                     // reject entire transaction immediately
-                    player.SendTransientError($"Invalid amount");
+                    if (player.Session != null)
+                        player.SendTransientError($"Invalid amount");
                     return false;
                 }
 
@@ -455,6 +589,13 @@ namespace ACE.Server.WorldObjects
                 // check default items
                 if (DefaultItemsForSale.TryGetValue(itemGuid, out var defaultItemForSale))
                 {
+                    if (ecoEnabled && (defaultItemForSale.WeenieType == WeenieType.Coin || defaultItemForSale.WeenieClassId == TownEconomyManager.PyrealWcid))
+                    {
+                        if (player.Session != null)
+                            player.SendTransientError("Pyreal coin listings are disabled in physical economy mode.");
+                        return false;
+                    }
+
                     itemProfile.WeenieClassId = defaultItemForSale.WeenieClassId;
                     itemProfile.Palette = defaultItemForSale.PaletteTemplate;
                     itemProfile.Shade = defaultItemForSale.Shade;
@@ -464,7 +605,27 @@ namespace ACE.Server.WorldObjects
                 // check unique items
                 else if (UniqueItemsForSale.TryGetValue(itemGuid, out var uniqueItemForSale))
                 {
+                    if (!seenUniqueGuids.Add(itemGuid.Full))
+                    {
+                        if (player.Session != null)
+                            player.SendTransientError("Duplicate unique item in purchase request.");
+                        return false;
+                    }
+
+                    if (ecoEnabled && (uniqueItemForSale.WeenieType == WeenieType.Coin || uniqueItemForSale.WeenieClassId == TownEconomyManager.PyrealWcid))
+                    {
+                        if (player.Session != null)
+                            player.SendTransientError("Pyreal coin listings are disabled in physical economy mode.");
+                        return false;
+                    }
+
                     uniqueItems.Add(uniqueItemForSale);
+                }
+                else if (ecoEnabled)
+                {
+                    if (player.Session != null)
+                        player.SendTransientError("Unknown vendor item.");
+                    return false;
                 }
             }
 
@@ -532,15 +693,26 @@ namespace ACE.Server.WorldObjects
             }
 
             // calculate price
-            uint totalPrice = 0;
+            var townId = ecoEnabled ? TownEconomyManager.ResolveTownId(this) : 0u;
+            ulong totalPrice64 = 0;
 
             foreach (var item in purchaseItems)
             {
-                var cost = GetSellCost(item);
+                var cost64 = ecoEnabled && townId > 0
+                    ? (ulong)TownEconomyManager.GetEffectiveSellCost64(townId, Guid.Full, item.WeenieClassId, item.Value, item.StackSize ?? 1, item.ItemType, SellPrice)
+                    : GetSellCost(item);
 
-                // detect rollover?
-                totalPrice += cost;
+                totalPrice64 += cost64;
+                if (totalPrice64 > uint.MaxValue)
+                {
+                    if (player.Session != null)
+                        player.SendTransientError("Transaction price overflow.");
+                    CleanupCreatedItems(defaultItems);
+                    return false;
+                }
             }
+
+            var totalPrice = (uint)totalPrice64;
 
             // verify player has enough currency
             if (AlternateCurrency == null)
@@ -562,6 +734,14 @@ namespace ACE.Server.WorldObjects
                 }
             }
 
+            if (ecoEnabled && !TownEconomyManager.TryExecuteVendorPurchase(this, defaultItems, uniqueItems, totalPrice, out var ecoError))
+            {
+                if (player.Session != null && !string.IsNullOrEmpty(ecoError))
+                    player.SendTransientError(ecoError);
+                CleanupCreatedItems(defaultItems);
+                return false;
+            }
+
             // everything is verified at this point
 
             // send transaction to player for further processing
@@ -574,11 +754,25 @@ namespace ACE.Server.WorldObjects
 
         public uint GetSellCost(Weenie item) => GetSellCost(item.GetValue(), item.GetItemType());
 
+        public uint GetEffectiveSellCost(WorldObject item)
+        {
+            if (TownEconomyManager.Enabled)
+            {
+                var townId = TownEconomyManager.ResolveTownId(this);
+                if (townId > 0)
+                {
+                    var cost64 = TownEconomyManager.GetEffectiveSellCost64(townId, Guid.Full, item.WeenieClassId, item.Value, item.StackSize ?? 1, item.ItemType, SellPrice);
+                    return (uint)Math.Min(uint.MaxValue, cost64);
+                }
+            }
+            return GetSellCost(item);
+        }
+
         private uint GetSellCost(int? value, ItemType? itemType)
         {
             var sellRate = SellPrice ?? 1.0;
             if (itemType == ItemType.PromissoryNote)
-                sellRate = 1.15;
+                sellRate = TownEconomyManager.Enabled ? 1.0 : 1.15;
 
             var cost = Math.Max(1, (uint)Math.Ceiling(((float)sellRate * (value ?? 0)) - 0.1));
             return cost;
@@ -587,6 +781,18 @@ namespace ACE.Server.WorldObjects
         public int GetBuyCost(WorldObject item) => GetBuyCost(item.Value, item.ItemType);
 
         public int GetBuyCost(Weenie item) => GetBuyCost(item.GetValue(), item.GetItemType());
+
+        public int GetEffectiveBuyCost(WorldObject item, uint townId = 0)
+        {
+            if (TownEconomyManager.Enabled)
+            {
+                if (townId == 0)
+                    townId = TownEconomyManager.ResolveTownId(this);
+                if (townId > 0)
+                    return TownEconomyManager.GetEffectiveBuyCost(townId, Guid.Full, item.WeenieClassId, item.Value, item.ItemType, BuyPrice);
+            }
+            return GetBuyCost(item);
+        }
 
         private int GetBuyCost(int? value, ItemType? itemType)
         {
@@ -606,6 +812,16 @@ namespace ACE.Server.WorldObjects
                 payout += GetBuyCost(item);
 
             return payout;
+        }
+
+        public int CalculatePayoutCoinAmount(Dictionary<uint, WorldObject> items, uint townId)
+        {
+            long payout = 0;
+
+            foreach (WorldObject item in items.Values)
+                payout += GetEffectiveBuyCost(item, townId);
+
+            return payout > int.MaxValue ? -1 : (int)payout;
         }
 
         /// <summary>
@@ -697,6 +913,9 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         private void RotUniques()
         {
+            if (TownEconomyManager.Enabled)
+                return;
+
             List<WorldObject> itemsToRemove = null;
 
             foreach (var uniqueItem in UniqueItemsForSale.Values)

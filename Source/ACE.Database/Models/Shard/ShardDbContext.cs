@@ -96,6 +96,20 @@ public partial class ShardDbContext : DbContext
 
     public virtual DbSet<HousePermission> HousePermission { get; set; }
 
+    public virtual DbSet<TownControl> TownControl { get; set; }
+
+    public virtual DbSet<TownVendorLedger> TownVendorLedger { get; set; }
+
+    public virtual DbSet<TownWarehouseStock> TownWarehouseStock { get; set; }
+
+    public virtual DbSet<SubsurfaceDeposit> SubsurfaceDeposit { get; set; }
+
+    public virtual DbSet<IndustryFacility> IndustryFacility { get; set; }
+
+    public virtual DbSet<LogisticsConvoy> LogisticsConvoy { get; set; }
+
+    public virtual DbSet<MonarchOrder> MonarchOrder { get; set; }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         if (!optionsBuilder.IsConfigured)
@@ -1277,6 +1291,194 @@ public partial class ShardDbContext : DbContext
             entity.HasOne(d => d.House).WithMany(p => p.HousePermission)
                 .HasForeignKey(d => d.HouseId)
                 .HasConstraintName("biota_Id_house_Id");
+        });
+
+        modelBuilder.Entity<TownControl>(entity =>
+        {
+            entity.HasKey(e => e.TownId).HasName("PRIMARY");
+
+            entity.ToTable("town_control");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.OwnerMonarchId, "idx_town_control_owner");
+            entity.HasIndex(e => e.State, "idx_town_control_state");
+
+            entity.Property(e => e.TownId).ValueGeneratedNever().HasColumnName("town_id");
+            entity.Property(e => e.Continent).IsRequired().HasMaxLength(16).HasColumnName("continent");
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(64).HasColumnName("name");
+            entity.Property(e => e.AnchorLandblock).HasColumnName("anchor_landblock");
+            entity.Property(e => e.State).IsRequired().HasMaxLength(32).HasDefaultValue("UNCLAIMED_COLD").HasColumnName("state");
+            entity.Property(e => e.OwnerMonarchId).HasDefaultValue(0u).HasColumnName("owner_monarch_id");
+            entity.Property(e => e.AttackerMonarchId).HasDefaultValue(0u).HasColumnName("attacker_monarch_id");
+            entity.Property(e => e.HoldElapsedSec).HasDefaultValue(0).HasColumnName("hold_elapsed_sec");
+            entity.Property(e => e.SupplyMeterSec).HasDefaultValue(0).HasColumnName("supply_meter_sec");
+            entity.Property(e => e.StarvingSec).HasDefaultValue(0).HasColumnName("starving_sec");
+            entity.Property(e => e.TreasuryPyreals).HasDefaultValue(0L).HasColumnName("treasury_pyreals");
+            entity.Property(e => e.EscrowPyreals).HasDefaultValue(0L).HasColumnName("escrow_pyreals");
+            entity.Property(e => e.ClearinghouseReservePyreals).HasDefaultValue(0L).HasColumnName("clearinghouse_reserve_pyreals");
+            entity.Property(e => e.TariffBuyMul).HasDefaultValue(1.0f).HasColumnName("tariff_buy_mul");
+            entity.Property(e => e.TariffSellMul).HasDefaultValue(1.0f).HasColumnName("tariff_sell_mul");
+            entity.Property(e => e.LastDeliveryUtc).HasColumnType("datetime").HasColumnName("last_delivery_utc");
+            entity.Property(e => e.CooldownUntilUtc).HasColumnType("datetime").HasColumnName("cooldown_until_utc");
+            entity.Property(e => e.UpdatedUtc).HasColumnType("datetime").HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnName("updated_utc");
+        });
+
+        modelBuilder.Entity<TownVendorLedger>(entity =>
+        {
+            entity.HasKey(e => new { e.TownId, e.VendorGuid, e.ItemWcid }).HasName("PRIMARY");
+
+            entity.ToTable("town_vendor_ledger");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.VendorGuid, "idx_tvl_vendor");
+
+            entity.Property(e => e.TownId).HasColumnName("town_id");
+            entity.Property(e => e.VendorGuid).HasColumnName("vendor_guid");
+            entity.Property(e => e.ItemWcid).HasColumnName("item_wcid");
+            entity.Property(e => e.StockQty).HasDefaultValue(0).HasColumnName("stock_qty");
+            entity.Property(e => e.TillPyreals).HasDefaultValue(0L).HasColumnName("till_pyreals");
+            entity.Property(e => e.TillCapPyreals).HasDefaultValue(0L).HasColumnName("till_cap_pyreals");
+            entity.Property(e => e.UnitPriceOverride).HasColumnName("unit_price_override");
+
+            entity.HasOne(d => d.Town).WithMany(p => p.TownVendorLedgers)
+                .HasForeignKey(d => d.TownId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_tvl_town");
+        });
+
+        modelBuilder.Entity<TownWarehouseStock>(entity =>
+        {
+            entity.HasKey(e => new { e.TownId, e.CommodityId, e.GradeBps, e.PoweredReefer }).HasName("PRIMARY");
+
+            entity.ToTable("town_warehouse_stock");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.CommodityId, "idx_tws_commodity");
+
+            entity.Property(e => e.TownId).HasColumnName("town_id");
+            entity.Property(e => e.CommodityId).IsRequired().HasMaxLength(64).HasColumnName("commodity_id");
+            entity.Property(e => e.GradeBps).HasDefaultValue(10000).HasColumnName("grade_bps");
+            entity.Property(e => e.Qty).HasDefaultValue(0).HasColumnName("qty");
+            entity.Property(e => e.FreshnessPct).HasDefaultValue(100.0f).HasColumnName("freshness_pct");
+            entity.Property(e => e.PoweredReefer).HasColumnType("bit(1)").HasDefaultValue(false).HasColumnName("powered_reefer");
+
+            entity.HasOne(d => d.Town).WithMany(p => p.TownWarehouseStocks)
+                .HasForeignKey(d => d.TownId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_tws_town");
+        });
+
+        modelBuilder.Entity<SubsurfaceDeposit>(entity =>
+        {
+            entity.HasKey(e => e.DepositId).HasName("PRIMARY");
+
+            entity.ToTable("subsurface_deposit");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.BasinId, "idx_sd_basin");
+            entity.HasIndex(e => e.LandblockId, "idx_sd_landblock");
+            entity.HasIndex(e => e.ResourceType, "idx_sd_resource");
+
+            entity.Property(e => e.DepositId).ValueGeneratedNever().HasColumnName("deposit_id");
+            entity.Property(e => e.BasinId).IsRequired().HasMaxLength(64).HasColumnName("basin_id");
+            entity.Property(e => e.LandblockId).HasColumnName("landblock_id");
+            entity.Property(e => e.DepthM).HasDefaultValue(0.0f).HasColumnName("depth_m");
+            entity.Property(e => e.ResourceType).IsRequired().HasMaxLength(64).HasColumnName("resource_type");
+            entity.Property(e => e.GradeBps).HasDefaultValue(5000).HasColumnName("grade_bps");
+            entity.Property(e => e.ApiGravity).HasDefaultValue(0.0f).HasColumnName("api_gravity");
+            entity.Property(e => e.SulfurBps).HasDefaultValue(0).HasColumnName("sulfur_bps");
+            entity.Property(e => e.RemainingTonnes).HasDefaultValue(0.0f).HasColumnName("remaining_tonnes");
+            entity.Property(e => e.CoredFlag).HasColumnType("bit(1)").HasDefaultValue(false).HasColumnName("cored_flag");
+            entity.Property(e => e.UpdatedUtc).HasColumnType("datetime").HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnName("updated_utc");
+        });
+
+        modelBuilder.Entity<IndustryFacility>(entity =>
+        {
+            entity.HasKey(e => e.FacilityGuid).HasName("PRIMARY");
+
+            entity.ToTable("industry_facility");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.Wcid, "idx_if_wcid");
+            entity.HasIndex(e => e.OwnerMonarchId, "idx_if_owner");
+            entity.HasIndex(e => e.TownId, "idx_if_town");
+            entity.HasIndex(e => e.DepositId, "idx_if_deposit");
+
+            entity.Property(e => e.FacilityGuid).ValueGeneratedNever().HasColumnName("facility_guid");
+            entity.Property(e => e.Wcid).HasColumnName("wcid");
+            entity.Property(e => e.OwnerMonarchId).HasColumnName("owner_monarch_id");
+            entity.Property(e => e.TownId).HasDefaultValue(0u).HasColumnName("town_id");
+            entity.Property(e => e.DepositId).HasDefaultValue(0UL).HasColumnName("deposit_id");
+            entity.Property(e => e.ActiveRecipeId).IsRequired().HasMaxLength(64).HasDefaultValue("").HasColumnName("active_recipe_id");
+            entity.Property(e => e.PowerKw).HasDefaultValue(0.0f).HasColumnName("power_kw");
+            entity.Property(e => e.UpdatedUtc).HasColumnType("datetime").HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnName("updated_utc");
+        });
+
+        modelBuilder.Entity<LogisticsConvoy>(entity =>
+        {
+            entity.HasKey(e => e.ConvoyId).HasName("PRIMARY");
+
+            entity.ToTable("logistics_convoy");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.OwnerMonarchId, "idx_lc_owner");
+            entity.HasIndex(e => e.Status, "idx_lc_status");
+            entity.HasIndex(e => e.LodState, "idx_lc_lod");
+            entity.HasIndex(e => e.DestTownId, "idx_lc_dest_town");
+
+            entity.Property(e => e.ConvoyId).ValueGeneratedNever().HasColumnName("convoy_id");
+            entity.Property(e => e.OwnerMonarchId).HasColumnName("owner_monarch_id");
+            entity.Property(e => e.VehicleGuid).HasDefaultValue(0u).HasColumnName("vehicle_guid");
+            entity.Property(e => e.VehicleKind).IsRequired().HasMaxLength(32).HasDefaultValue("Semi379").HasColumnName("vehicle_kind");
+            entity.Property(e => e.VehicleClass).HasDefaultValue((byte)3).HasColumnName("vehicle_class");
+            entity.Property(e => e.LodState).IsRequired().HasMaxLength(16).HasDefaultValue("Macro").HasColumnName("lod_state");
+            entity.Property(e => e.OriginTownId).HasDefaultValue(0u).HasColumnName("origin_town_id");
+            entity.Property(e => e.DestTownId).HasDefaultValue(0u).HasColumnName("dest_town_id");
+            entity.Property(e => e.OriginPortId).HasDefaultValue(0u).HasColumnName("origin_port_id");
+            entity.Property(e => e.DestPortId).HasDefaultValue(0u).HasColumnName("dest_port_id");
+            entity.Property(e => e.OriginLandblockId).HasDefaultValue(0u).HasColumnName("origin_landblock_id");
+            entity.Property(e => e.ContainerKind).HasDefaultValue(0u).HasColumnName("container_kind");
+            entity.Property(e => e.CommodityId).IsRequired().HasMaxLength(64).HasDefaultValue("").HasColumnName("commodity_id");
+            entity.Property(e => e.CommodityQty).HasDefaultValue(0).HasColumnName("commodity_qty");
+            entity.Property(e => e.SplineSM).HasDefaultValue(0.0).HasColumnName("spline_s_m");
+            entity.Property(e => e.FuelLiters).HasDefaultValue(0.0).HasColumnName("fuel_liters");
+            entity.Property(e => e.WorldX).HasDefaultValue(0.0).HasColumnName("world_x");
+            entity.Property(e => e.WorldY).HasDefaultValue(0.0).HasColumnName("world_y");
+            entity.Property(e => e.WorldZ).HasDefaultValue(0.0).HasColumnName("world_z");
+            entity.Property(e => e.HeadingRad).HasDefaultValue(0.0).HasColumnName("heading_rad");
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(24).HasDefaultValue("EnRoute").HasColumnName("status");
+            entity.Property(e => e.UpdatedUtc).HasColumnType("datetime").HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnName("updated_utc");
+        });
+
+        modelBuilder.Entity<MonarchOrder>(entity =>
+        {
+            entity.HasKey(e => e.OrderId).HasName("PRIMARY");
+
+            entity.ToTable("monarch_order");
+            entity.HasCharSet("utf8mb4").UseCollation("utf8mb4_general_ci");
+
+            entity.HasIndex(e => e.MonarchId, "idx_mo_monarch");
+            entity.HasIndex(e => new { e.TownId, e.Status }, "idx_mo_town_status");
+            entity.HasIndex(e => e.ItemWcid, "idx_mo_wcid");
+
+            entity.Property(e => e.OrderId).ValueGeneratedNever().HasColumnName("order_id");
+            entity.Property(e => e.MonarchId).HasColumnName("monarch_id");
+            entity.Property(e => e.TownId).HasColumnName("town_id");
+            entity.Property(e => e.OrderType).IsRequired().HasMaxLength(32).HasDefaultValue("ProcurementBounty").HasColumnName("order_type");
+            entity.Property(e => e.ItemWcid).HasDefaultValue(0u).HasColumnName("item_wcid");
+            entity.Property(e => e.CommodityId).IsRequired().HasMaxLength(64).HasDefaultValue("").HasColumnName("commodity_id");
+            entity.Property(e => e.TargetQty).HasDefaultValue(0).HasColumnName("target_qty");
+            entity.Property(e => e.RemainingQty).HasDefaultValue(0).HasColumnName("remaining_qty");
+            entity.Property(e => e.RewardPyreals).HasDefaultValue(0L).HasColumnName("reward_pyreals");
+            entity.Property(e => e.ClaimedByGuid).HasDefaultValue(0u).HasColumnName("claimed_by_guid");
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(24).HasDefaultValue("Open").HasColumnName("status");
+            entity.Property(e => e.CreatedUtc).HasColumnType("datetime").HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnName("created_utc");
+            entity.Property(e => e.UpdatedUtc).HasColumnType("datetime").HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnName("updated_utc");
+
+            entity.HasOne(d => d.Town).WithMany(p => p.MonarchOrders)
+                .HasForeignKey(d => d.TownId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_mo_town");
         });
 
         OnModelCreatingPartial(modelBuilder);

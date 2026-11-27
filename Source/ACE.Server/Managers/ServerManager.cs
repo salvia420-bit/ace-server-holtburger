@@ -194,6 +194,8 @@ namespace ACE.Server.Managers
 
             log.Debug("Stopping world...");
 
+            Economy.AgentGatewayService.Stop();
+
             // Disabled thread update loop
             WorldManager.StopWorld();
 

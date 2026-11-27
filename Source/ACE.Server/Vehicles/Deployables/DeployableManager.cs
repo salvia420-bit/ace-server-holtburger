@@ -144,6 +144,22 @@ namespace ACE.Server.Vehicles.Deployables
             return wo.EnterWorld();
         }
 
+        public static bool CanPackOrDestroy(DeployableBase deployable)
+        {
+            if (deployable == null)
+                return false;
+            if (deployable is PublicCommonsStarterHearthDeployable ||
+                deployable.Wcid == PublicCommonsStarterHearthDeployable.StarterHearthWeenieClassId ||
+                deployable.Kind == DeployableKind.PublicCommonsStarterHearth)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        public static float GetPowerSpecWatts(uint wcid) => Economy.IndustryManager.GetPowerSpecWatts(wcid);
+        public static double GetBatteryCapacityJoules(uint wcid) => Economy.IndustryManager.GetBatteryCapacityJoules(wcid);
+
         public static void Clear()
         {
             _deployables.Clear();
@@ -197,7 +213,55 @@ namespace ACE.Server.Vehicles.Deployables
                 case IsoContainerDeployable.Wcid20ft:
                 case IsoContainerDeployable.Wcid40ft:
                 case IsoContainerDeployable.Wcid40ftHC:
+                case 4000060:
+                case 4000061:
+                case 4000062:
+                case 4000063:
+                case 4000064:
+                case 4000065:
+                case 4000066:
+                case 4000067:
                     deployable = new IsoContainerDeployable(IsoContainerDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case 4000070:
+                case 4000071:
+                case 4000072:
+                case 4000073:
+                case 4000074:
+                    deployable = new ProspectingDeployable(ProspectingDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case 4000075:
+                case 4000076:
+                case 4000077:
+                case 4000078:
+                case 4000080:
+                case 4000081:
+                case 4000082:
+                case 4000083:
+                case 4000084:
+                case 4000085:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new IndustrySkidDeployable(IndustrySkidDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer)
+                    {
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case 4000079:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new PumpjackTreeDeployable(IndustrySkidDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer)
+                    {
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case 4000086:
+                    deployable = new IndustrialGensetDeployable(IndustrialGensetDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case 4000087:
+                    deployable = new IndustrialBessDeployable(IndustrialBessDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
                     break;
                 case SemiTrailerDeployable.WcidChassis20:
                 case SemiTrailerDeployable.WcidChassis40:
@@ -207,11 +271,91 @@ namespace ACE.Server.Vehicles.Deployables
                 case PalletJackDeployable.WcidPalletJack:
                     deployable = new PalletJackDeployable(PalletJackDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
                     break;
+                case MarineTerminalDeployable.WcidStsGantryCrane:
+                case MarineTerminalDeployable.WcidRmgYardCrane:
+                case MarineTerminalDeployable.WcidRtgYardCrane:
+                case MarineTerminalDeployable.WcidTerminalTractorShuttle:
+                case MarineTerminalDeployable.WcidReeferRackBay:
+                case MarineTerminalDeployable.WcidQuayBollard:
+                case MarineTerminalDeployable.WcidMarineFender:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new MarineTerminalDeployable(MarineTerminalDeployable.BuildWeenie(wcid, parentVehicle, deployer), guid, parentVehicle, deployer)
+                    {
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case TownControlNodeDeployable.TownControlNodeWeenieClassId:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new TownControlNodeDeployable(
+                        TownControlNodeDeployable.BuildWeenie(townDef?.TownId ?? 0, townDef?.Name ?? "Town", parentVehicle, deployer),
+                        guid, parentVehicle, deployer)
+                    {
+                        TownId = townDef?.TownId ?? 0,
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case TownDepotDeployable.TownDepotWeenieClassId:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new TownDepotDeployable(
+                        TownDepotDeployable.BuildWeenie(townDef?.TownId ?? 0, townDef?.Name ?? "Town", parentVehicle, deployer),
+                        guid, parentVehicle, deployer)
+                    {
+                        TownId = townDef?.TownId ?? 0,
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case ForwardSiegeBeaconDeployable.ForwardSiegeBeaconWeenieClassId:
+                    deployable = new ForwardSiegeBeaconDeployable(ForwardSiegeBeaconDeployable.BuildWeenie(parentVehicle, deployer), guid, parentVehicle, deployer);
+                    break;
+                case 4000093:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new TownMintDeployable(
+                        TownMintDeployable.BuildWeenie(townDef?.TownId ?? 0, townDef?.Name ?? "Town", parentVehicle, deployer),
+                        guid, parentVehicle, deployer)
+                    {
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case 4000094:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new TownWorkshopDeployable(
+                        TownWorkshopDeployable.BuildWeenie(townDef?.TownId ?? 0, townDef?.Name ?? "Town", parentVehicle, deployer),
+                        guid, parentVehicle, deployer)
+                    {
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
+                case PublicCommonsStarterHearthDeployable.StarterHearthWeenieClassId:
+                {
+                    var townDef = location != null ? Economy.TownRegistry.ResolveTown(location) : null;
+                    deployable = new PublicCommonsStarterHearthDeployable(
+                        PublicCommonsStarterHearthDeployable.BuildWeenie(townDef?.TownId ?? 0, townDef?.Name ?? "Public Commons", parentVehicle, deployer),
+                        guid, parentVehicle, deployer)
+                    {
+                        TownId = townDef?.TownId ?? 0,
+                        AffiliatedTownId = townDef?.TownId ?? 0,
+                    };
+                    break;
+                }
                 default:
                     return null;
             }
 
             deployable.Location = location;
+            if (deployable.DeployerMonarchId == 0 && deployer != null)
+                deployable.DeployerMonarchId = Command.Handlers.TownCommands.ResolveEffectiveMonarchId(deployer);
+            if (deployable.OriginLandblockId == 0 && location != null)
+                deployable.OriginLandblockId = Economy.SiegeManager.PackOriginLandblockId(location.LandblockId);
             if (deployable is SemiTrailerDeployable trailer)
                 trailer.SyncFromLocation();
             else if (deployable is PalletJackDeployable jack)
@@ -223,9 +367,28 @@ namespace ACE.Server.Vehicles.Deployables
             }
             Register(deployable);
 
-            // Only bind powered/modular deployables to MicroGrids (never containers, trailers, or pallet jacks)
+            if (deployable is FluxPodDeployable fluxPod && fluxPod.Grid != null)
+            {
+                fluxPod.Grid.Center = fluxPod.GlobalPosition;
+                RegisterGrid(fluxPod.Grid);
+                foreach (var existing in _deployables.Values)
+                {
+                    if (existing != fluxPod &&
+                        !existing.IsDestroyed &&
+                        !existing.IsPacked &&
+                        !existing.IsStowed &&
+                        existing.Grid == null &&
+                        existing.ConnectsToMicroGrid &&
+                        fluxPod.Grid.Contains(existing.GlobalPosition))
+                    {
+                        fluxPod.Grid.Register(existing);
+                    }
+                }
+            }
+
+            // Bind grid-capable deployables to MicroGrids (pallets, industrial/civic skids, powered Reefers)
             if (deployable.Kind != DeployableKind.FluxPod &&
-                deployable.Pallet != PalletSize.None)
+                deployable.ConnectsToMicroGrid)
             {
                 lock (_gridLock)
                 {
@@ -248,25 +411,21 @@ namespace ACE.Server.Vehicles.Deployables
         {
             if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
 
-            // 1. Tick all MicroGrids
-            List<MicroGrid> activeGrids;
-            lock (_gridLock)
-            {
-                activeGrids = _grids.ToList();
-            }
-
-            foreach (var grid in activeGrids)
-            {
-                if (grid.Pod != null && grid.Pod.IsDestroyed)
-                    continue;
-                grid.Tick((float)elapsedSeconds);
-            }
-
-            // 2. Spatial grid association & ticking for all deployables
             _stateBroadcastTimer += elapsedSeconds;
             bool broadcastState = _stateBroadcastTimer >= 1.0; // 1 Hz state sync
             if (broadcastState) _stateBroadcastTimer = 0.0;
 
+            // 1. Clean destroyed grids & snapshot active MicroGrids
+            List<MicroGrid> activeGrids;
+            lock (_gridLock)
+            {
+                _grids.RemoveAll(g => g == null || (g.Pod != null && g.Pod.IsDestroyed));
+                activeGrids = _grids.ToList();
+            }
+
+            // 2. Deterministic pre-pass: unregister destroyed deployables, detach stale grids,
+            //    and bind grid-capable deployables BEFORE ticking MicroGrids.
+            var liveDeployables = new List<DeployableBase>();
             foreach (var deployable in _deployables.Values)
             {
                 if (deployable.IsDestroyed)
@@ -287,9 +446,9 @@ namespace ACE.Server.Vehicles.Deployables
                     }
                 }
 
-                // Grid connection evaluation (only active, unstowed palletized units)
+                // Grid connection evaluation (only active, unstowed grid-capable units)
                 if (deployable.Kind != DeployableKind.FluxPod &&
-                    deployable.Pallet != PalletSize.None &&
+                    deployable.ConnectsToMicroGrid &&
                     !deployable.IsStowed)
                 {
                     bool gridDetached = deployable.Grid == null ||
@@ -319,13 +478,21 @@ namespace ACE.Server.Vehicles.Deployables
                     }
                 }
 
-                deployable.Tick(elapsedSeconds);
+                liveDeployables.Add(deployable);
+            }
 
+            // 3. Tick all active MicroGrids and immediately clear power flags on gridless consumers
+            foreach (var grid in activeGrids)
+            {
+                if (grid.Pod != null && grid.Pod.IsDestroyed)
+                    continue;
+                grid.Tick((float)elapsedSeconds);
+            }
+
+            foreach (var deployable in liveDeployables)
+            {
                 if (!deployable.IsPacked && deployable.IsActive && !deployable.IsStowed && deployable.Grid == null &&
-                    (deployable.Kind == DeployableKind.GroundRadar ||
-                     deployable.Kind == DeployableKind.MissileTurret ||
-                     deployable.Kind == DeployableKind.MortarTurret ||
-                     deployable.Kind == DeployableKind.HeavyLaserTurret))
+                    MicroGrid.IsPowerConsumer(deployable.Kind))
                 {
                     byte nextFlags = (byte)(deployable.OnlineFlags & ~(DeployableOnlineFlags.Powered | DeployableOnlineFlags.InFluxRange));
                     if (nextFlags != deployable.OnlineFlags)
@@ -334,6 +501,23 @@ namespace ACE.Server.Vehicles.Deployables
                         deployable.BroadcastState();
                     }
                 }
+            }
+
+            // 4. Deterministic shore-power pass: sync ReeferRackBay (4000055) BEFORE IsoContainerDeployable.Tick()
+            //    so ExternalReeferPowerConnected is always exact on the same tick regardless of GUID hash order.
+            foreach (var deployable in liveDeployables)
+            {
+                if (deployable is MarineTerminalDeployable terminal && terminal.Wcid == MarineTerminalDeployable.WcidReeferRackBay)
+                    terminal.SyncDockedReefers();
+            }
+
+            // 5. Tick all deployables and broadcast state at 1 Hz
+            foreach (var deployable in liveDeployables)
+            {
+                if (deployable.IsDestroyed)
+                    continue;
+
+                deployable.Tick(elapsedSeconds);
 
                 bool broadcastEligible = !deployable.IsPacked &&
                     (deployable.IsActive || deployable.IsStowed ||

@@ -91,6 +91,11 @@ namespace ACE.Server.WorldObjects
 
             foreach (var possession in allPossession)
             {
+                if (possession.IsExcludedFromBiotaPersistence)
+                {
+                    possession.ChangesDetected = false;
+                    continue;
+                }
                 if (possession.ChangesDetected)
                 {
                     possession.SaveBiotaToDatabase(false);

@@ -23,9 +23,42 @@ namespace ACE.Server.Vehicles.AirDefense
 
         public uint ParentVehicleGuid { get; }
         public uint DeployerPlayerGuid { get; }
-        public uint DeployerMonarchId { get; }
+        public uint DeployerMonarchId { get; internal set; }
         public uint DeployerFellowshipId { get; }
         public string DeployerMonarchName { get; }
+
+        public uint OriginLandblockId { get; set; }
+        public uint AffiliatedTownId { get; set; }
+        public uint OwnerMonarchId { get; set; }
+
+        public uint EffectiveMonarchId
+        {
+            get
+            {
+                if (AffiliatedTownId != 0)
+                {
+                    var state = Economy.TownEconomyManager.GetTownState(AffiliatedTownId);
+                    if (state != null)
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            if (state.Control.OwnerMonarchId != 0)
+                                return state.Control.OwnerMonarchId;
+                        }
+                    }
+                    if (OwnerMonarchId != 0)
+                        return OwnerMonarchId;
+                    return 0;
+                }
+                return OwnerMonarchId != 0 ? OwnerMonarchId : DeployerMonarchId;
+            }
+        }
+
+        public GuildRadarPolicy EffectivePolicy =>
+            Policy ?? (EffectiveMonarchId != 0 ? RadarIff.GetOrCreateMonarchPolicy(EffectiveMonarchId) : null);
+
+        public bool IsOwnershipOverridden =>
+            (AffiliatedTownId != 0 || OwnerMonarchId != 0) && EffectiveMonarchId != DeployerMonarchId;
 
         private bool _isActive = true;
         public bool IsActive

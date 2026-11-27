@@ -45,8 +45,20 @@ namespace ACE.Server.WorldObjects
         /// If enqueueSave is set to true, DatabaseManager.Shard.SaveBiota() will be called for the biota.<para />
         /// Set enqueueSave to false if you want to perform all the normal routines for a save but not the actual save. This is useful if you're going to collect biotas in bulk for bulk saving.
         /// </summary>
+        public bool IsExcludedFromBiotaPersistence =>
+            this is Vehicles.Vehicle ||
+            this is Vehicles.AirDefense.RadarStation ||
+            this is Vehicles.Deployables.DeployableBase ||
+            WeenieClassId >= 4_000_000u;
+
         public virtual void SaveBiotaToDatabase(bool enqueueSave = true)
         {
+            if (IsExcludedFromBiotaPersistence)
+            {
+                ChangesDetected = false;
+                return;
+            }
+
             // Make sure all of our positions in the biota are up to date with our current cached values.
             foreach (var kvp in positionCache)
             {
@@ -102,6 +114,9 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public bool IsStaticThatShouldPersistToShard()
         {
+            if (IsExcludedFromBiotaPersistence)
+                return false;
+
             if (!Guid.IsStatic())
                 return false;
 
@@ -142,8 +157,8 @@ namespace ACE.Server.WorldObjects
             if (!Guid.IsDynamic())
                 return false;
 
-            // holtburger vehicles fork: demo vehicles are spawned by command and never persisted
-            if (this is Vehicles.Vehicle || this is Vehicles.AirDefense.RadarStation || this is Vehicles.Deployables.DeployableBase)
+            // holtburger vehicles fork: demo vehicles and custom >= 4000000 WCIDs are never persisted as biotas
+            if (IsExcludedFromBiotaPersistence)
                 return false;
 
             if (BiotaOriginatedFromOrHasBeenSavedToDatabase())

@@ -86,6 +86,7 @@ namespace ACE.Server.Vehicles.Deployables
             base.Tick(elapsedSeconds);
             if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
             if (!IsPowered) return;
+            if (Economy.SiegeManager.IsTurretBrownedOut(this)) return;
 
             if (_fireCooldownS > 0.0)
             {
@@ -93,8 +94,8 @@ namespace ACE.Server.Vehicles.Deployables
                 return;
             }
 
-            // Dual sensor cueing: Air radar first, then Ground radar
-            var airHostile = AirDefenseRegistry.FindNearestHostile(GlobalPosition, MaxRangeM);
+            // Dual sensor cueing: Air radar first, then Ground radar (filtered by owner/town RadarIff policy)
+            var airHostile = Economy.SiegeManager.FindNearestHostileForTurret(this, MaxRangeM);
             if (airHostile.HasValue)
             {
                 if (TryFire(airHostile.Value.VehicleGuid, airHostile.Value.WorldPos))
@@ -108,11 +109,11 @@ namespace ACE.Server.Vehicles.Deployables
             GroundRadarDeployable groundRadar = null;
             if (Grid != null)
             {
-                groundRadar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => r.IsPowered);
+                groundRadar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => r.IsPowered && Economy.SiegeManager.CanTurretUseGroundRadar(this, r));
             }
             if (groundRadar == null)
             {
-                groundRadar = DeployableManager.FindNearbyGlobal<GroundRadarDeployable>(GlobalPosition, MaxRangeM, includeInactive: false, r => r.IsPowered);
+                groundRadar = DeployableManager.FindNearbyGlobal<GroundRadarDeployable>(GlobalPosition, MaxRangeM, includeInactive: false, r => r.IsPowered && Economy.SiegeManager.CanTurretUseGroundRadar(this, r));
             }
 
             if (groundRadar != null && groundRadar.FindNearestGroundContact(out var targetGuid, out var targetPos, out _, MaxRangeM))

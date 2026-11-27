@@ -253,5 +253,61 @@ namespace ACE.Database
                 callback?.Invoke(result);
             }));
         }
+
+        public void EnqueueTownControlUpsert(TownControl snapshot)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(new Task(() => BaseDatabase.UpsertTownControl(snapshot)));
+        }
+
+        public void EnqueueTownVendorLedgerUpsert(TownVendorLedger snapshot)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(new Task(() => BaseDatabase.UpsertTownVendorLedger(snapshot)));
+        }
+
+        public void EnqueueTownWarehouseStockUpsert(TownWarehouseStock snapshot)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(new Task(() => BaseDatabase.UpsertTownWarehouseStock(snapshot)));
+        }
+
+        public void EnqueueSubsurfaceDepositUpsert(SubsurfaceDeposit snapshot)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(new Task(() => BaseDatabase.UpsertSubsurfaceDeposit(snapshot)));
+        }
+
+        public void EnqueueIndustryFacilityUpsert(IndustryFacility snapshot)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(new Task(() => BaseDatabase.UpsertIndustryFacility(snapshot)));
+        }
+
+        public void EnqueueLogisticsConvoyUpsert(LogisticsConvoy snapshot)
+        {
+            if (_queue.IsAddingCompleted || snapshot == null) return;
+            try
+            {
+                _queue.Add(new Task(() => BaseDatabase.UpsertLogisticsConvoy(snapshot)));
+            }
+            catch (InvalidOperationException)
+            {
+                // Queue completed concurrently during shutdown
+            }
+        }
+
+        public void EnqueueMonarchOrderUpsert(MonarchOrder snapshot)
+        {
+            if (_queue.IsAddingCompleted || snapshot == null) return;
+            try
+            {
+                _queue.Add(new Task(() => BaseDatabase.UpsertMonarchOrder(snapshot)));
+            }
+            catch (InvalidOperationException)
+            {
+                // Queue completed concurrently during shutdown
+            }
+        }
     }
 }

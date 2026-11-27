@@ -26,10 +26,35 @@ namespace ACE.Server.Vehicles.Deployables
         public bool TargetMonsters { get; set; } = false;
         public override float PowerWatts => (IsPacked || !IsActive || IsStowed) ? 0.0f : 500.0f;
 
-        public uint DeployerMonarchId { get; }
         public uint DeployerFellowshipId { get; }
         public string DeployerMonarchName { get; }
         public GuildRadarPolicy Policy { get; set; }
+
+        public uint EffectiveMonarchId
+        {
+            get
+            {
+                if (AffiliatedTownId != 0)
+                {
+                    var state = Economy.TownEconomyManager.GetTownState(AffiliatedTownId);
+                    if (state != null)
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            if (state.Control.OwnerMonarchId != 0)
+                                return state.Control.OwnerMonarchId;
+                        }
+                    }
+                    if (OwnerMonarchId != 0)
+                        return OwnerMonarchId;
+                    return 0;
+                }
+                return OwnerMonarchId != 0 ? OwnerMonarchId : DeployerMonarchId;
+            }
+        }
+
+        public bool IsOwnershipOverridden =>
+            (AffiliatedTownId != 0 || OwnerMonarchId != 0) && EffectiveMonarchId != DeployerMonarchId;
 
         private double _scanTimer = 0.0;
         private readonly List<GroundContactWire> _latestContacts = new List<GroundContactWire>();
@@ -41,9 +66,15 @@ namespace ACE.Server.Vehicles.Deployables
             Kind = DeployableKind.GroundRadar;
             Pallet = PalletSize.Full;
             OnlineFlags = DeployableOnlineFlags.Active;
-            DeployerMonarchId = deployer?.MonarchId ?? deployer?.Allegiance?.MonarchId ?? 0;
+            DeployerMonarchId = deployer != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(deployer) : 0u;
             DeployerFellowshipId = deployer?.Fellowship != null ? (uint)deployer.Fellowship.GetHashCode() : 0;
             DeployerMonarchName = deployer?.Allegiance?.Monarch?.Player?.Name ?? deployer?.Allegiance?.AllegianceName ?? deployer?.Name ?? string.Empty;
+        }
+
+        public void ClearContacts()
+        {
+            lock (_contactsLock)
+                _latestContacts.Clear();
         }
 
         public static Weenie BuildWeenie(Vehicle parentVehicle = null, Player deployer = null)
@@ -77,16 +108,22 @@ namespace ACE.Server.Vehicles.Deployables
             }
         }
 
-        private GuildRadarPolicy EffectivePolicy =>
-            Policy ?? (DeployerMonarchId != 0 ? RadarIff.GetOrCreateMonarchPolicy(DeployerMonarchId) : null);
+        public GuildRadarPolicy EffectivePolicy =>
+            Policy ?? (EffectiveMonarchId != 0 ? RadarIff.GetOrCreateMonarchPolicy(EffectiveMonarchId) : null);
 
-        private IffStanding ResolvePlayerStanding(Player target)
+        public IffStanding ResolvePlayerStanding(Player target)
         {
             if (target == null) return IffStanding.Hostile;
-            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
-            if (deployer?.Fellowship != null && target.Fellowship != null && deployer.Fellowship == target.Fellowship)
-                return IffStanding.Friendly;
-            uint? targetMonarchId = target.MonarchId ?? target.Allegiance?.MonarchId;
+            var effectiveMonarchId = EffectiveMonarchId;
+            var ownershipOverridden = IsOwnershipOverridden;
+            if (!ownershipOverridden)
+            {
+                var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+                if (deployer?.Fellowship != null && target.Fellowship != null && deployer.Fellowship == target.Fellowship)
+                    return IffStanding.Friendly;
+            }
+            var effTargetMonarch = Command.Handlers.TownCommands.ResolveEffectiveMonarchId(target);
+            uint? targetMonarchId = effTargetMonarch != 0 ? effTargetMonarch : null;
             string targetMonarchName = target.Allegiance?.Monarch?.Player?.Name ?? target.Allegiance?.AllegianceName;
             uint? targetFellowshipId = target.Fellowship != null ? (uint?)target.Fellowship.GetHashCode() : null;
             return RadarIff.ResolveStanding(
@@ -94,13 +131,13 @@ namespace ACE.Server.Vehicles.Deployables
                 targetMonarchId,
                 targetMonarchName,
                 targetFellowshipId,
-                DeployerPlayerGuid,
-                DeployerMonarchId != 0 ? DeployerMonarchId : null,
-                DeployerFellowshipId != 0 ? DeployerFellowshipId : null,
+                ownershipOverridden ? 0u : DeployerPlayerGuid,
+                effectiveMonarchId != 0 ? effectiveMonarchId : null,
+                ownershipOverridden ? null : (DeployerFellowshipId != 0 ? DeployerFellowshipId : null),
                 EffectivePolicy);
         }
 
-        private IffStanding ResolveVehicleStanding(Vehicle v)
+        public IffStanding ResolveVehicleStanding(Vehicle v)
         {
             if (v == null) return IffStanding.Hostile;
             uint effectiveGuid = v.Pilot;
@@ -119,27 +156,49 @@ namespace ACE.Server.Vehicles.Deployables
                 effectiveGuid = v.SpawnedBy;
 
             var policy = EffectivePolicy;
-            if (effectiveGuid == 0)
+            var effectiveMonarchId = EffectiveMonarchId;
+            var ownershipOverridden = IsOwnershipOverridden;
+
+            if (effectiveGuid == 0 && v.OwnerMonarchId == 0 && string.IsNullOrWhiteSpace(v.OwnerMonarchName))
                 return policy?.DefaultStanding ?? IffStanding.Hostile;
 
-            if (effectiveGuid == DeployerPlayerGuid)
+            if (effectiveGuid == 0 && (v.OwnerMonarchId != 0 || !string.IsNullOrWhiteSpace(v.OwnerMonarchName)))
+            {
+                return RadarIff.ResolveStanding(
+                    0u,
+                    v.OwnerMonarchId != 0 ? v.OwnerMonarchId : (uint?)null,
+                    !string.IsNullOrWhiteSpace(v.OwnerMonarchName) ? v.OwnerMonarchName : null,
+                    null,
+                    ownershipOverridden ? 0u : DeployerPlayerGuid,
+                    effectiveMonarchId != 0 ? effectiveMonarchId : null,
+                    ownershipOverridden ? null : (DeployerFellowshipId != 0 ? DeployerFellowshipId : null),
+                    policy);
+            }
+
+            if (!ownershipOverridden && effectiveGuid == DeployerPlayerGuid)
                 return IffStanding.Friendly;
 
             var targetPlayer = PlayerManager.GetOnlinePlayer(effectiveGuid);
-            var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
-            if (deployer?.Fellowship != null && targetPlayer?.Fellowship != null && deployer.Fellowship == targetPlayer.Fellowship)
-                return IffStanding.Friendly;
-            uint? targetMonarchId = targetPlayer?.MonarchId ?? targetPlayer?.Allegiance?.MonarchId;
-            string targetMonarchName = targetPlayer?.Allegiance?.Monarch?.Player?.Name ?? targetPlayer?.Allegiance?.AllegianceName;
+            if (!ownershipOverridden)
+            {
+                var deployer = DeployerPlayerGuid != 0 ? PlayerManager.GetOnlinePlayer(DeployerPlayerGuid) : null;
+                if (deployer?.Fellowship != null && targetPlayer?.Fellowship != null && deployer.Fellowship == targetPlayer.Fellowship)
+                    return IffStanding.Friendly;
+            }
+            var effTargetMonarch = targetPlayer != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(targetPlayer) : 0u;
+            if (effTargetMonarch == 0 && v.OwnerMonarchId != 0)
+                effTargetMonarch = v.OwnerMonarchId;
+            uint? targetMonarchId = effTargetMonarch != 0 ? effTargetMonarch : null;
+            string targetMonarchName = targetPlayer?.Allegiance?.Monarch?.Player?.Name ?? targetPlayer?.Allegiance?.AllegianceName ?? (!string.IsNullOrWhiteSpace(v.OwnerMonarchName) ? v.OwnerMonarchName : null);
             uint? targetFellowshipId = targetPlayer?.Fellowship != null ? (uint?)targetPlayer.Fellowship.GetHashCode() : null;
             return RadarIff.ResolveStanding(
                 effectiveGuid,
                 targetMonarchId,
                 targetMonarchName,
                 targetFellowshipId,
-                DeployerPlayerGuid,
-                DeployerMonarchId != 0 ? DeployerMonarchId : null,
-                DeployerFellowshipId != 0 ? DeployerFellowshipId : null,
+                ownershipOverridden ? 0u : DeployerPlayerGuid,
+                effectiveMonarchId != 0 ? effectiveMonarchId : null,
+                ownershipOverridden ? null : (DeployerFellowshipId != 0 ? DeployerFellowshipId : null),
                 policy);
         }
 
@@ -173,9 +232,11 @@ namespace ACE.Server.Vehicles.Deployables
             var center = GlobalPosition;
 
             // 1. Scan online outdoor players
+            var ownershipOverridden = IsOwnershipOverridden;
             foreach (var p in PlayerManager.GetAllOnline())
             {
-                if (p == null || p.Location == null || p.Guid.Full == DeployerPlayerGuid) continue;
+                if (p == null || p.Location == null) continue;
+                if (!ownershipOverridden && p.Guid.Full == DeployerPlayerGuid) continue;
                 if (p.Location.Indoors || IsPlayerDeadSafe(p) || p.IsLoggingOut) continue;
                 var (px, py, pz) = Vehicle.ToGlobal(p.Location);
                 var pPos = new Vector3((float)px, (float)py, (float)pz);

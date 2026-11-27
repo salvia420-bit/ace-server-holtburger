@@ -888,5 +888,303 @@ namespace ACE.Database
                 rwLock.ExitReadLock();
             }
         }
+
+        public (List<TownControl> Controls, List<TownVendorLedger> Ledgers, List<TownWarehouseStock> Warehouses) SeedAndLoadTownEconomy(IEnumerable<TownControl> seedRows)
+        {
+            using (var context = new ShardDbContext())
+            {
+                var existingIds = context.TownControl.AsNoTracking().Select(t => t.TownId).ToHashSet();
+                var added = false;
+                foreach (var seed in seedRows)
+                {
+                    if (!existingIds.Contains(seed.TownId))
+                    {
+                        context.TownControl.Add(seed);
+                        added = true;
+                    }
+                }
+                if (added)
+                    context.SaveChanges();
+
+                var controls = context.TownControl.AsNoTracking().ToList();
+                var ledgers = context.TownVendorLedger.AsNoTracking().ToList();
+                var warehouses = context.TownWarehouseStock.AsNoTracking().ToList();
+                return (controls, ledgers, warehouses);
+            }
+        }
+
+        public void UpsertTownControl(TownControl snapshot)
+        {
+            using (var context = new ShardDbContext())
+            {
+                var existing = context.TownControl.FirstOrDefault(t => t.TownId == snapshot.TownId);
+                if (existing == null)
+                {
+                    context.TownControl.Add(snapshot);
+                }
+                else
+                {
+                    existing.Continent = snapshot.Continent;
+                    existing.Name = snapshot.Name;
+                    existing.AnchorLandblock = snapshot.AnchorLandblock;
+                    existing.State = snapshot.State;
+                    existing.OwnerMonarchId = snapshot.OwnerMonarchId;
+                    existing.AttackerMonarchId = snapshot.AttackerMonarchId;
+                    existing.HoldElapsedSec = snapshot.HoldElapsedSec;
+                    existing.SupplyMeterSec = snapshot.SupplyMeterSec;
+                    existing.StarvingSec = snapshot.StarvingSec;
+                    existing.TreasuryPyreals = snapshot.TreasuryPyreals;
+                    existing.EscrowPyreals = snapshot.EscrowPyreals;
+                    existing.ClearinghouseReservePyreals = snapshot.ClearinghouseReservePyreals;
+                    existing.TariffBuyMul = snapshot.TariffBuyMul;
+                    existing.TariffSellMul = snapshot.TariffSellMul;
+                    existing.LastDeliveryUtc = snapshot.LastDeliveryUtc;
+                    existing.CooldownUntilUtc = snapshot.CooldownUntilUtc;
+                    existing.UpdatedUtc = snapshot.UpdatedUtc;
+                }
+                context.SaveChanges();
+            }
+        }
+
+        public void UpsertTownVendorLedger(TownVendorLedger snapshot)
+        {
+            using (var context = new ShardDbContext())
+            {
+                var existing = context.TownVendorLedger.FirstOrDefault(l =>
+                    l.TownId == snapshot.TownId && l.VendorGuid == snapshot.VendorGuid && l.ItemWcid == snapshot.ItemWcid);
+                if (existing == null)
+                {
+                    context.TownVendorLedger.Add(snapshot);
+                }
+                else
+                {
+                    existing.StockQty = snapshot.StockQty;
+                    existing.TillPyreals = snapshot.TillPyreals;
+                    existing.TillCapPyreals = snapshot.TillCapPyreals;
+                    existing.UnitPriceOverride = snapshot.UnitPriceOverride;
+                }
+                context.SaveChanges();
+            }
+        }
+
+        public void UpsertTownWarehouseStock(TownWarehouseStock snapshot)
+        {
+            using (var context = new ShardDbContext())
+            {
+                var existing = context.TownWarehouseStock.FirstOrDefault(w =>
+                    w.TownId == snapshot.TownId && w.CommodityId == snapshot.CommodityId && w.GradeBps == snapshot.GradeBps && w.PoweredReefer == snapshot.PoweredReefer);
+                if (existing == null)
+                {
+                    context.TownWarehouseStock.Add(snapshot);
+                }
+                else
+                {
+                    existing.Qty = snapshot.Qty;
+                    existing.FreshnessPct = snapshot.FreshnessPct;
+                }
+                context.SaveChanges();
+            }
+        }
+
+        public (List<SubsurfaceDeposit> Deposits, List<IndustryFacility> Facilities) SeedAndLoadGeology(IEnumerable<SubsurfaceDeposit> seedRows)
+        {
+            using (var context = new ShardDbContext())
+            {
+                var existingIds = context.SubsurfaceDeposit.AsNoTracking().Select(d => d.DepositId).ToHashSet();
+                var added = false;
+                foreach (var seed in seedRows)
+                {
+                    if (!existingIds.Contains(seed.DepositId))
+                    {
+                        seed.GradeBps = Math.Clamp(seed.GradeBps, 0, 10000);
+                        seed.RemainingTonnes = Math.Max(0.0f, seed.RemainingTonnes);
+                        context.SubsurfaceDeposit.Add(seed);
+                        added = true;
+                    }
+                }
+                if (added)
+                    context.SaveChanges();
+
+                var deposits = context.SubsurfaceDeposit.AsNoTracking().ToList();
+                var facilities = context.IndustryFacility.AsNoTracking().ToList();
+                return (deposits, facilities);
+            }
+        }
+
+        public void UpsertSubsurfaceDeposit(SubsurfaceDeposit snapshot)
+        {
+            if (snapshot == null) return;
+            using (var context = new ShardDbContext())
+            {
+                var clampedGrade = Math.Clamp(snapshot.GradeBps, 0, 10000);
+                var clampedTonnes = float.IsFinite(snapshot.RemainingTonnes) ? Math.Max(0.0f, snapshot.RemainingTonnes) : 0.0f;
+
+                var existing = context.SubsurfaceDeposit.FirstOrDefault(d => d.DepositId == snapshot.DepositId);
+                if (existing == null)
+                {
+                    snapshot.GradeBps = clampedGrade;
+                    snapshot.RemainingTonnes = clampedTonnes;
+                    context.SubsurfaceDeposit.Add(snapshot);
+                }
+                else
+                {
+                    existing.BasinId = snapshot.BasinId;
+                    existing.LandblockId = snapshot.LandblockId;
+                    existing.DepthM = snapshot.DepthM;
+                    existing.ResourceType = snapshot.ResourceType;
+                    existing.GradeBps = clampedGrade;
+                    existing.ApiGravity = snapshot.ApiGravity;
+                    existing.SulfurBps = snapshot.SulfurBps;
+                    existing.RemainingTonnes = clampedTonnes;
+                    existing.CoredFlag = snapshot.CoredFlag;
+                    existing.UpdatedUtc = snapshot.UpdatedUtc;
+                }
+                context.SaveChanges();
+            }
+        }
+
+        public void UpsertIndustryFacility(IndustryFacility snapshot)
+        {
+            if (snapshot == null || snapshot.OwnerMonarchId == 0) return;
+            using (var context = new ShardDbContext())
+            {
+                var clampedPowerKw = float.IsFinite(snapshot.PowerKw) ? Math.Max(0.0f, snapshot.PowerKw) : 0.0f;
+
+                var existing = context.IndustryFacility.FirstOrDefault(f => f.FacilityGuid == snapshot.FacilityGuid);
+                if (existing == null)
+                {
+                    snapshot.PowerKw = clampedPowerKw;
+                    context.IndustryFacility.Add(snapshot);
+                }
+                else
+                {
+                    existing.Wcid = snapshot.Wcid;
+                    existing.OwnerMonarchId = snapshot.OwnerMonarchId;
+                    existing.TownId = snapshot.TownId;
+                    existing.DepositId = snapshot.DepositId;
+                    existing.ActiveRecipeId = snapshot.ActiveRecipeId ?? "";
+                    existing.PowerKw = clampedPowerKw;
+                    existing.UpdatedUtc = snapshot.UpdatedUtc;
+                }
+                context.SaveChanges();
+            }
+        }
+
+        public List<LogisticsConvoy> LoadLogisticsConvoys()
+        {
+            using (var context = new ShardDbContext())
+            {
+                return context.LogisticsConvoy.AsNoTracking().ToList();
+            }
+        }
+
+        public void UpsertLogisticsConvoy(LogisticsConvoy snapshot)
+        {
+            if (snapshot == null || snapshot.ConvoyId == 0) return;
+            using (var context = new ShardDbContext())
+            {
+                double clampedSpline = double.IsFinite(snapshot.SplineSM) ? Math.Max(0.0, snapshot.SplineSM) : 0.0;
+                double clampedFuel = double.IsFinite(snapshot.FuelLiters) ? Math.Max(0.0, snapshot.FuelLiters) : 0.0;
+                int clampedQty = Math.Max(0, snapshot.CommodityQty);
+                double safeX = double.IsFinite(snapshot.WorldX) ? snapshot.WorldX : 0.0;
+                double safeY = double.IsFinite(snapshot.WorldY) ? snapshot.WorldY : 0.0;
+                double safeZ = double.IsFinite(snapshot.WorldZ) ? snapshot.WorldZ : 0.0;
+                double safeHeading = double.IsFinite(snapshot.HeadingRad) ? snapshot.HeadingRad : 0.0;
+                DateTime safeUpdatedUtc = snapshot.UpdatedUtc == default ? DateTime.UtcNow : snapshot.UpdatedUtc;
+
+                var existing = context.LogisticsConvoy.FirstOrDefault(c => c.ConvoyId == snapshot.ConvoyId);
+                if (existing == null)
+                {
+                    snapshot.SplineSM = clampedSpline;
+                    snapshot.FuelLiters = clampedFuel;
+                    snapshot.CommodityQty = clampedQty;
+                    snapshot.WorldX = safeX;
+                    snapshot.WorldY = safeY;
+                    snapshot.WorldZ = safeZ;
+                    snapshot.HeadingRad = safeHeading;
+                    snapshot.VehicleKind ??= "Semi379";
+                    snapshot.LodState ??= "Macro";
+                    snapshot.CommodityId ??= "";
+                    snapshot.Status ??= "EnRoute";
+                    snapshot.UpdatedUtc = safeUpdatedUtc;
+                    context.LogisticsConvoy.Add(snapshot);
+                }
+                else
+                {
+                    existing.OwnerMonarchId = snapshot.OwnerMonarchId;
+                    existing.VehicleGuid = snapshot.VehicleGuid;
+                    existing.VehicleKind = snapshot.VehicleKind ?? "Semi379";
+                    existing.VehicleClass = snapshot.VehicleClass;
+                    existing.LodState = snapshot.LodState ?? "Macro";
+                    existing.OriginTownId = snapshot.OriginTownId;
+                    existing.DestTownId = snapshot.DestTownId;
+                    existing.OriginPortId = snapshot.OriginPortId;
+                    existing.DestPortId = snapshot.DestPortId;
+                    existing.OriginLandblockId = snapshot.OriginLandblockId;
+                    existing.ContainerKind = snapshot.ContainerKind;
+                    existing.CommodityId = snapshot.CommodityId ?? "";
+                    existing.CommodityQty = clampedQty;
+                    existing.SplineSM = clampedSpline;
+                    existing.FuelLiters = clampedFuel;
+                    existing.WorldX = safeX;
+                    existing.WorldY = safeY;
+                    existing.WorldZ = safeZ;
+                    existing.HeadingRad = safeHeading;
+                    existing.Status = snapshot.Status ?? "EnRoute";
+                    existing.UpdatedUtc = safeUpdatedUtc;
+                }
+                context.SaveChanges();
+            }
+        }
+
+        public List<MonarchOrder> LoadMonarchOrders()
+        {
+            using (var context = new ShardDbContext())
+            {
+                return context.MonarchOrder.AsNoTracking().ToList();
+            }
+        }
+
+        public void UpsertMonarchOrder(MonarchOrder snapshot)
+        {
+            if (snapshot == null || snapshot.OrderId == 0 || snapshot.TownId == 0) return;
+            using (var context = new ShardDbContext())
+            {
+                long clampedReward = Math.Max(0L, snapshot.RewardPyreals);
+                int clampedTarget = Math.Max(0, snapshot.TargetQty);
+                int clampedRemaining = Math.Max(0, snapshot.RemainingQty);
+                DateTime safeCreated = snapshot.CreatedUtc == default ? DateTime.UtcNow : snapshot.CreatedUtc;
+                DateTime safeUpdated = snapshot.UpdatedUtc == default ? DateTime.UtcNow : snapshot.UpdatedUtc;
+
+                var existing = context.MonarchOrder.FirstOrDefault(o => o.OrderId == snapshot.OrderId);
+                if (existing == null)
+                {
+                    snapshot.RewardPyreals = clampedReward;
+                    snapshot.TargetQty = clampedTarget;
+                    snapshot.RemainingQty = clampedRemaining;
+                    snapshot.OrderType ??= "ProcurementBounty";
+                    snapshot.CommodityId ??= "";
+                    snapshot.Status ??= "Open";
+                    snapshot.CreatedUtc = safeCreated;
+                    snapshot.UpdatedUtc = safeUpdated;
+                    context.MonarchOrder.Add(snapshot);
+                }
+                else
+                {
+                    existing.MonarchId = snapshot.MonarchId;
+                    existing.TownId = snapshot.TownId;
+                    existing.OrderType = snapshot.OrderType ?? "ProcurementBounty";
+                    existing.ItemWcid = snapshot.ItemWcid;
+                    existing.CommodityId = snapshot.CommodityId ?? "";
+                    existing.TargetQty = clampedTarget;
+                    existing.RemainingQty = clampedRemaining;
+                    existing.RewardPyreals = clampedReward;
+                    existing.ClaimedByGuid = snapshot.ClaimedByGuid;
+                    existing.Status = snapshot.Status ?? "Open";
+                    existing.UpdatedUtc = safeUpdated;
+                }
+                context.SaveChanges();
+            }
+        }
     }
 }

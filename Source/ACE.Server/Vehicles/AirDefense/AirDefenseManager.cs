@@ -209,7 +209,10 @@ namespace ACE.Server.Vehicles.AirDefense
                 var standing = RadarIff.ResolveStanding(v, station);
                 var pilotGuid = v.Pilot;
                 var pilotPlayer = pilotGuid != 0 ? PlayerManager.GetOnlinePlayer(pilotGuid) : null;
-                uint? pilotMonarchId = pilotPlayer?.MonarchId ?? pilotPlayer?.Allegiance?.MonarchId;
+                var effPilotMonarch = pilotPlayer != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(pilotPlayer) : 0u;
+                if (effPilotMonarch == 0 && v.OwnerMonarchId != 0)
+                    effPilotMonarch = v.OwnerMonarchId;
+                uint? pilotMonarchId = effPilotMonarch != 0 ? effPilotMonarch : null;
 
                 var targetPos = new Vector3((float)v.State.X, (float)v.State.Y, (float)v.State.Z);
                 var targetVel = v.WorldVelocity();

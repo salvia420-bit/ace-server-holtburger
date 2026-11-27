@@ -122,5 +122,11 @@ namespace ACE.Server.Network.GameEvent
         VehicleContainerState                  = 0x090E,
         VehicleTrailerState                    = 0x090F,
         VehiclePalletJackState                 = 0x0910,
+        EconomyTownState                       = 0x0911,
+        EconomySiegeEvent                      = 0x0912,
+        IndustrySurveyResult                   = 0x0913,
+        IndustryFacilityState                  = 0x0914,
+        LogisticsConvoyState                   = 0x0915,
+        EconomyMonarchOrderState               = 0x0916,
     }
 }

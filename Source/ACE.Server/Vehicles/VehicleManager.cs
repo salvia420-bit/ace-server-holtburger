@@ -80,7 +80,19 @@ namespace ACE.Server.Vehicles
         public static double HighBandAgl => PropertyManager.GetDouble("vehicle_high_band_agl", 0.0).Item;
         const double DerelictHighDespawnSeconds = 30.0;
         /// <summary>First-sight radius for seated pilots (M3; 112.5 = ACE's own). Landmarks only beyond 112.5 m.</summary>
-        public static float SightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_sight_radius", 112.5).Item);
+        public static float SightRadius => SafeGetSightProperty("vehicle_sight_radius", 112.5);
+
+        private static float SafeGetSightProperty(string key, double fallback)
+        {
+            try
+            {
+                return (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble(key, fallback).Item);
+            }
+            catch
+            {
+                return (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, fallback);
+            }
+        }
 
         /// <summary>Body placement bounds: landblocks 1..253 (the edge rows cannot load their adjacents).</summary>
         public const double BodyEdgeMin = 192.0 + 1.0, BodyEdgeMax = 254.0 * 192.0 - 1.0;
@@ -98,7 +110,7 @@ namespace ACE.Server.Vehicles
         public static double ClampBodyY(double gy) => ClampBodyY(gy, gy >= Vehicle.DericostYOffset);
 
         /// <summary>vehicle_observer_sight_radius (default 0 = off): the first-sight radius of a capable client on foot.</summary>
-        public static float ObserverSightRadius => (float)Math.Max(Physics.Common.ObjectMaint.InitialClamp_Dist, PropertyManager.GetDouble("vehicle_observer_sight_radius", 0.0).Item);
+        public static float ObserverSightRadius => SafeGetSightProperty("vehicle_observer_sight_radius", 0.0);
 
         /// <summary>The on-foot sight radius for this player: the observer radius for a capable (observe) session, else ACE's.</summary>
         public static float OnFootSightRadius(Player player) =>
@@ -156,7 +168,7 @@ namespace ACE.Server.Vehicles
             return p;
         }
 
-        static bool HasCap(Session session, uint cap) => session != null && (session.VehicleCapabilities & cap) != 0;
+        public static bool HasCap(Session session, uint cap) => session != null && (session.VehicleCapabilities & cap) != 0;
 
         // ================================================================ tick
 
@@ -222,7 +234,7 @@ namespace ACE.Server.Vehicles
 
             foreach (var v in vehicles.Values)
             {
-                if (v.IsDestroyed || v.PhysicsObj == null)
+                if (v.IsDestroyed || (v.PhysicsObj == null && !v.IsAutonomousLogistics))
                 {
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, v.IsDestroyed ? "world object destroyed" : "physics object gone"));
                     continue;
@@ -245,7 +257,7 @@ namespace ACE.Server.Vehicles
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "crashed"));
                 else if (v.State.Mode == VehicleMode.Derelict && IsDerelictHigh(v))
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "derelict high"));
-                else if (v.IsParked && v.IsEmpty && (DateTime.UtcNow - v.EmptySinceUtc).TotalMinutes >= IdleParkedDespawnMinutes)
+                else if (!v.IsAutonomousLogistics && v.IsParked && v.IsEmpty && (DateTime.UtcNow - v.EmptySinceUtc).TotalMinutes >= IdleParkedDespawnMinutes)
                     (despawn ??= new List<(Vehicle, string)>()).Add((v, "idle parked"));
             }
 
@@ -451,6 +463,11 @@ namespace ACE.Server.Vehicles
                         buttons = 0;
                     }
                 }
+                else if (v.AutonomousGroundInput.HasValue)
+                {
+                    gu = v.AutonomousGroundInput.Value;
+                    buttons = 0;
+                }
                 else
                 {
                     // Driver exit auto-brake
@@ -546,6 +563,40 @@ namespace ACE.Server.Vehicles
                     v.TrailerPitch = (float)v.TrailerState.Pitch;
                     v.TrailerFlags = trailer.ComputeTrailerFlags();
                 }
+            }
+            else if (v.Profile.Locomotion == VehicleLocomotion.Marine)
+            {
+                MarineInput mu;
+                if (pilot != null)
+                {
+                    var frame = v.Input.Next(out substituted);
+                    mu = MarineInput.FromFrame(frame);
+                    buttons = frame.Buttons;
+                    if ((DateTime.UtcNow - v.Input.LastReceivedUtc).TotalSeconds > InputTimeoutSeconds)
+                    {
+                        mu.Throttle = 0.0;
+                        mu.TargetRudderRad = 0.0;
+                        mu.BowThruster = 0.0;
+                        mu.SternThruster = 0.0;
+                        buttons = 0;
+                    }
+                }
+                else if (v.AutonomousMarineInput.HasValue)
+                {
+                    mu = v.AutonomousMarineInput.Value;
+                    buttons = 0;
+                }
+                else
+                {
+                    mu = default;
+                    buttons = 0;
+                }
+                v.LastStepSubstituted = substituted;
+                if (substituted && v.Input.Started) v.Costs.Corrections++;
+
+                MarineModel.Step(ref v.MarineState, in mu, v.MarineParams, VehicleTerrain.GetTerrainCodeAt, Dt);
+                v.State = v.MarineState.ToFlightState();
+                v.SyncBay06ReeferPower();
             }
             else
             {
@@ -665,7 +716,13 @@ namespace ACE.Server.Vehicles
         static void MoveWorldObject(Vehicle v, Position pos)
         {
             var prevLb = v.Location.Landblock;
-            if (pos.Landblock != prevLb)
+            bool inOceanCorridor = v.State.Y >= LandblockManager.OceanCorridorYMin && v.State.Y < LandblockManager.OceanCorridorYMax;
+            if (v.PhysicsObj == null)
+            {
+                v.Location = pos;
+                return;
+            }
+            if (!inOceanCorridor && pos.Landblock != prevLb)
                 EnsureLoaded(pos, v);
             v.Location = pos;
             v.PhysicsObj.set_current_pos(new Physics.Common.Position(pos));
@@ -895,16 +952,80 @@ namespace ACE.Server.Vehicles
 
         static readonly List<Player> observerBuffer = new List<Player>();
 
+        internal static (double x, double y, double z) GetObserverGlobalPosition(Player p)
+        {
+            var seatedVeh = VehicleOf(p);
+            if (seatedVeh != null && !seatedVeh.IsDestroyed)
+                return (seatedVeh.State.X, seatedVeh.State.Y, seatedVeh.State.Z);
+            if (p?.Location != null)
+                return Vehicle.ToGlobal(p.Location);
+            return (0.0, 0.0, 0.0);
+        }
+
+        internal static void SyncOceanCorridorObservers(Vehicle v, double rangeM = 480.0)
+        {
+            if (v == null || v.IsDestroyed)
+                return;
+
+            bool isOceanOrDetached = v.PhysicsObj == null ||
+                (v.State.Y >= LandblockManager.OceanCorridorYMin && v.State.Y < LandblockManager.OceanCorridorYMax);
+            if (!isOceanOrDetached)
+                return;
+
+            double effectiveRange = Math.Max(rangeM, Math.Max(SightRadius, ObserverSightRadius));
+            double rangeSq = effectiveRange * effectiveRange;
+            double pruneSq = (effectiveRange + 50.0) * (effectiveRange + 50.0);
+
+            try
+            {
+                VehicleStateMsg msg = null;
+                foreach (var p in PlayerManager.GetAllOnline())
+                {
+                    if (p?.Session == null || p.Location == null || p.IsLoggingOut || VehicleOf(p) == v || !HasCap(p.Session, VehicleWire.CapObserve))
+                        continue;
+
+                    var (px, py, _) = GetObserverGlobalPosition(p);
+                    double dx = px - v.State.X;
+                    double dy = py - v.State.Y;
+                    double dSq = dx * dx + dy * dy;
+
+                    if (dSq <= rangeSq)
+                    {
+                        if (v.ProfileSentTo.Add(p.Guid.Full))
+                        {
+                            SendIntro(p, v);
+                        }
+                        else
+                        {
+                            msg ??= v.BuildStateMsg(false);
+                            SendTo(v, p.Session, msg);
+                        }
+                    }
+                    else if (dSq > pruneSq)
+                    {
+                        v.ProfileSentTo.Remove(p.Guid.Full);
+                    }
+                }
+            }
+            catch
+            {
+                // Headless unit test without initialized PlayerManager
+            }
+        }
+
         static void SendStates(Vehicle v, Player pilot, int steps)
         {
             v.PilotStateAcc += steps * PilotStateHz / SimHz;
             v.ObserverStateAcc += steps * ObserverStateHz / SimHz;
             v.UpdatePosAcc += steps * UpdatePositionHz / SimHz;
 
+            bool isOceanOrDetached = v.PhysicsObj == null ||
+                (v.State.Y >= LandblockManager.OceanCorridorYMin && v.State.Y < LandblockManager.OceanCorridorYMax);
+
             // the observers, gathered only on ticks that send to them (a reused buffer, no LINQ list per tick)
             var observers = observerBuffer;
             observers.Clear();
-            if (v.ObserverStateAcc >= 1.0 || retailChatThisTick)
+            if (!isOceanOrDetached && (v.ObserverStateAcc >= 1.0 || retailChatThisTick))
                 v.PhysicsObj?.ObjMaint?.CopyKnownPlayersTo(observers);
             RetailIndication(v, observers);
 
@@ -924,12 +1045,19 @@ namespace ACE.Server.Vehicles
             if (v.ObserverStateAcc >= 1.0)
             {
                 v.ObserverStateAcc = Math.Min(v.ObserverStateAcc - 1.0, 1.0);
-                VehicleStateMsg msg = null;
-                foreach (var p in observers)
+                if (isOceanOrDetached)
                 {
-                    if (VehicleOf(p) == v || !HasCap(p.Session, VehicleWire.CapObserve)) continue;
-                    msg ??= v.BuildStateMsg(false);
-                    SendTo(v, p.Session, msg);
+                    SyncOceanCorridorObservers(v);
+                }
+                else
+                {
+                    VehicleStateMsg msg = null;
+                    foreach (var p in observers)
+                    {
+                        if (VehicleOf(p) == v || !HasCap(p.Session, VehicleWire.CapObserve)) continue;
+                        msg ??= v.BuildStateMsg(false);
+                        SendTo(v, p.Session, msg);
+                    }
                 }
             }
 
@@ -1298,18 +1426,24 @@ namespace ACE.Server.Vehicles
 
                 if (oldSeat == 0 && targetSeat != 0)
                 {
-                    if (v.Profile.Locomotion == 2 && Math.Abs(v.State.Speed) < 0.05)
+                    if ((v.Profile.Locomotion == VehicleLocomotion.Ground || v.Profile.Locomotion == VehicleLocomotion.Marine) && Math.Abs(v.State.Speed) < 0.05)
                     {
                         v.State.Mode = VehicleMode.Parked;
-                        v.GroundState.Mode = VehicleMode.Parked;
+                        if (v.Profile.Locomotion == VehicleLocomotion.Ground)
+                            v.GroundState.Mode = VehicleMode.Parked;
+                        else
+                            v.MarineState.Mode = VehicleMode.Parked;
                     }
                 }
                 else if (targetSeat == 0)
                 {
-                    if (v.Profile.Locomotion == 2 && v.State.Mode == VehicleMode.Parked)
+                    if ((v.Profile.Locomotion == VehicleLocomotion.Ground || v.Profile.Locomotion == VehicleLocomotion.Marine) && v.State.Mode == VehicleMode.Parked)
                     {
                         v.State.Mode = VehicleMode.Driving;
-                        v.GroundState.Mode = VehicleMode.Driving;
+                        if (v.Profile.Locomotion == VehicleLocomotion.Ground)
+                            v.GroundState.Mode = VehicleMode.Driving;
+                        else
+                            v.MarineState.Mode = VehicleMode.Driving;
                     }
                 }
 
@@ -1326,7 +1460,9 @@ namespace ACE.Server.Vehicles
                 Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.Busy);
                 return;
             }
-            var maxBoardDist = v.Profile.VehicleClass == 3 ? 16.0 : BoardDistance;
+            var maxBoardDist = v.Profile.VehicleClass == (byte)VehicleClass.ContainerShipFeeder
+                ? 42.0
+                : (v.Profile.VehicleClass == (byte)VehicleClass.HeavyTractor ? 16.0 : BoardDistance);
             if (player.Location.DistanceTo(v.Location) > maxBoardDist)
             { Refuse(session, msg.Vehicle, msg.Seat, VehicleRefusal.TooFar); return; }
 
@@ -1342,10 +1478,13 @@ namespace ACE.Server.Vehicles
             {
                 v.Input.Reset();
                 v.PilotStateAcc = 1.0;
-                if (v.Profile.Locomotion == 2 && v.State.Mode == VehicleMode.Parked)
+                if ((v.Profile.Locomotion == VehicleLocomotion.Ground || v.Profile.Locomotion == VehicleLocomotion.Marine) && v.State.Mode == VehicleMode.Parked)
                 {
                     v.State.Mode = VehicleMode.Driving;
-                    v.GroundState.Mode = VehicleMode.Driving;
+                    if (v.Profile.Locomotion == VehicleLocomotion.Ground)
+                        v.GroundState.Mode = VehicleMode.Driving;
+                    else
+                        v.MarineState.Mode = VehicleMode.Driving;
                 }
             }
 
@@ -1376,7 +1515,7 @@ namespace ACE.Server.Vehicles
                 return;
             if (msg.Mode == VehicleExit.ModeExit && !v.IsParked)
             {
-                if (v.Profile.Locomotion != 2)
+                if (v.Profile.Locomotion == VehicleLocomotion.Air)
                 {
                     if (v.State.Mode == VehicleMode.Landing)
                     {
@@ -2412,9 +2551,9 @@ namespace ACE.Server.Vehicles
             // Driver exit while moving
             if (s.seat == 0 && !v.IsParked && v.State.Mode != VehicleMode.Crashed && v.State.Mode != VehicleMode.Derelict)
             {
-                if (v.Profile.Locomotion == 2)
+                if (v.Profile.Locomotion == VehicleLocomotion.Ground || v.Profile.Locomotion == VehicleLocomotion.Marine)
                 {
-                    // Ground auto-handbrake coast-down: keep remaining passengers seated
+                    // Ground/Marine auto-coast-down: keep remaining passengers seated
                     // StepVehicle with pilot==null decelerates to Parked
                 }
                 else
@@ -2726,13 +2865,21 @@ namespace ACE.Server.Vehicles
                 guid = new ObjectGuid(0x75000000u | ((uint)new Random().Next(0x00010000, 0x000FFFFF)));
             }
             var v = new Vehicle(Vehicle.BuildWeenie(profile), guid, profile);
-            if (profile.Locomotion == 2)
+            if (profile.Locomotion == VehicleLocomotion.Ground)
             {
                 v.GroundState = new GroundState
                 {
                     X = gx, Y = gy, Z = gz, Heading = GroundModel.WrapHeading(heading), Mode = VehicleMode.Parked, GroundFlags = 1, SurfaceFamily = 0
                 };
                 v.State = v.GroundState.ToFlightState();
+            }
+            else if (profile.Locomotion == VehicleLocomotion.Marine)
+            {
+                v.MarineState = new MarineState
+                {
+                    X = gx, Y = gy, Z = 0.0, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Parked, WaterDepthM = MarineModel.FairwayDepthM, UkcM = MarineModel.FairwayDepthM - 3.80
+                };
+                v.State = v.MarineState.ToFlightState();
             }
             else
             {
@@ -2750,6 +2897,81 @@ namespace ACE.Server.Vehicles
             }
             vehicles[guid.Full] = v;
             log.Info($"[VEHICLE] {by.Name} spawned {profile.Key} 0x{guid.Full:X8} at {v.Location.ToLOCString()} (ceiling {profile.CeilingAgl:0} m AGL, climb {profile.ClimbMax:0.#} m/s)");
+            return v;
+        }
+
+        public static Vehicle SpawnAutonomous(VehicleProfile profile, double gx, double gy, double gz, double heading, out string error, uint ownerMonarchId = 0, string ownerMonarchName = "")
+        {
+            error = null;
+            if (!Enabled) { error = "vehicles_enabled is off"; return null; }
+            if (profile == null) { error = "vehicle profile required"; return null; }
+
+            ApplyEnvelopeOverrides(profile);
+            ObjectGuid guid;
+            try
+            {
+                guid = GuidManager.NewDynamicGuid();
+            }
+            catch (NullReferenceException)
+            {
+                guid = new ObjectGuid(0x75000000u | ((uint)new Random().Next(0x00010000, 0x000FFFFF)));
+            }
+
+            double safeZ = profile.Locomotion == VehicleLocomotion.Marine ? 0.0 : gz;
+            if (profile.Locomotion != VehicleLocomotion.Marine && !double.IsFinite(safeZ))
+            {
+                var sampled = VehicleTerrain.Ground(gx, gy);
+                safeZ = double.IsFinite(sampled) ? sampled : 0.0;
+            }
+
+            var v = new Vehicle(Vehicle.BuildWeenie(profile), guid, profile)
+            {
+                IsAutonomousLogistics = true,
+                OwnerMonarchId = ownerMonarchId,
+                OwnerMonarchName = ownerMonarchName ?? "",
+                SpawnedBy = ownerMonarchId,
+                VCap = SpeedCap,
+                EmptySinceUtc = DateTime.UtcNow,
+            };
+
+            if (profile.Locomotion == VehicleLocomotion.Ground)
+            {
+                v.GroundState = new GroundState
+                {
+                    X = gx, Y = gy, Z = safeZ, Heading = GroundModel.WrapHeading(heading), Mode = VehicleMode.Driving, GroundFlags = 0, SurfaceFamily = 0
+                };
+                v.State = v.GroundState.ToFlightState();
+            }
+            else if (profile.Locomotion == VehicleLocomotion.Marine)
+            {
+                v.MarineState = new MarineState
+                {
+                    X = gx, Y = gy, Z = 0.0, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Driving, WaterDepthM = MarineModel.FairwayDepthM, UkcM = MarineModel.FairwayDepthM - 3.80
+                };
+                v.State = v.MarineState.ToFlightState();
+            }
+            else
+            {
+                v.State = new FlightState { X = gx, Y = gy, Z = safeZ, Heading = FlightModel.WrapHeading(heading), Mode = VehicleMode.Flight };
+            }
+
+            v.Location = v.VehiclePosition();
+
+            // Ocean Corridor [48960, 68928) has no Dereth/Dericost landblocks: Vehicle.ToPosition clamps lbY to 254,
+            // so calling TryEnterWorld/LandblockManager.AddObject in live ACE would falsely attach the vessel to
+            // Dereth's north coast up to ~20 km south of its true MarineState.Y.
+            bool inOceanCorridor = gy >= LandblockManager.OceanCorridorYMin && gy < LandblockManager.OceanCorridorYMax;
+            if (!inOceanCorridor || Deployables.DeployableManager.EnterWorldOverrideForTesting != null)
+            {
+                if (!Deployables.DeployableManager.TryEnterWorld(v))
+                {
+                    try { GuidManager.RecycleDynamicGuid(guid); } catch (NullReferenceException) { }
+                    error = "EnterWorld failed (autonomous placement)";
+                    return null;
+                }
+            }
+
+            vehicles[guid.Full] = v;
             return v;
         }
 
@@ -2777,6 +2999,31 @@ namespace ACE.Server.Vehicles
             {
                 var also = PilotOf(v) ?? (v.SpawnedBy != 0 ? PlayerManager.GetOnlinePlayer(v.SpawnedBy) : null);
                 BroadcastEvent(v, VehicleEventKind.Despawn, 0, 0f, alsoTo: also);
+            }
+            else if (v.ProfileSentTo.Count > 0)
+            {
+                try
+                {
+                    var pos = v.VehiclePosition();
+                    var despawnMsg = new VehicleEventMsg
+                    {
+                        Vehicle = v.Guid.Full,
+                        Kind = (uint)VehicleEventKind.Despawn,
+                        Step = v.SimStep,
+                        Subject = 0,
+                        Cell = pos.Cell,
+                        Position = pos.Pos,
+                        Value = 0f,
+                    };
+                    foreach (var observerGuid in v.ProfileSentTo)
+                    {
+                        var obs = PlayerManager.GetOnlinePlayer(observerGuid);
+                        if (obs?.Session != null && HasCap(obs.Session, VehicleWire.CapObserve))
+                            SendTo(v, obs.Session, despawnMsg);
+                    }
+                }
+                catch { }
+                v.ProfileSentTo.Clear();
             }
             log.Info($"[VEHICLE] despawn {v.Name} 0x{v.Guid.Full:X8} ({why})");
             if (v.DeployedRadar != null && !v.DeployedRadar.IsDestroyed)

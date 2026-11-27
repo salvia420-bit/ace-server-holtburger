@@ -221,5 +221,7 @@ namespace ACE.Entity.Enum.Properties
         PCAPRecordeOmegaX              = 8016,
         PCAPRecordeOmegaY              = 8017,
         PCAPRecordeOmegaZ              = 8018,
+        FreshnessRemainingSec          = 9001,
+        FreshnessLifetimeSec           = 9002,
     }
 }

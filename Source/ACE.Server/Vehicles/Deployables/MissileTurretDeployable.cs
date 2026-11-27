@@ -35,10 +35,13 @@ namespace ACE.Server.Vehicles.Deployables
             FuelRemaining = FuelRemaining,
             EnergyStoredJoules = EnergyStoredJoules,
             ReloadTimerS = ReloadTimerS,
+            OriginLandblockId = OriginLandblockId,
         };
 
         public override void RestoreCargoState(PalletCargoState state)
         {
+            if (state.OriginLandblockId != 0)
+                OriginLandblockId = state.OriginLandblockId;
             if (!state.HasState) return;
             AmmoRemaining = Math.Min(MaxAmmo, state.AmmoRemaining);
             ReloadTimerS = Math.Max(0.0f, state.ReloadTimerS);
@@ -118,6 +121,7 @@ namespace ACE.Server.Vehicles.Deployables
             base.Tick(elapsedSeconds);
             if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
             if (!IsPowered) return;
+            if (Economy.SiegeManager.IsTurretBrownedOut(this)) return;
 
             if (ReloadTimerS > 0.0f)
             {
@@ -129,8 +133,8 @@ namespace ACE.Server.Vehicles.Deployables
                 }
             }
 
-            // Autonomous cueing via AirDefenseRegistry
-            var hostile = AirDefenseRegistry.FindNearestHostile(GlobalPosition, 32187.0f);
+            // Autonomous cueing via AirDefenseRegistry (filtered by owner/town RadarIff policy)
+            var hostile = Economy.SiegeManager.FindNearestHostileForTurret(this, 32187.0f);
             if (hostile.HasValue)
             {
                 AdvanceRise((float)elapsedSeconds);

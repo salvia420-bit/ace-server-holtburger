@@ -116,6 +116,7 @@ namespace ACE.Server.WorldObjects
             InitializeHeartbeats();
 
             CreationTimestamp = (int)Time.GetUnixTime();
+            Economy.PerishableDecay.EnsureInitialized(this);
             Vehicles.WorldTickMonitor.NoteBaseCtor(wT0, wT1, wT2, System.Diagnostics.Stopwatch.GetTimestamp());
         }
 

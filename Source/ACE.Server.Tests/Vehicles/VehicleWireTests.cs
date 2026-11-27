@@ -45,6 +45,7 @@ namespace ACE.Server.Tests.Vehicles
             doc.RootElement.GetProperty("fixtures").EnumerateArray().First(f => f.GetProperty("name").GetString() == name);
 
         static uint U(JsonElement o, string k) => o.GetProperty(k).GetUInt32();
+        static ulong UL(JsonElement o, string k) => o.GetProperty(k).GetUInt64();
         static float F(JsonElement o, string k) => (float)o.GetProperty(k).GetDouble();
         static Vector3 V3(JsonElement o, string k)
         {
@@ -385,6 +386,162 @@ namespace ACE.Server.Tests.Vehicles
                         CarriedWcid = U(f, "CarriedWcid"),
                         OwnerGuid = U(f, "OwnerGuid"),
                     };
+                case "Economy_TownState":
+                    return new EconomyTownStateMsg
+                    {
+                        TownId = U(f, "TownId"),
+                        ControlState = (byte)U(f, "ControlState"),
+                        OwnerMonarchId = U(f, "OwnerMonarchId"),
+                        AttackerMonarchId = U(f, "AttackerMonarchId"),
+                        Flags = (byte)U(f, "Flags"),
+                        Reserved = (ushort)U(f, "Reserved"),
+                        AnchorLandblock = U(f, "AnchorLandblock"),
+                        HoldElapsedSec = U(f, "HoldElapsedSec"),
+                        SupplyMeterSec = U(f, "SupplyMeterSec"),
+                        StarvingSec = U(f, "StarvingSec"),
+                        TreasuryPyreals = UL(f, "TreasuryPyreals"),
+                        EscrowPyreals = UL(f, "EscrowPyreals"),
+                        TariffBuyMul = F(f, "TariffBuyMul"),
+                        TariffSellMul = F(f, "TariffSellMul"),
+                    };
+                case "Economy_SiegeAction":
+                    return new EconomySiegeAction
+                    {
+                        TownId = U(f, "TownId"),
+                        BeaconGuid = U(f, "BeaconGuid"),
+                        Action = (byte)U(f, "Action"),
+                        Flags = (byte)U(f, "Flags"),
+                        Reserved = (ushort)U(f, "Reserved"),
+                        SupplyPoints = U(f, "SupplyPoints"),
+                        OriginLandblock = U(f, "OriginLandblock"),
+                    };
+                case "Economy_SiegeEvent":
+                    return new EconomySiegeEventMsg
+                    {
+                        TownId = U(f, "TownId"),
+                        Kind = (byte)U(f, "Kind"),
+                        ControlState = (byte)U(f, "ControlState"),
+                        Reserved = (ushort)U(f, "Reserved"),
+                        OwnerMonarchId = U(f, "OwnerMonarchId"),
+                        AttackerMonarchId = U(f, "AttackerMonarchId"),
+                        HoldElapsedSec = U(f, "HoldElapsedSec"),
+                        SupplyMeterSec = U(f, "SupplyMeterSec"),
+                        StarvingSec = U(f, "StarvingSec"),
+                        TreasurySpoils = UL(f, "TreasurySpoils"),
+                    };
+                case "Industry_Prospecting":
+                    return new IndustryProspecting
+                    {
+                        ToolGuid = U(f, "ToolGuid"),
+                        ToolKind = U(f, "ToolKind"),
+                        Mode = (byte)U(f, "Mode"),
+                        Reserved0 = (byte)U(f, "Reserved0"),
+                        Reserved1 = (ushort)U(f, "Reserved1"),
+                        Cell = U(f, "Cell"),
+                        Position = V3(f, "Position"),
+                    };
+                case "Industry_SurveyResult":
+                    return new IndustrySurveyResultMsg
+                    {
+                        DepositId = UL(f, "DepositId"),
+                        LandblockId = U(f, "LandblockId"),
+                        ToolKind = U(f, "ToolKind"),
+                        Flags = (byte)U(f, "Flags"),
+                        TerrainCode = (byte)U(f, "TerrainCode"),
+                        ResourceKind = (byte)U(f, "ResourceKind"),
+                        Reserved = (byte)U(f, "Reserved"),
+                        DepthM = F(f, "DepthM"),
+                        GradeBps = U(f, "GradeBps"),
+                        ApiGravity = F(f, "ApiGravity"),
+                        SulfurBps = U(f, "SulfurBps"),
+                        RemainingTonnes = F(f, "RemainingTonnes"),
+                    };
+                case "Industry_FacilityAction":
+                    return new IndustryFacilityAction
+                    {
+                        FacilityGuid = U(f, "FacilityGuid"),
+                        Action = (byte)U(f, "Action"),
+                        Reserved0 = (byte)U(f, "Reserved0"),
+                        Reserved1 = (ushort)U(f, "Reserved1"),
+                        RecipeId = U(f, "RecipeId"),
+                        Param = U(f, "Param"),
+                    };
+                case "Industry_FacilityState":
+                    return new IndustryFacilityStateMsg
+                    {
+                        FacilityGuid = U(f, "FacilityGuid"),
+                        Kind = U(f, "Kind"),
+                        TownId = U(f, "TownId"),
+                        DepositId = UL(f, "DepositId"),
+                        OwnerMonarchId = U(f, "OwnerMonarchId"),
+                        Status = (byte)U(f, "Status"),
+                        OnlineFlags = (byte)U(f, "OnlineFlags"),
+                        Reserved = (ushort)U(f, "Reserved"),
+                        PowerWatts = F(f, "PowerWatts"),
+                        BufferJoules = F(f, "BufferJoules"),
+                        ProgressPct = F(f, "ProgressPct"),
+                        RecipeId = U(f, "RecipeId"),
+                    };
+                case "Logistics_ConvoyOrder":
+                    return new LogisticsConvoyOrder
+                    {
+                        ConvoyId = UL(f, "ConvoyId"),
+                        Action = (byte)U(f, "Action"),
+                        VehicleClass = (byte)U(f, "VehicleClass"),
+                        Flags = (ushort)U(f, "Flags"),
+                        OriginTownId = U(f, "OriginTownId"),
+                        DestTownId = U(f, "DestTownId"),
+                        ContainerKind = U(f, "ContainerKind"),
+                        CommodityId = U(f, "CommodityId"),
+                    };
+                case "Logistics_ConvoyState":
+                    return new LogisticsConvoyStateMsg
+                    {
+                        ConvoyId = UL(f, "ConvoyId"),
+                        OwnerMonarchId = U(f, "OwnerMonarchId"),
+                        VehicleGuid = U(f, "VehicleGuid"),
+                        VehicleClass = (byte)U(f, "VehicleClass"),
+                        LodState = (byte)U(f, "LodState"),
+                        Status = (byte)U(f, "Status"),
+                        Reserved = (byte)U(f, "Reserved"),
+                        OriginTownId = U(f, "OriginTownId"),
+                        DestTownId = U(f, "DestTownId"),
+                        OriginLandblock = U(f, "OriginLandblock"),
+                        SplineSM = F(f, "SplineSM"),
+                        FuelLiters = F(f, "FuelLiters"),
+                        Cell = U(f, "Cell"),
+                        Position = V3(f, "Position"),
+                        Heading = F(f, "Heading"),
+                    };
+                case "Economy_MonarchOrder":
+                    return new EconomyMonarchOrder
+                    {
+                        OrderId = UL(f, "OrderId"),
+                        TownId = U(f, "TownId"),
+                        Action = (byte)U(f, "Action"),
+                        OrderType = (byte)U(f, "OrderType"),
+                        Flags = (ushort)U(f, "Flags"),
+                        TargetGuid = U(f, "TargetGuid"),
+                        ItemWcid = U(f, "ItemWcid"),
+                        Quantity = U(f, "Quantity"),
+                        RewardPyreals = UL(f, "RewardPyreals"),
+                        ParamF32 = F(f, "ParamF32"),
+                    };
+                case "Economy_MonarchOrderState":
+                    return new EconomyMonarchOrderStateMsg
+                    {
+                        OrderId = UL(f, "OrderId"),
+                        MonarchId = U(f, "MonarchId"),
+                        TownId = U(f, "TownId"),
+                        OrderType = (byte)U(f, "OrderType"),
+                        Status = (byte)U(f, "Status"),
+                        Flags = (ushort)U(f, "Flags"),
+                        ClaimedByGuid = U(f, "ClaimedByGuid"),
+                        ItemWcid = U(f, "ItemWcid"),
+                        Quantity = U(f, "Quantity"),
+                        RewardPyreals = UL(f, "RewardPyreals"),
+                        ValueF32 = F(f, "ValueF32"),
+                    };
                 default:
                     throw new InvalidOperationException(message);
             }
@@ -667,6 +824,140 @@ namespace ACE.Server.Tests.Vehicles
                     Assert.AreEqual((byte)U(f, "Reserved"), pjs.Reserved, $"{name}: Reserved");
                     Assert.AreEqual(U(f, "CarriedWcid"), pjs.CarriedWcid, $"{name}: CarriedWcid");
                     Assert.AreEqual(U(f, "OwnerGuid"), pjs.OwnerGuid, $"{name}: OwnerGuid");
+                    break;
+                case EconomyTownStateMsg ts:
+                    Assert.AreEqual(U(f, "TownId"), ts.TownId, $"{name}: TownId");
+                    Assert.AreEqual((byte)U(f, "ControlState"), ts.ControlState, $"{name}: ControlState");
+                    Assert.AreEqual(U(f, "OwnerMonarchId"), ts.OwnerMonarchId, $"{name}: OwnerMonarchId");
+                    Assert.AreEqual(U(f, "AttackerMonarchId"), ts.AttackerMonarchId, $"{name}: AttackerMonarchId");
+                    Assert.AreEqual((byte)U(f, "Flags"), ts.Flags, $"{name}: Flags");
+                    Assert.AreEqual((ushort)U(f, "Reserved"), ts.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(U(f, "AnchorLandblock"), ts.AnchorLandblock, $"{name}: AnchorLandblock");
+                    Assert.AreEqual(U(f, "HoldElapsedSec"), ts.HoldElapsedSec, $"{name}: HoldElapsedSec");
+                    Assert.AreEqual(U(f, "SupplyMeterSec"), ts.SupplyMeterSec, $"{name}: SupplyMeterSec");
+                    Assert.AreEqual(U(f, "StarvingSec"), ts.StarvingSec, $"{name}: StarvingSec");
+                    Assert.AreEqual(UL(f, "TreasuryPyreals"), ts.TreasuryPyreals, $"{name}: TreasuryPyreals");
+                    Assert.AreEqual(UL(f, "EscrowPyreals"), ts.EscrowPyreals, $"{name}: EscrowPyreals");
+                    Assert.AreEqual(F(f, "TariffBuyMul"), ts.TariffBuyMul, 0.001f, $"{name}: TariffBuyMul");
+                    Assert.AreEqual(F(f, "TariffSellMul"), ts.TariffSellMul, 0.001f, $"{name}: TariffSellMul");
+                    break;
+                case EconomySiegeAction esa:
+                    Assert.AreEqual(U(f, "TownId"), esa.TownId, $"{name}: TownId");
+                    Assert.AreEqual(U(f, "BeaconGuid"), esa.BeaconGuid, $"{name}: BeaconGuid");
+                    Assert.AreEqual((byte)U(f, "Action"), esa.Action, $"{name}: Action");
+                    Assert.AreEqual((byte)U(f, "Flags"), esa.Flags, $"{name}: Flags");
+                    Assert.AreEqual((ushort)U(f, "Reserved"), esa.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(U(f, "SupplyPoints"), esa.SupplyPoints, $"{name}: SupplyPoints");
+                    Assert.AreEqual(U(f, "OriginLandblock"), esa.OriginLandblock, $"{name}: OriginLandblock");
+                    break;
+                case EconomySiegeEventMsg se:
+                    Assert.AreEqual(U(f, "TownId"), se.TownId, $"{name}: TownId");
+                    Assert.AreEqual((byte)U(f, "Kind"), se.Kind, $"{name}: Kind");
+                    Assert.AreEqual((byte)U(f, "ControlState"), se.ControlState, $"{name}: ControlState");
+                    Assert.AreEqual((ushort)U(f, "Reserved"), se.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(U(f, "OwnerMonarchId"), se.OwnerMonarchId, $"{name}: OwnerMonarchId");
+                    Assert.AreEqual(U(f, "AttackerMonarchId"), se.AttackerMonarchId, $"{name}: AttackerMonarchId");
+                    Assert.AreEqual(U(f, "HoldElapsedSec"), se.HoldElapsedSec, $"{name}: HoldElapsedSec");
+                    Assert.AreEqual(U(f, "SupplyMeterSec"), se.SupplyMeterSec, $"{name}: SupplyMeterSec");
+                    Assert.AreEqual(U(f, "StarvingSec"), se.StarvingSec, $"{name}: StarvingSec");
+                    Assert.AreEqual(UL(f, "TreasurySpoils"), se.TreasurySpoils, $"{name}: TreasurySpoils");
+                    break;
+                case IndustryProspecting ip:
+                    Assert.AreEqual(U(f, "ToolGuid"), ip.ToolGuid, $"{name}: ToolGuid");
+                    Assert.AreEqual(U(f, "ToolKind"), ip.ToolKind, $"{name}: ToolKind");
+                    Assert.AreEqual((byte)U(f, "Mode"), ip.Mode, $"{name}: Mode");
+                    Assert.AreEqual((byte)U(f, "Reserved0"), ip.Reserved0, $"{name}: Reserved0");
+                    Assert.AreEqual((ushort)U(f, "Reserved1"), ip.Reserved1, $"{name}: Reserved1");
+                    Assert.AreEqual(U(f, "Cell"), ip.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Position"), ip.Position, $"{name}: Position");
+                    break;
+                case IndustrySurveyResultMsg sr:
+                    Assert.AreEqual(UL(f, "DepositId"), sr.DepositId, $"{name}: DepositId");
+                    Assert.AreEqual(U(f, "LandblockId"), sr.LandblockId, $"{name}: LandblockId");
+                    Assert.AreEqual(U(f, "ToolKind"), sr.ToolKind, $"{name}: ToolKind");
+                    Assert.AreEqual((byte)U(f, "Flags"), sr.Flags, $"{name}: Flags");
+                    Assert.AreEqual((byte)U(f, "TerrainCode"), sr.TerrainCode, $"{name}: TerrainCode");
+                    Assert.AreEqual((byte)U(f, "ResourceKind"), sr.ResourceKind, $"{name}: ResourceKind");
+                    Assert.AreEqual((byte)U(f, "Reserved"), sr.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(F(f, "DepthM"), sr.DepthM, 0.001f, $"{name}: DepthM");
+                    Assert.AreEqual(U(f, "GradeBps"), sr.GradeBps, $"{name}: GradeBps");
+                    Assert.AreEqual(F(f, "ApiGravity"), sr.ApiGravity, 0.001f, $"{name}: ApiGravity");
+                    Assert.AreEqual(U(f, "SulfurBps"), sr.SulfurBps, $"{name}: SulfurBps");
+                    Assert.AreEqual(F(f, "RemainingTonnes"), sr.RemainingTonnes, 0.001f, $"{name}: RemainingTonnes");
+                    break;
+                case IndustryFacilityAction fa:
+                    Assert.AreEqual(U(f, "FacilityGuid"), fa.FacilityGuid, $"{name}: FacilityGuid");
+                    Assert.AreEqual((byte)U(f, "Action"), fa.Action, $"{name}: Action");
+                    Assert.AreEqual((byte)U(f, "Reserved0"), fa.Reserved0, $"{name}: Reserved0");
+                    Assert.AreEqual((ushort)U(f, "Reserved1"), fa.Reserved1, $"{name}: Reserved1");
+                    Assert.AreEqual(U(f, "RecipeId"), fa.RecipeId, $"{name}: RecipeId");
+                    Assert.AreEqual(U(f, "Param"), fa.Param, $"{name}: Param");
+                    break;
+                case IndustryFacilityStateMsg fs:
+                    Assert.AreEqual(U(f, "FacilityGuid"), fs.FacilityGuid, $"{name}: FacilityGuid");
+                    Assert.AreEqual(U(f, "Kind"), fs.Kind, $"{name}: Kind");
+                    Assert.AreEqual(U(f, "TownId"), fs.TownId, $"{name}: TownId");
+                    Assert.AreEqual(UL(f, "DepositId"), fs.DepositId, $"{name}: DepositId");
+                    Assert.AreEqual(U(f, "OwnerMonarchId"), fs.OwnerMonarchId, $"{name}: OwnerMonarchId");
+                    Assert.AreEqual((byte)U(f, "Status"), fs.Status, $"{name}: Status");
+                    Assert.AreEqual((byte)U(f, "OnlineFlags"), fs.OnlineFlags, $"{name}: OnlineFlags");
+                    Assert.AreEqual((ushort)U(f, "Reserved"), fs.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(F(f, "PowerWatts"), fs.PowerWatts, 0.001f, $"{name}: PowerWatts");
+                    Assert.AreEqual(F(f, "BufferJoules"), fs.BufferJoules, 0.001f, $"{name}: BufferJoules");
+                    Assert.AreEqual(F(f, "ProgressPct"), fs.ProgressPct, 0.001f, $"{name}: ProgressPct");
+                    Assert.AreEqual(U(f, "RecipeId"), fs.RecipeId, $"{name}: RecipeId");
+                    break;
+                case LogisticsConvoyOrder co:
+                    Assert.AreEqual(UL(f, "ConvoyId"), co.ConvoyId, $"{name}: ConvoyId");
+                    Assert.AreEqual((byte)U(f, "Action"), co.Action, $"{name}: Action");
+                    Assert.AreEqual((byte)U(f, "VehicleClass"), co.VehicleClass, $"{name}: VehicleClass");
+                    Assert.AreEqual((ushort)U(f, "Flags"), co.Flags, $"{name}: Flags");
+                    Assert.AreEqual(U(f, "OriginTownId"), co.OriginTownId, $"{name}: OriginTownId");
+                    Assert.AreEqual(U(f, "DestTownId"), co.DestTownId, $"{name}: DestTownId");
+                    Assert.AreEqual(U(f, "ContainerKind"), co.ContainerKind, $"{name}: ContainerKind");
+                    Assert.AreEqual(U(f, "CommodityId"), co.CommodityId, $"{name}: CommodityId");
+                    break;
+                case LogisticsConvoyStateMsg cs:
+                    Assert.AreEqual(UL(f, "ConvoyId"), cs.ConvoyId, $"{name}: ConvoyId");
+                    Assert.AreEqual(U(f, "OwnerMonarchId"), cs.OwnerMonarchId, $"{name}: OwnerMonarchId");
+                    Assert.AreEqual(U(f, "VehicleGuid"), cs.VehicleGuid, $"{name}: VehicleGuid");
+                    Assert.AreEqual((byte)U(f, "VehicleClass"), cs.VehicleClass, $"{name}: VehicleClass");
+                    Assert.AreEqual((byte)U(f, "LodState"), cs.LodState, $"{name}: LodState");
+                    Assert.AreEqual((byte)U(f, "Status"), cs.Status, $"{name}: Status");
+                    Assert.AreEqual((byte)U(f, "Reserved"), cs.Reserved, $"{name}: Reserved");
+                    Assert.AreEqual(U(f, "OriginTownId"), cs.OriginTownId, $"{name}: OriginTownId");
+                    Assert.AreEqual(U(f, "DestTownId"), cs.DestTownId, $"{name}: DestTownId");
+                    Assert.AreEqual(U(f, "OriginLandblock"), cs.OriginLandblock, $"{name}: OriginLandblock");
+                    Assert.AreEqual(F(f, "SplineSM"), cs.SplineSM, 0.001f, $"{name}: SplineSM");
+                    Assert.AreEqual(F(f, "FuelLiters"), cs.FuelLiters, 0.001f, $"{name}: FuelLiters");
+                    Assert.AreEqual(U(f, "Cell"), cs.Cell, $"{name}: Cell");
+                    Assert.AreEqual(V3(f, "Position"), cs.Position, $"{name}: Position");
+                    Assert.AreEqual(F(f, "Heading"), cs.Heading, 0.001f, $"{name}: Heading");
+                    break;
+                case EconomyMonarchOrder mo:
+                    Assert.AreEqual(UL(f, "OrderId"), mo.OrderId, $"{name}: OrderId");
+                    Assert.AreEqual(U(f, "TownId"), mo.TownId, $"{name}: TownId");
+                    Assert.AreEqual((byte)U(f, "Action"), mo.Action, $"{name}: Action");
+                    Assert.AreEqual((byte)U(f, "OrderType"), mo.OrderType, $"{name}: OrderType");
+                    Assert.AreEqual((ushort)U(f, "Flags"), mo.Flags, $"{name}: Flags");
+                    Assert.AreEqual(U(f, "TargetGuid"), mo.TargetGuid, $"{name}: TargetGuid");
+                    Assert.AreEqual(U(f, "ItemWcid"), mo.ItemWcid, $"{name}: ItemWcid");
+                    Assert.AreEqual(U(f, "Quantity"), mo.Quantity, $"{name}: Quantity");
+                    Assert.AreEqual(UL(f, "RewardPyreals"), mo.RewardPyreals, $"{name}: RewardPyreals");
+                    Assert.AreEqual(F(f, "ParamF32"), mo.ParamF32, 0.001f, $"{name}: ParamF32");
+                    break;
+                case EconomyMonarchOrderStateMsg mos:
+                    Assert.AreEqual(UL(f, "OrderId"), mos.OrderId, $"{name}: OrderId");
+                    Assert.AreEqual(U(f, "MonarchId"), mos.MonarchId, $"{name}: MonarchId");
+                    Assert.AreEqual(U(f, "TownId"), mos.TownId, $"{name}: TownId");
+                    Assert.AreEqual((byte)U(f, "OrderType"), mos.OrderType, $"{name}: OrderType");
+                    Assert.AreEqual((byte)U(f, "Status"), mos.Status, $"{name}: Status");
+                    Assert.AreEqual((ushort)U(f, "Flags"), mos.Flags, $"{name}: Flags");
+                    Assert.AreEqual(U(f, "ClaimedByGuid"), mos.ClaimedByGuid, $"{name}: ClaimedByGuid");
+                    Assert.AreEqual(U(f, "ItemWcid"), mos.ItemWcid, $"{name}: ItemWcid");
+                    Assert.AreEqual(U(f, "Quantity"), mos.Quantity, $"{name}: Quantity");
+                    Assert.AreEqual(UL(f, "RewardPyreals"), mos.RewardPyreals, $"{name}: RewardPyreals");
+                    Assert.AreEqual(F(f, "ValueF32"), mos.ValueF32, 0.001f, $"{name}: ValueF32");
                     break;
             }
         }
@@ -1192,9 +1483,9 @@ namespace ACE.Server.Tests.Vehicles
         [TestMethod]
         public void Hbv1V7FieldsAndEnums()
         {
+            Assert.IsTrue(VehicleWire.Version >= VehicleWire.V7, nameof(VehicleWire.Version));
             foreach (var (expected, actual, label) in new (uint, uint, string)[]
             {
-                (7u, VehicleWire.Version, nameof(VehicleWire.Version)),
                 (7u, VehicleWire.V7, nameof(VehicleWire.V7)),
                 (0x0910u, VehicleWire.OpPalletJackAction, nameof(VehicleWire.OpPalletJackAction)),
                 (0x0910u, VehicleWire.OpPalletJackState, nameof(VehicleWire.OpPalletJackState)),
@@ -1293,42 +1584,43 @@ namespace ACE.Server.Tests.Vehicles
         public void Hbv1V8FutureVersionExtraBytes()
         {
             var fx = Fixture("future_version_extra_bytes");
+            Assert.AreEqual(9u, fx.GetProperty("version").GetUInt32());
             var bytes = Hex(fx.GetProperty("hex").GetString());
             var s = (VehicleStateMsg)Read("S2C", VehicleWire.OpState, bytes);
             Assert.IsNotNull(s);
             Assert.AreEqual(fx.GetProperty("repack_hex").GetString(), Hex(VehicleWire.Pack(s)));
 
-            // Synthetic v8 VehicleTrailerAction with 4 trailing bytes
+            // Synthetic v9 VehicleTrailerAction with 4 trailing bytes
             var taBytes = Hex(Fixture("vehicle_trailer_action").GetProperty("hex").GetString());
-            var taV8 = taBytes.Concat(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }).ToArray();
-            BitConverter.GetBytes((ushort)8).CopyTo(taV8, 4);
-            var ta = (VehicleTrailerAction)Read("C2S", VehicleWire.OpTrailerAction, taV8);
+            var taV9 = taBytes.Concat(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }).ToArray();
+            BitConverter.GetBytes((ushort)9).CopyTo(taV9, 4);
+            var ta = (VehicleTrailerAction)Read("C2S", VehicleWire.OpTrailerAction, taV9);
             Assert.IsNotNull(ta);
             Assert.AreEqual(1342177500u, ta.TrailerGuid);
             Assert.AreEqual(taBytes.Length, VehicleWire.Pack(ta).Length);
 
-            // Synthetic v8 VehicleTrailerStateMsg with 4 trailing bytes
+            // Synthetic v9 VehicleTrailerStateMsg with 4 trailing bytes
             var tsBytes = Hex(Fixture("vehicle_trailer_state_sidelifter").GetProperty("hex").GetString());
-            var tsV8 = tsBytes.Concat(new byte[] { 0xCA, 0xFE, 0xBA, 0xBE }).ToArray();
-            BitConverter.GetBytes((ushort)8).CopyTo(tsV8, 4);
-            var ts = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, tsV8);
+            var tsV9 = tsBytes.Concat(new byte[] { 0xCA, 0xFE, 0xBA, 0xBE }).ToArray();
+            BitConverter.GetBytes((ushort)9).CopyTo(tsV9, 4);
+            var ts = (VehicleTrailerStateMsg)Read("S2C", VehicleWire.OpTrailerState, tsV9);
             Assert.IsNotNull(ts);
             Assert.AreEqual(1342177501u, ts.TrailerGuid);
             Assert.AreEqual(tsBytes.Length, VehicleWire.Pack(ts).Length);
 
-            // Synthetic v8 VehiclePalletJackAction & VehiclePalletJackStateMsg with 4 trailing bytes
+            // Synthetic v9 VehiclePalletJackAction & VehiclePalletJackStateMsg with 4 trailing bytes
             var pjaBytes = Hex(Fixture("vehicle_pallet_jack_action").GetProperty("hex").GetString());
-            var pjaV8 = pjaBytes.Concat(new byte[] { 0x11, 0x22, 0x33, 0x44 }).ToArray();
-            BitConverter.GetBytes((ushort)8).CopyTo(pjaV8, 4);
-            var pja = (VehiclePalletJackAction)Read("C2S", VehicleWire.OpPalletJackAction, pjaV8);
+            var pjaV9 = pjaBytes.Concat(new byte[] { 0x11, 0x22, 0x33, 0x44 }).ToArray();
+            BitConverter.GetBytes((ushort)9).CopyTo(pjaV9, 4);
+            var pja = (VehiclePalletJackAction)Read("C2S", VehicleWire.OpPalletJackAction, pjaV9);
             Assert.IsNotNull(pja);
             Assert.AreEqual(1342177600u, pja.PalletJackGuid);
             Assert.AreEqual(pjaBytes.Length, VehicleWire.Pack(pja).Length);
 
             var pjsBytes = Hex(Fixture("vehicle_pallet_jack_state").GetProperty("hex").GetString());
-            var pjsV8 = pjsBytes.Concat(new byte[] { 0xAA, 0xBB, 0xCC, 0xDD }).ToArray();
-            BitConverter.GetBytes((ushort)8).CopyTo(pjsV8, 4);
-            var pjs = (VehiclePalletJackStateMsg)Read("S2C", VehicleWire.OpPalletJackState, pjsV8);
+            var pjsV9 = pjsBytes.Concat(new byte[] { 0xAA, 0xBB, 0xCC, 0xDD }).ToArray();
+            BitConverter.GetBytes((ushort)9).CopyTo(pjsV9, 4);
+            var pjs = (VehiclePalletJackStateMsg)Read("S2C", VehicleWire.OpPalletJackState, pjsV9);
             Assert.IsNotNull(pjs);
             Assert.AreEqual(1342177600u, pjs.PalletJackGuid);
             Assert.AreEqual(pjsBytes.Length, VehicleWire.Pack(pjs).Length);
@@ -1417,6 +1709,77 @@ namespace ACE.Server.Tests.Vehicles
                 ulong inner = (uint)(214614067u * gx + 1813693831u);
                 uint v8 = (uint)(gy * (uint)inner) - 1109124029u * gx - 1369149221u;
                 return v8 * 2.3283064e-10 >= 0.5;
+            }
+        }
+
+        [TestMethod]
+        public void Hbv1V8FieldsAndEnums()
+        {
+            foreach (var (expected, actual, label) in new (uint, uint, string)[]
+            {
+                (8u, VehicleWire.Version, nameof(VehicleWire.Version)),
+                (8u, VehicleWire.V8, nameof(VehicleWire.V8)),
+                (3u, VehicleLocomotion.Marine, nameof(VehicleLocomotion.Marine)),
+                (3u, VehicleWire.VehicleLocomotion.Marine, nameof(VehicleWire.VehicleLocomotion.Marine)),
+                (0u, (byte)VehicleClass.Legacy, nameof(VehicleClass.Legacy)),
+                (4u, (byte)VehicleClass.ContainerShipFeeder, nameof(VehicleClass.ContainerShipFeeder)),
+                (23u, (uint)DeployableKind.StsGantryCrane, nameof(DeployableKind.StsGantryCrane)),
+                (29u, (uint)DeployableKind.MarineFender, nameof(DeployableKind.MarineFender)),
+                (30u, (uint)DeployableKind.IsoReefer20, nameof(DeployableKind.IsoReefer20)),
+                (37u, (uint)DeployableKind.IsoFlatRack40, nameof(DeployableKind.IsoFlatRack40)),
+                (38u, (uint)DeployableKind.GprScanner, nameof(DeployableKind.GprScanner)),
+                (43u, (uint)DeployableKind.BoreholeMiner, nameof(DeployableKind.BoreholeMiner)),
+                (54u, (uint)DeployableKind.IndustrialGenset150kW, nameof(DeployableKind.IndustrialGenset150kW)),
+                (55u, (uint)DeployableKind.IndustrialBess18MJ, nameof(DeployableKind.IndustrialBess18MJ)),
+                (59u, (uint)DeployableKind.TownMint, nameof(DeployableKind.TownMint)),
+                (60u, (uint)DeployableKind.TownWorkshop, nameof(DeployableKind.TownWorkshop)),
+                (61u, (uint)DeployableKind.PublicCommonsStarterHearth, nameof(DeployableKind.PublicCommonsStarterHearth)),
+            })
+                Assert.AreEqual(expected, actual, label);
+
+            var townBytes = Hex(Fixture("economy_town_state").GetProperty("hex").GetString());
+            Assert.AreEqual(64, townBytes.Length);
+            var ts = (EconomyTownStateMsg)Read("S2C", VehicleWire.OpEconomyTownState, townBytes);
+            Assert.IsNotNull(ts);
+            Assert.AreEqual(5_000_000_123UL, ts.TreasuryPyreals);
+            Assert.AreEqual(4_294_967_300UL, ts.EscrowPyreals);
+
+            var moBytes = Hex(Fixture("economy_monarch_order_state").GetProperty("hex").GetString());
+            Assert.AreEqual(52, moBytes.Length);
+            var mo = (EconomyMonarchOrderStateMsg)Read("S2C", VehicleWire.OpEconomyMonarchOrderState, moBytes);
+            Assert.IsNotNull(mo);
+            Assert.AreEqual(8_800_000_001UL, mo.OrderId);
+            Assert.AreEqual(6_000_000_000UL, mo.RewardPyreals);
+        }
+
+        [TestMethod]
+        public void Hbv1TruncatedV8Rejected()
+        {
+            foreach (var (name, dir, op) in new[] {
+                ("economy_town_state", "S2C", VehicleWire.OpEconomyTownState),
+                ("economy_siege_action", "C2S", VehicleWire.OpEconomySiegeAction),
+                ("economy_siege_event", "S2C", VehicleWire.OpEconomySiegeEvent),
+                ("industry_prospecting", "C2S", VehicleWire.OpIndustryProspecting),
+                ("industry_survey_result", "S2C", VehicleWire.OpIndustrySurveyResult),
+                ("industry_facility_action", "C2S", VehicleWire.OpIndustryFacilityAction),
+                ("industry_facility_state", "S2C", VehicleWire.OpIndustryFacilityState),
+                ("logistics_convoy_order", "C2S", VehicleWire.OpLogisticsConvoyOrder),
+                ("logistics_convoy_state", "S2C", VehicleWire.OpLogisticsConvoyState),
+                ("economy_monarch_order", "C2S", VehicleWire.OpEconomyMonarchOrder),
+                ("economy_monarch_order_state", "S2C", VehicleWire.OpEconomyMonarchOrderState) })
+            {
+                var bytes = Hex(Fixture(name).GetProperty("hex").GetString());
+                foreach (var cut in new[] { bytes.Length - 1, bytes.Length - 4, 8, 4, 0 })
+                    Assert.IsNull(Read(dir, op, bytes.Take(cut).ToArray()), $"{name} cut {cut}");
+
+                var badTag = (byte[])bytes.Clone();
+                badTag[0] = 0x00;
+                Assert.IsNull(Read(dir, op, badTag), $"{name} bad tag");
+
+                var verZero = (byte[])bytes.Clone();
+                verZero[4] = 0x00;
+                verZero[5] = 0x00;
+                Assert.IsNull(Read(dir, op, verZero), $"{name} ver 0");
             }
         }
     }

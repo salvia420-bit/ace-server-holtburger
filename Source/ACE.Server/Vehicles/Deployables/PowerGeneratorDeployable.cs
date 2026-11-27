@@ -29,10 +29,13 @@ namespace ACE.Server.Vehicles.Deployables
             FuelRemaining = (float)FuelSecondsRemaining,
             EnergyStoredJoules = EnergyStoredJoules,
             ReloadTimerS = 0f,
+            OriginLandblockId = OriginLandblockId,
         };
 
         public override void RestoreCargoState(PalletCargoState state)
         {
+            if (state.OriginLandblockId != 0)
+                OriginLandblockId = state.OriginLandblockId;
             if (!state.HasState) return;
             FuelSecondsRemaining = Math.Max(0.0, state.FuelRemaining);
         }

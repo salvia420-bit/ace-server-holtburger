@@ -11,6 +11,7 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
+using ACE.Server.Economy;
 using ACE.Server.Entity;
 using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
@@ -3415,11 +3416,71 @@ namespace ACE.Server.WorldObjects
             }
 
             var acceptAll = target.AiAcceptEverything && !item.IsStickyAttunedOrContainsStickyAttuned;
+            var hasEmote = target.HasGiveOrRefuseEmoteForItem(item, out var emoteResult);
+            var isDynamicBountyTurnIn = TownEconomyManager.Enabled && !acceptAll &&
+                TownEconomyManager.IsProcurementDeskNpc(target) &&
+                TownEconomyManager.HasActiveProcurementBounty(target, item.WeenieClassId);
 
-            if (target.HasGiveOrRefuseEmoteForItem(item, out var emoteResult) || acceptAll)
+            if (hasEmote || acceptAll || isDynamicBountyTurnIn)
             {
-                if (acceptAll || (emoteResult.Category == EmoteCategory.Give && target.AllowGive))
+                if (acceptAll || isDynamicBountyTurnIn || (emoteResult.Category == EmoteCategory.Give && target.AllowGive))
                 {
+                    if (TownEconomyManager.Enabled && !acceptAll &&
+                        (isDynamicBountyTurnIn || (emoteResult != null && TownEconomyManager.IsRepeatableCoinEmote(emoteResult, out _, out _))))
+                    {
+                        if (!TownEconomyManager.CanHandleTrophyTurnIn(target, item, out var precheckFeedback))
+                        {
+                            if (Session != null)
+                            {
+                                Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, precheckFeedback));
+                                Session.Network.EnqueueSend(new GameMessageSystemChat(precheckFeedback, ChatMessageType.Broadcast));
+                                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                            }
+                            return;
+                        }
+
+                        if (RemoveItemForGive(item, itemFoundInContainer, itemWasEquipped, itemRootOwner, 1, out WorldObject turnedInItem))
+                        {
+                            if (TownEconomyManager.TryHandleTrophyTurnInForPlayer(target, turnedInItem, Guid.Full, out var payoutPyreals, out var feedback, turnedInCount: 1))
+                            {
+                                if (item == turnedInItem && Session != null)
+                                    Session.Network.EnqueueSend(new GameEventItemServerSaysContainId(Session, item, target));
+
+                                if (payoutPyreals > 0)
+                                {
+                                    var stacks = CreatePayoutCoinStacks((int)Math.Min(int.MaxValue, payoutPyreals));
+                                    foreach (var coinStack in stacks)
+                                    {
+                                        if (!TryCreateInInventoryWithNetworking(coinStack))
+                                            coinStack.Destroy();
+                                    }
+                                }
+
+                                Session?.Network.EnqueueSend(new GameMessageSystemChat(feedback, ChatMessageType.Broadcast));
+                                target.EnqueueBroadcast(new GameMessageSound(target.Guid, Sound.ReceiveItem));
+                                turnedInItem.Destroy();
+                            }
+                            else
+                            {
+                                // Concurrent race consumed bounty/till between pre-check and removal; return the 1 removed item to player
+                                if (!TryCreateInInventoryWithNetworking(turnedInItem))
+                                    turnedInItem.Destroy();
+
+                                if (Session != null)
+                                {
+                                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, feedback));
+                                    Session.Network.EnqueueSend(new GameMessageSystemChat(feedback, ChatMessageType.Broadcast));
+                                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            Session?.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                        }
+                        return;
+                    }
+
                     // for NPCs that accept items with EmoteCategory.Give,
                     // if stacked item, only give 1, ignoring amount indicated, unless they are AiAcceptEverything in which case, take full amount indicated
                     if (RemoveItemForGive(item, itemFoundInContainer, itemWasEquipped, itemRootOwner, acceptAll ? amount : 1, out WorldObject itemToGive))

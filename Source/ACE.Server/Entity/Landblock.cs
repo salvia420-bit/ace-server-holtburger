@@ -237,6 +237,7 @@ namespace ACE.Server.Entity
             {
                 CreateWorldObjectsCompleted = true;
                 PhysicsLandblock.SortObjects();
+                actionQueue.EnqueueAction(new ActionEventDelegate(() => Economy.SiegeManager.OnLandblockLoaded(this)));
                 return;
             }
 
@@ -245,6 +246,8 @@ namespace ACE.Server.Entity
             SpawnDynamicShardObjects();
 
             SpawnEncounters();
+
+            actionQueue.EnqueueAction(new ActionEventDelegate(() => Economy.SiegeManager.OnLandblockLoaded(this)));
         }
 
         /// <summary>holtburger vehicles fork: 0 = normal, 1 = deferred (nothing created), 2 = resumed.</summary>
@@ -1508,6 +1511,9 @@ namespace ACE.Server.Entity
 
         private void AddWorldObjectToBiotasSaveCollection(WorldObject wo, Collection<(Biota biota, ReaderWriterLockSlim rwLock)> biotas)
         {
+            if (wo.IsExcludedFromBiotaPersistence)
+                return;
+
             if (wo.ChangesDetected)
             {
                 wo.SaveBiotaToDatabase(false);

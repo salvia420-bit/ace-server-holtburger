@@ -311,8 +311,16 @@ namespace ACE.Server
             log.Info("Initializing SocketManager...");
             SocketManager.Initialize();
 
+            log.Info("Initializing TownEconomyManager...");
+            Economy.TownEconomyManager.Initialize();
+            Economy.GeologyService.Initialize();
+            try { Economy.LogisticsNavGraph.LoadDefault(); } catch (Exception ex) { log.Warn($"LogisticsNavGraph.LoadDefault deferred: {ex.Message}"); }
+            Economy.LogisticsEngine.Initialize();
+
             log.Info("Initializing WorldManager...");
             WorldManager.Initialize();
+
+            Economy.AgentGatewayService.Initialize();
 
             log.Info("Initializing EventManager...");
             EventManager.Initialize();
@@ -355,6 +363,7 @@ namespace ACE.Server
                 if (!ServerManager.ShutdownInitiated)
                     log.Warn("Unsafe server shutdown detected! Data loss is possible!");
 
+                Economy.AgentGatewayService.Stop();
                 PropertyManager.StopUpdating();
                 DatabaseManager.Stop();
 

@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 
 using ACE.Database;
+using ACE.Entity.Enum;
 using ACE.Entity.Models;
+using ACE.Server.Economy;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Network.GameEvent.Events
@@ -10,7 +13,10 @@ namespace ACE.Server.Network.GameEvent.Events
     {
         public GameEventApproachVendor(Session session, Vendor vendor, uint altCurrencySpent)
             : base(GameEventType.ApproachVendor, GameMessageGroup.UIQueue, session, 8192) // 5,376 is the average seen in retail pcaps, 15,272 is the max seen in retail pcaps
-        {        
+        {
+            var ecoEnabled = TownEconomyManager.Enabled;
+            var townId = ecoEnabled ? TownEconomyManager.ResolveTownId(vendor) : 0u;
+
             Writer.Write(vendor.Guid.Full);
 
             // the types of items vendor will purchase
@@ -20,8 +26,17 @@ namespace ACE.Server.Network.GameEvent.Events
 
             Writer.Write(Convert.ToUInt32(vendor.DealMagicalItems ?? false));
 
-            Writer.Write((float)vendor.BuyPrice);
-            Writer.Write((float)vendor.SellPrice);
+            if (ecoEnabled && townId > 0)
+            {
+                var (buyMul, sellMul) = TownEconomyManager.GetTariffs(townId);
+                Writer.Write((float)((vendor.BuyPrice ?? 1.0) * sellMul));
+                Writer.Write((float)((vendor.SellPrice ?? 1.0) * buyMul));
+            }
+            else
+            {
+                Writer.Write((float)vendor.BuyPrice);
+                Writer.Write((float)vendor.SellPrice);
+            }
 
             // the wcid of the alternate currency
             Writer.Write(vendor.AlternateCurrency ?? 0);
@@ -45,20 +60,54 @@ namespace ACE.Server.Network.GameEvent.Events
                 Writer.WriteString16L(string.Empty);
             }
 
-            var numItems = vendor.DefaultItemsForSale.Count + vendor.UniqueItemsForSale.Count;
-
-            Writer.Write(numItems);
-
-            vendor.forEachItem((obj) =>
+            if (ecoEnabled && townId > 0)
             {
-                int stackSize = obj.VendorShopCreateListStackSize ?? obj.StackSize ?? 1; // -1 = unlimited supply
+                var itemsToSend = new List<(WorldObject Obj, int Qty)>();
 
-                // packed value: (stackSize & 0xFFFFFF) | (pwdType << 24)
-                // pwdType: flag indicating whether the new or old PublicWeenieDesc is used; -1 = PublicWeenieDesc, 1 = OldPublicWeenieDesc; -1 always used.
-                Writer.Write(stackSize & 0xFFFFFF | -1 << 24);
+                foreach (var obj in vendor.DefaultItemsForSale.Values)
+                {
+                    if (obj.WeenieType == WeenieType.Coin || obj.WeenieClassId == TownEconomyManager.PyrealWcid)
+                        continue;
 
-                obj.SerializeGameDataOnly(Writer);
-            });
+                    var avail = TownEconomyManager.GetAvailableVendorItemQuantity(townId, vendor.Guid.Full, obj);
+                    if (avail > 0)
+                        itemsToSend.Add((obj, Math.Min(avail, 0xFFFFFF)));
+                }
+
+                foreach (var obj in vendor.UniqueItemsForSale.Values)
+                {
+                    if (obj.WeenieType == WeenieType.Coin || obj.WeenieClassId == TownEconomyManager.PyrealWcid)
+                        continue;
+
+                    var qty = Math.Clamp(obj.StackSize ?? 1, 1, 0xFFFFFF);
+                    itemsToSend.Add((obj, qty));
+                }
+
+                Writer.Write(itemsToSend.Count);
+
+                foreach (var (obj, qty) in itemsToSend)
+                {
+                    Writer.Write(qty & 0xFFFFFF | -1 << 24);
+                    obj.SerializeGameDataOnly(Writer);
+                }
+            }
+            else
+            {
+                var numItems = vendor.DefaultItemsForSale.Count + vendor.UniqueItemsForSale.Count;
+
+                Writer.Write(numItems);
+
+                vendor.forEachItem((obj) =>
+                {
+                    int stackSize = obj.VendorShopCreateListStackSize ?? obj.StackSize ?? 1; // -1 = unlimited supply
+
+                    // packed value: (stackSize & 0xFFFFFF) | (pwdType << 24)
+                    // pwdType: flag indicating whether the new or old PublicWeenieDesc is used; -1 = PublicWeenieDesc, 1 = OldPublicWeenieDesc; -1 always used.
+                    Writer.Write(stackSize & 0xFFFFFF | -1 << 24);
+
+                    obj.SerializeGameDataOnly(Writer);
+                });
+            }
 
             Writer.Align();
         }

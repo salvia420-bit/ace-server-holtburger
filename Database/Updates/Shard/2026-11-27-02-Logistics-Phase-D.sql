@@ -1,0 +1,31 @@
+-- Phase D: Dual-LOD Logistics Convoy Persistence Table (MariaDB utf8mb4_general_ci)
+
+CREATE TABLE IF NOT EXISTS `logistics_convoy` (
+  `convoy_id` BIGINT UNSIGNED NOT NULL,
+  `owner_monarch_id` INT UNSIGNED NOT NULL,
+  `vehicle_guid` INT UNSIGNED NOT NULL DEFAULT 0,
+  `vehicle_kind` VARCHAR(32) NOT NULL DEFAULT 'Semi379',
+  `vehicle_class` TINYINT UNSIGNED NOT NULL DEFAULT 3,
+  `lod_state` VARCHAR(16) NOT NULL DEFAULT 'Macro',
+  `origin_town_id` INT UNSIGNED NOT NULL DEFAULT 0,
+  `dest_town_id` INT UNSIGNED NOT NULL DEFAULT 0,
+  `origin_port_id` INT UNSIGNED NOT NULL DEFAULT 0,
+  `dest_port_id` INT UNSIGNED NOT NULL DEFAULT 0,
+  `origin_landblock_id` INT UNSIGNED NOT NULL DEFAULT 0,
+  `container_kind` INT UNSIGNED NOT NULL DEFAULT 0,
+  `commodity_id` VARCHAR(64) NOT NULL DEFAULT '',
+  `commodity_qty` INT NOT NULL DEFAULT 0,
+  `spline_s_m` DOUBLE NOT NULL DEFAULT 0.0,
+  `fuel_liters` DOUBLE NOT NULL DEFAULT 0.0,
+  `world_x` DOUBLE NOT NULL DEFAULT 0.0,
+  `world_y` DOUBLE NOT NULL DEFAULT 0.0,
+  `world_z` DOUBLE NOT NULL DEFAULT 0.0,
+  `heading_rad` DOUBLE NOT NULL DEFAULT 0.0,
+  `status` VARCHAR(24) NOT NULL DEFAULT 'EnRoute',
+  `updated_utc` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`convoy_id`),
+  KEY `idx_lc_owner` (`owner_monarch_id`),
+  KEY `idx_lc_status` (`status`),
+  KEY `idx_lc_lod` (`lod_state`),
+  KEY `idx_lc_dest_town` (`dest_town_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

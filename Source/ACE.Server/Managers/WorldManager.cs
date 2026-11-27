@@ -432,6 +432,9 @@ namespace ACE.Server.Managers
             HouseManager.Tick();
             Vehicles.WorldTickMonitor.Mark(Vehicles.WorldTickMonitor.Phase.Houses);
 
+            Economy.SiegeManager.Tick();
+            Economy.LogisticsEngine.Tick();
+
             ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.UpdateGameWorld_Entire);
             ServerPerformanceMonitor.RegisterCumulativeEvents();
 

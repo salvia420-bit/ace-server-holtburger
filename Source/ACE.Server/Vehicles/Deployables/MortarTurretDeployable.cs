@@ -95,6 +95,7 @@ namespace ACE.Server.Vehicles.Deployables
             base.Tick(elapsedSeconds);
             if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0) return;
             if (!IsPowered) return;
+            if (Economy.SiegeManager.IsTurretBrownedOut(this)) return;
 
             if (_fireCooldownS > 0.0)
             {
@@ -102,15 +103,15 @@ namespace ACE.Server.Vehicles.Deployables
                 return;
             }
 
-            // Cueing from Ground Radar: find nearest powered ground radar in same grid or nearby
+            // Cueing from Ground Radar: find nearest powered ground radar matching owner/town IFF policy
             GroundRadarDeployable radar = null;
             if (Grid != null)
             {
-                radar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => r.IsPowered);
+                radar = Grid.Units.OfType<GroundRadarDeployable>().FirstOrDefault(r => r.IsPowered && Economy.SiegeManager.CanTurretUseGroundRadar(this, r));
             }
             if (radar == null)
             {
-                radar = DeployableManager.FindNearbyGlobal<GroundRadarDeployable>(GlobalPosition, 600.0f, includeInactive: false, r => r.IsPowered);
+                radar = DeployableManager.FindNearbyGlobal<GroundRadarDeployable>(GlobalPosition, 600.0f, includeInactive: false, r => r.IsPowered && Economy.SiegeManager.CanTurretUseGroundRadar(this, r));
             }
 
             if (radar != null && radar.FindNearestGroundContact(out var targetGuid, out var targetPos, out var targetVel, 500.0f))

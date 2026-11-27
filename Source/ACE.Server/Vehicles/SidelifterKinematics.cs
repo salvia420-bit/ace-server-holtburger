@@ -97,10 +97,28 @@ namespace ACE.Server.Vehicles
                 : 0.0;
 
         public static double ComputeCraneSpanY(DeployableKind kind) =>
-            kind == DeployableKind.IsoContainer20 ? CraneSpanY20ft : CraneSpanY40ft;
+            kind is DeployableKind.IsoContainer20 or DeployableKind.IsoReefer20 or DeployableKind.IsoTank20
+                or DeployableKind.IsoGasTank20 or DeployableKind.IsoDryBulk20 or DeployableKind.IsoOpenTop20
+                or DeployableKind.IsoFlatRack20
+                ? CraneSpanY20ft
+                : CraneSpanY40ft;
 
         public static double ComputeCraneSpanY(uint kindOrWcid) =>
-            (kindOrWcid == (uint)DeployableKind.IsoContainer20 || kindOrWcid == 4000020u || kindOrWcid == 20u)
+            (kindOrWcid == (uint)DeployableKind.IsoContainer20 ||
+             kindOrWcid == (uint)DeployableKind.IsoReefer20 ||
+             kindOrWcid == (uint)DeployableKind.IsoTank20 ||
+             kindOrWcid == (uint)DeployableKind.IsoGasTank20 ||
+             kindOrWcid == (uint)DeployableKind.IsoDryBulk20 ||
+             kindOrWcid == (uint)DeployableKind.IsoOpenTop20 ||
+             kindOrWcid == (uint)DeployableKind.IsoFlatRack20 ||
+             kindOrWcid == 4000020u ||
+             kindOrWcid == 4000060u ||
+             kindOrWcid == 4000062u ||
+             kindOrWcid == 4000063u ||
+             kindOrWcid == 4000064u ||
+             kindOrWcid == 4000065u ||
+             kindOrWcid == 4000066u ||
+             kindOrWcid == 20u)
                 ? CraneSpanY20ft
                 : CraneSpanY40ft;
 
@@ -109,7 +127,10 @@ namespace ACE.Server.Vehicles
             if (string.IsNullOrWhiteSpace(kind))
                 return CraneSpanY40ft;
             var s = kind.Trim().ToLowerInvariant();
-            if (s is "20" or "20ft" or "22g1" or "1cc" or "isocontainer20" or "4000020" or "10")
+            if (s is "20" or "20ft" or "22g1" or "1cc" or "isocontainer20" or "4000020" or "10"
+                or "22r1" or "22t1" or "22k2" or "22b0" or "22u1" or "22p1"
+                or "4000060" or "4000062" or "4000063" or "4000064" or "4000065" or "4000066"
+                or "30" or "32" or "33" or "34" or "35" or "36")
                 return CraneSpanY20ft;
             return CraneSpanY40ft;
         }

@@ -560,6 +560,50 @@ namespace ACE.Server.Vehicles
         /// <summary>The flight model's ground function: double in, double out (NaN = unknown).</summary>
         public static double Ground(double x, double y) => HeightAt((float)x, (float)y);
 
+        /// <summary>
+        /// Returns the 5-bit AC terrain type code (0..31; 20=deep water, 18/19=shallow water/river)
+        /// at global (worldX, worldY), or -1 if terrain grid data is unavailable.
+        /// </summary>
+        public static int GetTerrainCodeAt(double worldX, double worldY)
+        {
+            var wx = (float)worldX;
+            var wy = (float)worldY;
+            if (!float.IsFinite(wx) || !float.IsFinite(wy))
+                return -1;
+
+            uint continent = 0;
+            var localWy = wy;
+            if (wy >= (float)Vehicle.DericostYOffset)
+            {
+                continent = 1;
+                localWy = wy - (float)Vehicle.DericostYOffset;
+            }
+
+            var lbX = (int)MathF.Floor(wx / LbM);
+            var lbY = (int)MathF.Floor(localWy / LbM);
+            if (lbX < 0 || lbX >= 256 || lbY < 0 || lbY >= 256)
+                return -1;
+
+            var lbg = GetGrid(lbX, lbY, continent);
+            if (lbg?.Terrain == null || lbg.Terrain.Length < 81)
+                return -1;
+
+            var localX = wx - (float)lbX * LbM;
+            var localY = localWy - (float)lbY * LbM;
+            var cellX = Math.Clamp(localX / VertM, 0.0f, 8.0f);
+            var cellY = Math.Clamp(localY / VertM, 0.0f, 8.0f);
+            var cx0 = (int)MathF.Floor(cellX);
+            var cy0 = (int)MathF.Floor(cellY);
+            var cx1 = Math.Min(cx0 + 1, 8);
+            var cy1 = Math.Min(cy0 + 1, 8);
+            var fx = cellX - (float)cx0;
+            var fy = cellY - (float)cy0;
+            var nearCx = fx < 0.5f ? cx0 : cx1;
+            var nearCy = fy < 0.5f ? cy0 : cy1;
+            var nearT = lbg.Terrain[nearCx * 9 + nearCy];
+            return (nearT >> 2) & 0x1F;
+        }
+
         public const float EarthRadiusM = 6371000.0f;
         public const float DefaultRadarMastHeightM = 3.1f;
         public const float DefaultTargetBeaconHeightM = 1.2f;

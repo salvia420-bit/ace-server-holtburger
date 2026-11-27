@@ -12,6 +12,16 @@ namespace ACE.Server.Vehicles
     {
         public const uint Air = 1;
         public const uint Ground = 2;
+        public const uint Marine = 3;
+    }
+
+    public enum VehicleClass : byte
+    {
+        Legacy = 0,
+        Air = 1,
+        LightGround = 2,
+        HeavyTractor = 3,
+        ContainerShipFeeder = 4,
     }
 
     /// <summary>
@@ -33,7 +43,7 @@ namespace ACE.Server.Vehicles
     {
         public const uint Tag = 0x31564248;
         /// <summary>The version every writer here emits, and the newest one read in full.</summary>
-        public const ushort Version = 7;
+        public const ushort Version = 8;
         /// <summary>The first version carrying the v2 fields.</summary>
         public const ushort V2 = 2;
         /// <summary>The first version carrying the v3 fields.</summary>
@@ -46,6 +56,8 @@ namespace ACE.Server.Vehicles
         public const ushort V6 = 6;
         /// <summary>The first version carrying the v7 fields.</summary>
         public const ushort V7 = 7;
+        /// <summary>The first version carrying the v8 fields.</summary>
+        public const ushort V8 = 8;
 
         // capability bits (ClientCapabilities.Flags / CapabilitiesAck.Granted)
         public const uint CapObserve = 0x1;
@@ -61,6 +73,11 @@ namespace ACE.Server.Vehicles
         public const uint OpContainerAction = 0x090E;
         public const uint OpTrailerAction = 0x090F;
         public const uint OpPalletJackAction = 0x0910;
+        public const uint OpEconomySiegeAction = 0x0912;
+        public const uint OpIndustryProspecting = 0x0913;
+        public const uint OpIndustryFacilityAction = 0x0914;
+        public const uint OpLogisticsConvoyOrder = 0x0915;
+        public const uint OpEconomyMonarchOrder = 0x0916;
 
         // S2C game events
         public const uint OpCapabilitiesAck = 0x0900;
@@ -76,11 +93,18 @@ namespace ACE.Server.Vehicles
         public const uint OpContainerState = 0x090E;
         public const uint OpTrailerState = 0x090F;
         public const uint OpPalletJackState = 0x0910;
+        public const uint OpEconomyTownState = 0x0911;
+        public const uint OpEconomySiegeEvent = 0x0912;
+        public const uint OpIndustrySurveyResult = 0x0913;
+        public const uint OpIndustryFacilityState = 0x0914;
+        public const uint OpLogisticsConvoyState = 0x0915;
+        public const uint OpEconomyMonarchOrderState = 0x0916;
 
         public static class VehicleLocomotion
         {
             public const uint Air = 1;
             public const uint Ground = 2;
+            public const uint Marine = 3;
         }
 
         public static void WriteHeader(BinaryWriter w)
@@ -139,6 +163,11 @@ namespace ACE.Server.Vehicles
                     OpContainerAction => VehicleContainerAction.ReadBody(r, version),
                     OpTrailerAction => VehicleTrailerAction.ReadBody(r, version),
                     OpPalletJackAction => VehiclePalletJackAction.ReadBody(r, version),
+                    OpEconomySiegeAction => EconomySiegeAction.ReadBody(r, version),
+                    OpIndustryProspecting => IndustryProspecting.ReadBody(r, version),
+                    OpIndustryFacilityAction => IndustryFacilityAction.ReadBody(r, version),
+                    OpLogisticsConvoyOrder => LogisticsConvoyOrder.ReadBody(r, version),
+                    OpEconomyMonarchOrder => EconomyMonarchOrder.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -188,6 +217,12 @@ namespace ACE.Server.Vehicles
                     OpContainerState => VehicleContainerStateMsg.ReadBody(r, version),
                     OpTrailerState => VehicleTrailerStateMsg.ReadBody(r, version),
                     OpPalletJackState => VehiclePalletJackStateMsg.ReadBody(r, version),
+                    OpEconomyTownState => EconomyTownStateMsg.ReadBody(r, version),
+                    OpEconomySiegeEvent => EconomySiegeEventMsg.ReadBody(r, version),
+                    OpIndustrySurveyResult => IndustrySurveyResultMsg.ReadBody(r, version),
+                    OpIndustryFacilityState => IndustryFacilityStateMsg.ReadBody(r, version),
+                    OpLogisticsConvoyState => LogisticsConvoyStateMsg.ReadBody(r, version),
+                    OpEconomyMonarchOrderState => EconomyMonarchOrderStateMsg.ReadBody(r, version),
                     _ => null,
                 };
                 if (msg != null && version > Version)
@@ -1006,6 +1041,46 @@ namespace ACE.Server.Vehicles
         TrailerChassis40 = 14,
         TrailerSidelifter40 = 15,
         PalletJack = 16,
+        // 17..22 reserved (Automated Warehouse, immutable)
+        StsGantryCrane = 23,
+        RmgYardCrane = 24,
+        RtgYardCrane = 25,
+        TerminalTractorShuttle = 26,
+        ReeferRackBay = 27,
+        QuayBollard = 28,
+        MarineFender = 29,
+        IsoReefer20 = 30,
+        IsoReefer40HC = 31,
+        IsoTank20 = 32,
+        IsoGasTank20 = 33,
+        IsoDryBulk20 = 34,
+        IsoOpenTop20 = 35,
+        IsoFlatRack20 = 36,
+        IsoFlatRack40 = 37,
+        GprScanner = 38,
+        VibroseisSeismic = 39,
+        DiamondCoreDrill = 40,
+        MobileAssayLab = 41,
+        CoreSampleCrate = 42,
+        BoreholeMiner = 43,
+        JawCrusher = 44,
+        Concentrator = 45,
+        RotaryOilRig = 46,
+        PumpjackTree = 47,
+        ThreePhaseSeparator = 48,
+        AduRefinery = 49,
+        HdtVduDewaxer = 50,
+        PyroSmelter = 51,
+        ContactAcidWorks = 52,
+        BioProcessorTannery = 53,
+        IndustrialGenset150kW = 54,
+        IndustrialBess18MJ = 55,
+        TownControlNode = 56,
+        TownDepotApron = 57,
+        ForwardSiegeBeacon = 58,
+        TownMint = 59,
+        TownWorkshop = 60,
+        PublicCommonsStarterHearth = 61,
     }
 
     public enum TrailerActionKind : byte
@@ -1666,6 +1741,500 @@ namespace ACE.Server.Vehicles
             Reserved = r.ReadByte(),
             CarriedWcid = r.ReadUInt32(),
             OwnerGuid = r.ReadUInt32(),
+        };
+    }
+
+    // ------------------------------------------------------------------ v8 C2S
+
+    public sealed class EconomySiegeAction : VehicleC2S
+    {
+        public uint TownId;
+        public uint BeaconGuid;
+        public byte Action;
+        public byte Flags;
+        public ushort Reserved;
+        public uint SupplyPoints;
+        public uint OriginLandblock;
+
+        public override uint Opcode => VehicleWire.OpEconomySiegeAction;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(TownId);
+            w.Write(BeaconGuid);
+            w.Write(Action);
+            w.Write(Flags);
+            w.Write(Reserved);
+            w.Write(SupplyPoints);
+            w.Write(OriginLandblock);
+        }
+
+        internal static EconomySiegeAction ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new EconomySiegeAction
+        {
+            TownId = r.ReadUInt32(),
+            BeaconGuid = r.ReadUInt32(),
+            Action = r.ReadByte(),
+            Flags = r.ReadByte(),
+            Reserved = r.ReadUInt16(),
+            SupplyPoints = r.ReadUInt32(),
+            OriginLandblock = r.ReadUInt32(),
+        };
+    }
+
+    public sealed class IndustryProspecting : VehicleC2S
+    {
+        public uint ToolGuid;
+        public uint ToolKind;
+        public byte Mode;
+        public byte Reserved0;
+        public ushort Reserved1;
+        public uint Cell;
+        public Vector3 Position;
+
+        public override uint Opcode => VehicleWire.OpIndustryProspecting;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(ToolGuid);
+            w.Write(ToolKind);
+            w.Write(Mode);
+            w.Write(Reserved0);
+            w.Write(Reserved1);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+        }
+
+        internal static IndustryProspecting ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new IndustryProspecting
+        {
+            ToolGuid = r.ReadUInt32(),
+            ToolKind = r.ReadUInt32(),
+            Mode = r.ReadByte(),
+            Reserved0 = r.ReadByte(),
+            Reserved1 = r.ReadUInt16(),
+            Cell = r.ReadUInt32(),
+            Position = VehicleWire.ReadVec3(r),
+        };
+    }
+
+    public sealed class IndustryFacilityAction : VehicleC2S
+    {
+        public uint FacilityGuid;
+        public byte Action;
+        public byte Reserved0;
+        public ushort Reserved1;
+        public uint RecipeId;
+        public uint Param;
+
+        public override uint Opcode => VehicleWire.OpIndustryFacilityAction;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(FacilityGuid);
+            w.Write(Action);
+            w.Write(Reserved0);
+            w.Write(Reserved1);
+            w.Write(RecipeId);
+            w.Write(Param);
+        }
+
+        internal static IndustryFacilityAction ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new IndustryFacilityAction
+        {
+            FacilityGuid = r.ReadUInt32(),
+            Action = r.ReadByte(),
+            Reserved0 = r.ReadByte(),
+            Reserved1 = r.ReadUInt16(),
+            RecipeId = r.ReadUInt32(),
+            Param = r.ReadUInt32(),
+        };
+    }
+
+    public sealed class LogisticsConvoyOrder : VehicleC2S
+    {
+        public ulong ConvoyId;
+        public byte Action;
+        public byte VehicleClass;
+        public ushort Flags;
+        public uint OriginTownId;
+        public uint DestTownId;
+        public uint ContainerKind;
+        public uint CommodityId;
+
+        public override uint Opcode => VehicleWire.OpLogisticsConvoyOrder;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(ConvoyId);
+            w.Write(Action);
+            w.Write(VehicleClass);
+            w.Write(Flags);
+            w.Write(OriginTownId);
+            w.Write(DestTownId);
+            w.Write(ContainerKind);
+            w.Write(CommodityId);
+        }
+
+        internal static LogisticsConvoyOrder ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new LogisticsConvoyOrder
+        {
+            ConvoyId = r.ReadUInt64(),
+            Action = r.ReadByte(),
+            VehicleClass = r.ReadByte(),
+            Flags = r.ReadUInt16(),
+            OriginTownId = r.ReadUInt32(),
+            DestTownId = r.ReadUInt32(),
+            ContainerKind = r.ReadUInt32(),
+            CommodityId = r.ReadUInt32(),
+        };
+    }
+
+    public sealed class EconomyMonarchOrder : VehicleC2S
+    {
+        public ulong OrderId;
+        public uint TownId;
+        public byte Action;
+        public byte OrderType;
+        public ushort Flags;
+        public uint TargetGuid;
+        public uint ItemWcid;
+        public uint Quantity;
+        public ulong RewardPyreals;
+        public float ParamF32;
+
+        public override uint Opcode => VehicleWire.OpEconomyMonarchOrder;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(OrderId);
+            w.Write(TownId);
+            w.Write(Action);
+            w.Write(OrderType);
+            w.Write(Flags);
+            w.Write(TargetGuid);
+            w.Write(ItemWcid);
+            w.Write(Quantity);
+            w.Write(RewardPyreals);
+            w.Write(ParamF32);
+        }
+
+        internal static EconomyMonarchOrder ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new EconomyMonarchOrder
+        {
+            OrderId = r.ReadUInt64(),
+            TownId = r.ReadUInt32(),
+            Action = r.ReadByte(),
+            OrderType = r.ReadByte(),
+            Flags = r.ReadUInt16(),
+            TargetGuid = r.ReadUInt32(),
+            ItemWcid = r.ReadUInt32(),
+            Quantity = r.ReadUInt32(),
+            RewardPyreals = r.ReadUInt64(),
+            ParamF32 = r.ReadSingle(),
+        };
+    }
+
+    // ------------------------------------------------------------------ v8 S2C
+
+    public sealed class EconomyTownStateMsg : VehicleS2C
+    {
+        public uint TownId;
+        public byte ControlState;
+        public uint OwnerMonarchId;
+        public uint AttackerMonarchId;
+        public byte Flags;
+        public ushort Reserved;
+        public uint AnchorLandblock;
+        public uint HoldElapsedSec;
+        public uint SupplyMeterSec;
+        public uint StarvingSec;
+        public ulong TreasuryPyreals;
+        public ulong EscrowPyreals;
+        public float TariffBuyMul;
+        public float TariffSellMul;
+
+        public override uint Opcode => VehicleWire.OpEconomyTownState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(TownId);
+            w.Write(ControlState);
+            w.Write(OwnerMonarchId);
+            w.Write(AttackerMonarchId);
+            w.Write(Flags);
+            w.Write(Reserved);
+            w.Write(AnchorLandblock);
+            w.Write(HoldElapsedSec);
+            w.Write(SupplyMeterSec);
+            w.Write(StarvingSec);
+            w.Write(TreasuryPyreals);
+            w.Write(EscrowPyreals);
+            w.Write(TariffBuyMul);
+            w.Write(TariffSellMul);
+        }
+
+        internal static EconomyTownStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new EconomyTownStateMsg
+        {
+            TownId = r.ReadUInt32(),
+            ControlState = r.ReadByte(),
+            OwnerMonarchId = r.ReadUInt32(),
+            AttackerMonarchId = r.ReadUInt32(),
+            Flags = r.ReadByte(),
+            Reserved = r.ReadUInt16(),
+            AnchorLandblock = r.ReadUInt32(),
+            HoldElapsedSec = r.ReadUInt32(),
+            SupplyMeterSec = r.ReadUInt32(),
+            StarvingSec = r.ReadUInt32(),
+            TreasuryPyreals = r.ReadUInt64(),
+            EscrowPyreals = r.ReadUInt64(),
+            TariffBuyMul = r.ReadSingle(),
+            TariffSellMul = r.ReadSingle(),
+        };
+    }
+
+    public sealed class EconomySiegeEventMsg : VehicleS2C
+    {
+        public uint TownId;
+        public byte Kind;
+        public byte ControlState;
+        public ushort Reserved;
+        public uint OwnerMonarchId;
+        public uint AttackerMonarchId;
+        public uint HoldElapsedSec;
+        public uint SupplyMeterSec;
+        public uint StarvingSec;
+        public ulong TreasurySpoils;
+
+        public override uint Opcode => VehicleWire.OpEconomySiegeEvent;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(TownId);
+            w.Write(Kind);
+            w.Write(ControlState);
+            w.Write(Reserved);
+            w.Write(OwnerMonarchId);
+            w.Write(AttackerMonarchId);
+            w.Write(HoldElapsedSec);
+            w.Write(SupplyMeterSec);
+            w.Write(StarvingSec);
+            w.Write(TreasurySpoils);
+        }
+
+        internal static EconomySiegeEventMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new EconomySiegeEventMsg
+        {
+            TownId = r.ReadUInt32(),
+            Kind = r.ReadByte(),
+            ControlState = r.ReadByte(),
+            Reserved = r.ReadUInt16(),
+            OwnerMonarchId = r.ReadUInt32(),
+            AttackerMonarchId = r.ReadUInt32(),
+            HoldElapsedSec = r.ReadUInt32(),
+            SupplyMeterSec = r.ReadUInt32(),
+            StarvingSec = r.ReadUInt32(),
+            TreasurySpoils = r.ReadUInt64(),
+        };
+    }
+
+    public sealed class IndustrySurveyResultMsg : VehicleS2C
+    {
+        public ulong DepositId;
+        public uint LandblockId;
+        public uint ToolKind;
+        public byte Flags;
+        public byte TerrainCode;
+        public byte ResourceKind;
+        public byte Reserved;
+        public float DepthM;
+        public uint GradeBps;
+        public float ApiGravity;
+        public uint SulfurBps;
+        public float RemainingTonnes;
+
+        public override uint Opcode => VehicleWire.OpIndustrySurveyResult;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(DepositId);
+            w.Write(LandblockId);
+            w.Write(ToolKind);
+            w.Write(Flags);
+            w.Write(TerrainCode);
+            w.Write(ResourceKind);
+            w.Write(Reserved);
+            w.Write(DepthM);
+            w.Write(GradeBps);
+            w.Write(ApiGravity);
+            w.Write(SulfurBps);
+            w.Write(RemainingTonnes);
+        }
+
+        internal static IndustrySurveyResultMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new IndustrySurveyResultMsg
+        {
+            DepositId = r.ReadUInt64(),
+            LandblockId = r.ReadUInt32(),
+            ToolKind = r.ReadUInt32(),
+            Flags = r.ReadByte(),
+            TerrainCode = r.ReadByte(),
+            ResourceKind = r.ReadByte(),
+            Reserved = r.ReadByte(),
+            DepthM = r.ReadSingle(),
+            GradeBps = r.ReadUInt32(),
+            ApiGravity = r.ReadSingle(),
+            SulfurBps = r.ReadUInt32(),
+            RemainingTonnes = r.ReadSingle(),
+        };
+    }
+
+    public sealed class IndustryFacilityStateMsg : VehicleS2C
+    {
+        public uint FacilityGuid;
+        public uint Kind;
+        public uint TownId;
+        public ulong DepositId;
+        public uint OwnerMonarchId;
+        public byte Status;
+        public byte OnlineFlags;
+        public ushort Reserved;
+        public float PowerWatts;
+        public float BufferJoules;
+        public float ProgressPct;
+        public uint RecipeId;
+
+        public override uint Opcode => VehicleWire.OpIndustryFacilityState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(FacilityGuid);
+            w.Write(Kind);
+            w.Write(TownId);
+            w.Write(DepositId);
+            w.Write(OwnerMonarchId);
+            w.Write(Status);
+            w.Write(OnlineFlags);
+            w.Write(Reserved);
+            w.Write(PowerWatts);
+            w.Write(BufferJoules);
+            w.Write(ProgressPct);
+            w.Write(RecipeId);
+        }
+
+        internal static IndustryFacilityStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new IndustryFacilityStateMsg
+        {
+            FacilityGuid = r.ReadUInt32(),
+            Kind = r.ReadUInt32(),
+            TownId = r.ReadUInt32(),
+            DepositId = r.ReadUInt64(),
+            OwnerMonarchId = r.ReadUInt32(),
+            Status = r.ReadByte(),
+            OnlineFlags = r.ReadByte(),
+            Reserved = r.ReadUInt16(),
+            PowerWatts = r.ReadSingle(),
+            BufferJoules = r.ReadSingle(),
+            ProgressPct = r.ReadSingle(),
+            RecipeId = r.ReadUInt32(),
+        };
+    }
+
+    public sealed class LogisticsConvoyStateMsg : VehicleS2C
+    {
+        public ulong ConvoyId;
+        public uint OwnerMonarchId;
+        public uint VehicleGuid;
+        public byte VehicleClass;
+        public byte LodState;
+        public byte Status;
+        public byte Reserved;
+        public uint OriginTownId;
+        public uint DestTownId;
+        public uint OriginLandblock;
+        public float SplineSM;
+        public float FuelLiters;
+        public uint Cell;
+        public Vector3 Position;
+        public float Heading;
+
+        public override uint Opcode => VehicleWire.OpLogisticsConvoyState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(ConvoyId);
+            w.Write(OwnerMonarchId);
+            w.Write(VehicleGuid);
+            w.Write(VehicleClass);
+            w.Write(LodState);
+            w.Write(Status);
+            w.Write(Reserved);
+            w.Write(OriginTownId);
+            w.Write(DestTownId);
+            w.Write(OriginLandblock);
+            w.Write(SplineSM);
+            w.Write(FuelLiters);
+            w.Write(Cell);
+            VehicleWire.WriteVec3(w, Position);
+            w.Write(Heading);
+        }
+
+        internal static LogisticsConvoyStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new LogisticsConvoyStateMsg
+        {
+            ConvoyId = r.ReadUInt64(),
+            OwnerMonarchId = r.ReadUInt32(),
+            VehicleGuid = r.ReadUInt32(),
+            VehicleClass = r.ReadByte(),
+            LodState = r.ReadByte(),
+            Status = r.ReadByte(),
+            Reserved = r.ReadByte(),
+            OriginTownId = r.ReadUInt32(),
+            DestTownId = r.ReadUInt32(),
+            OriginLandblock = r.ReadUInt32(),
+            SplineSM = r.ReadSingle(),
+            FuelLiters = r.ReadSingle(),
+            Cell = r.ReadUInt32(),
+            Position = VehicleWire.ReadVec3(r),
+            Heading = r.ReadSingle(),
+        };
+    }
+
+    public sealed class EconomyMonarchOrderStateMsg : VehicleS2C
+    {
+        public ulong OrderId;
+        public uint MonarchId;
+        public uint TownId;
+        public byte OrderType;
+        public byte Status;
+        public ushort Flags;
+        public uint ClaimedByGuid;
+        public uint ItemWcid;
+        public uint Quantity;
+        public ulong RewardPyreals;
+        public float ValueF32;
+
+        public override uint Opcode => VehicleWire.OpEconomyMonarchOrderState;
+
+        protected override void WriteBody(BinaryWriter w)
+        {
+            w.Write(OrderId);
+            w.Write(MonarchId);
+            w.Write(TownId);
+            w.Write(OrderType);
+            w.Write(Status);
+            w.Write(Flags);
+            w.Write(ClaimedByGuid);
+            w.Write(ItemWcid);
+            w.Write(Quantity);
+            w.Write(RewardPyreals);
+            w.Write(ValueF32);
+        }
+
+        internal static EconomyMonarchOrderStateMsg ReadBody(BinaryReader r, ushort version = VehicleWire.Version) => new EconomyMonarchOrderStateMsg
+        {
+            OrderId = r.ReadUInt64(),
+            MonarchId = r.ReadUInt32(),
+            TownId = r.ReadUInt32(),
+            OrderType = r.ReadByte(),
+            Status = r.ReadByte(),
+            Flags = r.ReadUInt16(),
+            ClaimedByGuid = r.ReadUInt32(),
+            ItemWcid = r.ReadUInt32(),
+            Quantity = r.ReadUInt32(),
+            RewardPyreals = r.ReadUInt64(),
+            ValueF32 = r.ReadSingle(),
         };
     }
 }

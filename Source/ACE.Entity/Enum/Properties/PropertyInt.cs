@@ -650,6 +650,7 @@ namespace ACE.Entity.Enum.Properties
         VisualClothingPriority                   = 9013,
         SquelchGlobal                            = 9014,
         InventoryOrder                           = 9015,
+        OriginLandblockId                        = 9016,
     }
 
     public static class PropertyIntExtensions

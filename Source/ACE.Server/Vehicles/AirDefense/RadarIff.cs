@@ -60,16 +60,34 @@ namespace ACE.Server.Vehicles.AirDefense
             if (target == null || station == null)
                 return IffStanding.Hostile;
 
-            var policy = station.Policy;
+            var policy = station.EffectivePolicy;
             var pilotGuid = target.Pilot;
-            if (pilotGuid == 0)
-                return policy?.DefaultStanding ?? IffStanding.Hostile;
+            var effectiveMonarchId = station.EffectiveMonarchId;
+            var ownershipOverridden = station.IsOwnershipOverridden;
 
-            if (pilotGuid == station.DeployerPlayerGuid)
+            if (pilotGuid == 0)
+            {
+                bool hasName = !string.IsNullOrWhiteSpace(target.OwnerMonarchName);
+                if (target.OwnerMonarchId == 0 && !hasName)
+                    return policy?.DefaultStanding ?? IffStanding.Hostile;
+
+                return ResolveStanding(
+                    0u,
+                    target.OwnerMonarchId != 0 ? target.OwnerMonarchId : (uint?)null,
+                    hasName ? target.OwnerMonarchName : null,
+                    null,
+                    ownershipOverridden ? 0u : station.DeployerPlayerGuid,
+                    effectiveMonarchId != 0 ? effectiveMonarchId : null,
+                    ownershipOverridden ? null : (station.DeployerFellowshipId != 0 ? station.DeployerFellowshipId : null),
+                    policy);
+            }
+
+            if (!ownershipOverridden && pilotGuid == station.DeployerPlayerGuid)
                 return IffStanding.Friendly;
 
             var targetPlayer = PlayerManager.GetOnlinePlayer(pilotGuid);
-            uint? targetMonarchId = targetPlayer?.MonarchId ?? targetPlayer?.Allegiance?.MonarchId;
+            var effTargetMonarch = targetPlayer != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(targetPlayer) : 0u;
+            uint? targetMonarchId = effTargetMonarch != 0 ? effTargetMonarch : null;
             string targetMonarchName = targetPlayer?.Allegiance?.Monarch?.Player?.Name ?? targetPlayer?.Allegiance?.AllegianceName;
             uint? targetFellowshipId = targetPlayer?.Fellowship != null ? (uint?)targetPlayer.Fellowship.GetHashCode() : null;
 
@@ -78,9 +96,9 @@ namespace ACE.Server.Vehicles.AirDefense
                 targetMonarchId,
                 targetMonarchName,
                 targetFellowshipId,
-                station.DeployerPlayerGuid,
-                station.DeployerMonarchId != 0 ? station.DeployerMonarchId : null,
-                station.DeployerFellowshipId != 0 ? station.DeployerFellowshipId : null,
+                ownershipOverridden ? 0u : station.DeployerPlayerGuid,
+                effectiveMonarchId != 0 ? effectiveMonarchId : null,
+                ownershipOverridden ? null : (station.DeployerFellowshipId != 0 ? station.DeployerFellowshipId : null),
                 policy);
         }
 
@@ -90,12 +108,14 @@ namespace ACE.Server.Vehicles.AirDefense
         public static IffStanding ResolveStanding(Player targetPilot, Player deployer, GuildRadarPolicy policy = null)
         {
             var targetPilotGuid = targetPilot?.Guid.Full ?? 0;
-            var targetMonarchId = targetPilot?.MonarchId ?? targetPilot?.Allegiance?.MonarchId;
+            var effTargetMonarch = targetPilot != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(targetPilot) : 0u;
+            uint? targetMonarchId = effTargetMonarch != 0 ? effTargetMonarch : null;
             var targetMonarchName = targetPilot?.Allegiance?.Monarch?.Player?.Name ?? targetPilot?.Allegiance?.AllegianceName;
             var targetFellowshipId = targetPilot?.Fellowship != null ? (uint?)targetPilot.Fellowship.GetHashCode() : null;
 
             var deployerGuid = deployer?.Guid.Full ?? 0;
-            var deployerMonarchId = deployer?.MonarchId ?? deployer?.Allegiance?.MonarchId;
+            var effDeployerMonarch = deployer != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(deployer) : 0u;
+            uint? deployerMonarchId = effDeployerMonarch != 0 ? effDeployerMonarch : null;
             var deployerFellowshipId = deployer?.Fellowship != null ? (uint?)deployer.Fellowship.GetHashCode() : null;
 
             // Direct fellowship reference comparison if both players online
@@ -121,12 +141,12 @@ namespace ACE.Server.Vehicles.AirDefense
             uint? deployerFellowshipId,
             GuildRadarPolicy policy = null)
         {
-            // 0. Unpiloted vehicle -> DefaultStanding (Hostile)
-            if (targetPilotGuid == 0)
+            // 0. Unpiloted AND unowned vehicle -> DefaultStanding (Hostile)
+            if (targetPilotGuid == 0 && (!targetMonarchId.HasValue || targetMonarchId.Value == 0) && string.IsNullOrWhiteSpace(targetMonarchName))
                 return policy?.DefaultStanding ?? IffStanding.Hostile;
 
             // 1. Deployer self -> Friendly
-            if (targetPilotGuid == deployerGuid)
+            if (targetPilotGuid != 0 && targetPilotGuid == deployerGuid)
                 return IffStanding.Friendly;
 
             // 2. Same monarch -> Friendly

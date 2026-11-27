@@ -12,6 +12,7 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
+using ACE.Server.Economy;
 using ACE.Server.Entity;
 using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
@@ -380,6 +381,12 @@ namespace ACE.Server.WorldObjects.Managers
 
                     if (player != null && emote.WeenieClassId != null)
                     {
+                        if (TownEconomyManager.Enabled && string.IsNullOrEmpty(emoteSet?.Quest) && TownEconomyManager.IsCoinOrTradeNoteWcid(emote.WeenieClassId.Value))
+                        {
+                            log.Info($"[ECONOMY] Blocked unbacked repeatable EmoteType.Give coin/note WCID {emote.WeenieClassId.Value} from {WorldObject.Name} ({WorldObject.WeenieClassId}).");
+                            break;
+                        }
+
                         var motionChain = new ActionChain();
 
                         if (!WorldObject.DontTurnOrMoveWhenGiving && creature != null && targetCreature != null)

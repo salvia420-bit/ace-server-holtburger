@@ -11,6 +11,7 @@ namespace ACE.Server.Vehicles.Deployables
         public float FuelRemaining;
         public float EnergyStoredJoules;
         public float ReloadTimerS;
+        public uint OriginLandblockId;
     }
 
     public readonly struct PinwheelSlotDef
@@ -175,9 +176,15 @@ namespace ACE.Server.Vehicles.Deployables
             DeployableKind.IsoContainer40, 2.352, 12.032, 1.176, 6.016, 0.162, 20, 20);
         public static readonly ContainerInteriorSpec Spec40HC = new ContainerInteriorSpec(
             DeployableKind.IsoContainer40HC, 2.352, 12.032, 1.176, 6.016, 0.162, 20, 20);
+        public static readonly ContainerInteriorSpec SpecReefer20 = new ContainerInteriorSpec(
+            DeployableKind.IsoReefer20, 2.280, 5.420, 1.140, 2.710, 0.162, 8, 8);
+        public static readonly ContainerInteriorSpec SpecReefer40HC = new ContainerInteriorSpec(
+            DeployableKind.IsoReefer40HC, 2.280, 11.550, 1.140, 5.775, 0.162, 18, 18);
 
         public static readonly PinwheelSlotDef[] PinwheelSlots20 = BuildSlots20();
         public static readonly PinwheelSlotDef[] PinwheelSlots40 = BuildSlots40();
+        public static readonly PinwheelSlotDef[] PinwheelSlotsReefer20 = BuildSlotsReefer20();
+        public static readonly PinwheelSlotDef[] PinwheelSlotsReefer40 = BuildSlotsReefer40();
         public static PinwheelSlotDef[] ContainerSlots20 => PinwheelSlots20;
         public static PinwheelSlotDef[] ContainerSlots40 => PinwheelSlots40;
 
@@ -205,18 +212,66 @@ namespace ACE.Server.Vehicles.Deployables
             return list;
         }
 
+        static PinwheelSlotDef[] BuildSlotsReefer20()
+        {
+            var rows = new[] { +1.160, 0.000, -1.160, -2.320 };
+            var list = new PinwheelSlotDef[rows.Length * 2];
+            for (int r = 0; r < rows.Length; r++)
+            {
+                list[r * 2 + 0] = new PinwheelSlotDef(r * 2 + 0, -0.575, rows[r], 'Y', PalletWidth, PalletDepth);
+                list[r * 2 + 1] = new PinwheelSlotDef(r * 2 + 1, +0.575, rows[r], 'Y', PalletWidth, PalletDepth);
+            }
+            return list;
+        }
+
+        static PinwheelSlotDef[] BuildSlotsReefer40()
+        {
+            var list = new PinwheelSlotDef[18];
+            for (int r = 0; r < 9; r++)
+            {
+                double y = (3.5 - r) * 1.180;
+                list[r * 2 + 0] = new PinwheelSlotDef(r * 2 + 0, -0.575, y, 'Y', PalletWidth, PalletDepth);
+                list[r * 2 + 1] = new PinwheelSlotDef(r * 2 + 1, +0.575, y, 'Y', PalletWidth, PalletDepth);
+            }
+            return list;
+        }
+
         public static bool ResolveSpec(DeployableKind kind, out ContainerInteriorSpec interior, out PinwheelSlotDef[] slots) =>
             ResolveSpec((uint)kind, out interior, out slots);
 
         public static bool ResolveSpec(uint kindOrWcid, out ContainerInteriorSpec interior, out PinwheelSlotDef[] slots)
         {
-            if (kindOrWcid == (uint)DeployableKind.IsoContainer20 || kindOrWcid == IsoContainerDeployable.Wcid20ft || kindOrWcid == 20)
+            if (kindOrWcid == (uint)DeployableKind.IsoReefer20 || kindOrWcid == IsoContainerDeployable.WcidReefer20)
+            {
+                interior = SpecReefer20;
+                slots = PinwheelSlotsReefer20;
+                return true;
+            }
+            if (kindOrWcid == (uint)DeployableKind.IsoReefer40HC || kindOrWcid == IsoContainerDeployable.WcidReefer40HC)
+            {
+                interior = SpecReefer40HC;
+                slots = PinwheelSlotsReefer40;
+                return true;
+            }
+            if (kindOrWcid == (uint)DeployableKind.IsoContainer20 ||
+                kindOrWcid == (uint)DeployableKind.IsoOpenTop20 ||
+                kindOrWcid == (uint)DeployableKind.IsoFlatRack20 ||
+                kindOrWcid == (uint)DeployableKind.IsoDryBulk20 ||
+                kindOrWcid == IsoContainerDeployable.Wcid20ft ||
+                kindOrWcid == IsoContainerDeployable.WcidOpenTop20 ||
+                kindOrWcid == IsoContainerDeployable.WcidFlatRack20 ||
+                kindOrWcid == IsoContainerDeployable.WcidDryBulk20 ||
+                kindOrWcid == 20)
             {
                 interior = Spec20ft;
                 slots = PinwheelSlots20;
                 return true;
             }
-            if (kindOrWcid == (uint)DeployableKind.IsoContainer40 || kindOrWcid == IsoContainerDeployable.Wcid40ft || kindOrWcid == 40)
+            if (kindOrWcid == (uint)DeployableKind.IsoContainer40 ||
+                kindOrWcid == (uint)DeployableKind.IsoFlatRack40 ||
+                kindOrWcid == IsoContainerDeployable.Wcid40ft ||
+                kindOrWcid == IsoContainerDeployable.WcidFlatRack40 ||
+                kindOrWcid == 40)
             {
                 interior = Spec40ft;
                 slots = PinwheelSlots40;

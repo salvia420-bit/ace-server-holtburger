@@ -448,7 +448,14 @@ namespace ACE.Server.Vehicles.Deployables
                         error = "ISO 3691-5: Stow/power-down radar station [R] before pallet pickup.";
                         return false;
                     }
-                    CarriedCargoState = default;
+                    var radarOrigin = radar.OriginLandblockId != 0
+                        ? radar.OriginLandblockId
+                        : (radar.Location != null ? Economy.SiegeManager.PackOriginLandblockId(radar.Location.LandblockId) : 0u);
+                    CarriedCargoState = new PalletCargoState
+                    {
+                        HasState = radarOrigin != 0,
+                        OriginLandblockId = radarOrigin,
+                    };
                     CarriedWcid = AirDefense.RadarStation.RadarWeenieClassId;
                     CarriedPalletSize = PalletSize.Full;
                     AirDefense.AirDefenseManager.UnregisterStation(radar.Guid.Full);
@@ -602,6 +609,9 @@ namespace ACE.Server.Vehicles.Deployables
                 {
                     Location = dropPos,
                     IsActive = activateOnDrop,
+                    OriginLandblockId = CarriedCargoState.OriginLandblockId != 0
+                        ? CarriedCargoState.OriginLandblockId
+                        : Economy.SiegeManager.PackOriginLandblockId(dropPos.LandblockId),
                 };
                 if (!DeployableManager.TryEnterWorld(station))
                 {
@@ -621,7 +631,7 @@ namespace ACE.Server.Vehicles.Deployables
                     error = "Failed to place deployable in world.";
                     return false;
                 }
-                if (CarriedCargoState.HasState)
+                if (CarriedCargoState.HasState || CarriedCargoState.OriginLandblockId != 0)
                     dep.RestoreCargoState(CarriedCargoState);
                 dep.SetStowed(!activateOnDrop, player);
                 spawned = dep;

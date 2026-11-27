@@ -38,9 +38,11 @@ namespace ACE.Server.WorldObjects
         public void Inventory_Tick(Container rootOwner)
         {
             var expireItems = new List<WorldObject>();
+            var spoiledItems = new List<WorldObject>();
+            bool inPoweredReefer = Economy.PerishableDecay.IsInsidePoweredReefer(this, rootOwner);
 
             // added where clause
-            foreach (var wo in Inventory.Values.Where(i => i.EnchantmentManager.HasEnchantments || i.Lifespan.HasValue))
+            foreach (var wo in Inventory.Values.Where(i => i.EnchantmentManager.HasEnchantments || i.Lifespan.HasValue || Economy.PerishableDecay.IsPerishable(i)))
             {
                 // FIXME: wo.NextHeartbeatTime is double.MaxValue here
                 //if (wo.NextHeartbeatTime <= currentUnixTime)
@@ -52,6 +54,8 @@ namespace ACE.Server.WorldObjects
 
                 if (wo.IsLifespanSpent)
                     expireItems.Add(wo);
+                else if (Economy.PerishableDecay.IsPerishable(wo) && Economy.PerishableDecay.TickItem(wo, CachedHeartbeatInterval, inPoweredReefer))
+                    spoiledItems.Add(wo);
             }
 
             // delete items when RemainingLifespan <= 0
@@ -61,6 +65,14 @@ namespace ACE.Server.WorldObjects
 
                 if (rootOwner is Player player)
                     player.Session.Network.EnqueueSend(new GameMessageSystemChat($"Its lifespan finished, your {expireItem.Name} crumbles to dust.", ChatMessageType.Broadcast));
+            }
+
+            foreach (var spoiledItem in spoiledItems)
+            {
+                spoiledItem.DeleteObject(rootOwner);
+
+                if (rootOwner is Player player && player.Session?.Network != null)
+                    player.Session.Network.EnqueueSend(new GameMessageSystemChat($"Your {spoiledItem.Name} has spoiled.", ChatMessageType.Broadcast));
             }
         }
     }

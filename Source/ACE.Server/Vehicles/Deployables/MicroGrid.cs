@@ -81,8 +81,12 @@ namespace ACE.Server.Vehicles.Deployables
                 foreach (var u in _units)
                 {
                     if (u.IsPacked || !u.IsActive || u.IsStowed) continue;
-                    if (u.Kind == DeployableKind.SolarPanels || u.Kind == DeployableKind.PowerGenerator)
+                    if (u.Kind == DeployableKind.SolarPanels ||
+                        u.Kind == DeployableKind.PowerGenerator ||
+                        u.Kind == DeployableKind.IndustrialGenset150kW)
+                    {
                         total += u.PowerWatts;
+                    }
                 }
             }
             return total;
@@ -96,10 +100,18 @@ namespace ACE.Server.Vehicles.Deployables
                 foreach (var u in _units)
                 {
                     if (u.IsPacked || !u.IsActive || u.IsStowed) continue;
+                    if (!IsPowerConsumer(u.Kind)) continue;
+
                     if (u.Kind == DeployableKind.GroundRadar) total += 500.0f;
                     else if (u.Kind == DeployableKind.MissileTurret) total += 1500.0f;
                     else if (u.Kind == DeployableKind.MortarTurret) total += 800.0f;
                     else if (u.Kind == DeployableKind.HeavyLaserTurret) total += 2000.0f; // standby
+                    else if (u is PumpjackTreeDeployable) total += Math.Max(0.0f, u.PowerWatts);
+                    else
+                    {
+                        float spec = Economy.IndustryManager.GetPowerSpecWatts(u.Wcid);
+                        total += u.PowerWatts > 0.0f ? u.PowerWatts : Math.Max(0.0f, spec);
+                    }
                 }
             }
             return total;
@@ -107,11 +119,79 @@ namespace ACE.Server.Vehicles.Deployables
 
         public float NetPowerBalanceWatts() => TotalGenerationWatts() - TotalConsumptionWatts();
 
-        private static bool IsPowerConsumer(DeployableKind kind) =>
-            kind == DeployableKind.GroundRadar ||
-            kind == DeployableKind.MissileTurret ||
-            kind == DeployableKind.MortarTurret ||
-            kind == DeployableKind.HeavyLaserTurret;
+        public bool IsPodActive => Pod == null || (!Pod.IsDestroyed && !Pod.IsPacked && Pod.IsActive && !Pod.IsStowed);
+
+        public bool CanPowerUnit(DeployableBase unit, float tickWindowSeconds = 1.0f)
+        {
+            if (unit == null || unit.IsDestroyed || unit.IsPacked || unit.IsStowed)
+                return false;
+            if (!IsPodActive)
+                return false;
+            if (!float.IsFinite(tickWindowSeconds) || tickWindowSeconds <= 0.0f)
+                tickWindowSeconds = 1.0f;
+
+            float additionalLoad = 0.0f;
+            if (!unit.IsActive && IsPowerConsumer(unit.Kind))
+            {
+                if (unit.Kind == DeployableKind.GroundRadar) additionalLoad = 500.0f;
+                else if (unit.Kind == DeployableKind.MissileTurret) additionalLoad = 1500.0f;
+                else if (unit.Kind == DeployableKind.MortarTurret) additionalLoad = 800.0f;
+                else if (unit.Kind == DeployableKind.HeavyLaserTurret) additionalLoad = 2000.0f;
+                else if (unit is PumpjackTreeDeployable pj) additionalLoad = pj.ArtificialLiftRequired ? 15_000.0f : 0.0f;
+                else additionalLoad = Math.Max(0.0f, Economy.IndustryManager.GetPowerSpecWatts(unit.Wcid));
+            }
+
+            lock (_lock)
+            {
+                float projectedNetWatts = (TotalGenerationWatts() - TotalConsumptionWatts()) - additionalLoad;
+                if (projectedNetWatts >= 0.0f)
+                    return true;
+
+                float requiredJoules = Math.Abs(projectedNetWatts) * tickWindowSeconds;
+                float totalBatteryJoules = 0.0f;
+                foreach (var u in _units)
+                {
+                    if (u is BatteryDeployable b && !b.IsPacked && b.IsActive && !b.IsStowed &&
+                        float.IsFinite(b.CapacitorJoules) && b.CapacitorJoules > 0.0f)
+                    {
+                        totalBatteryJoules += b.CapacitorJoules;
+                    }
+                }
+                return totalBatteryJoules >= requiredJoules;
+            }
+        }
+
+        public static bool IsPowerConsumer(DeployableKind kind) => kind switch
+        {
+            DeployableKind.GroundRadar => true,
+            DeployableKind.MissileTurret => true,
+            DeployableKind.MortarTurret => true,
+            DeployableKind.HeavyLaserTurret => true,
+            DeployableKind.StsGantryCrane => true,
+            DeployableKind.RmgYardCrane => true,
+            DeployableKind.RtgYardCrane => true,
+            DeployableKind.ReeferRackBay => true,
+            DeployableKind.IsoReefer20 => true,
+            DeployableKind.IsoReefer40HC => true,
+            DeployableKind.GprScanner => true,
+            DeployableKind.VibroseisSeismic => true,
+            DeployableKind.DiamondCoreDrill => true,
+            DeployableKind.MobileAssayLab => true,
+            DeployableKind.BoreholeMiner => true,
+            DeployableKind.JawCrusher => true,
+            DeployableKind.Concentrator => true,
+            DeployableKind.RotaryOilRig => true,
+            DeployableKind.PumpjackTree => true,
+            DeployableKind.ThreePhaseSeparator => true,
+            DeployableKind.AduRefinery => true,
+            DeployableKind.HdtVduDewaxer => true,
+            DeployableKind.PyroSmelter => true,
+            DeployableKind.ContactAcidWorks => true,
+            DeployableKind.BioProcessorTannery => true,
+            DeployableKind.TownMint => true,
+            DeployableKind.TownWorkshop => true,
+            _ => false,
+        };
 
         public void Tick(float deltaSeconds)
         {

@@ -507,6 +507,57 @@ namespace ACE.Server.Vehicles
             return p;
         }
 
+        public static VehicleProfile ContainerShipFeeder(byte liveryId = 0)
+        {
+            var clampedLivery = liveryId < 6 ? liveryId : (byte)0;
+            var p = new VehicleProfile
+            {
+                Key = "mv-dereth-feeder",
+                DisplayName = "M/V Dereth Feeder",
+                Locomotion = VehicleLocomotion.Marine, // 3
+                StandInSetup = 0x0200043C,
+                StandInScale = 2.0f,
+                VMin = 0f,
+                VCruise = 6.2f,
+                VMax = 6.2f,
+                Accel = 0.55f,
+                Decel = 0.85f,
+                MaxBank = Deg(12.5),
+                RollRate = Deg(12.0),
+                MaxPitch = Deg(10.0),
+                PitchRate = Deg(10.0),
+                YawRate = 0.24f,
+                MaxSteerRad = Deg(35.0),
+                ReverseMax = -3.2f,
+                FordDepthMax = 100.0f,
+                CargoWcid = 0,
+                LiveryId = clampedLivery,
+                VehicleClass = (byte)ACE.Server.Vehicles.VehicleClass.ContainerShipFeeder, // 4
+                Reserved4 = 0,
+                LeadSeconds = 6f,
+                ObjectRadius = 39,
+                SightRadius = 112.5f,
+                PreloadSeconds = 6f,
+                MaxLandblockLoadsPerSec = 4f,
+            };
+
+            // Bridge helm + starboard/port bridge wing seats matching port_specs.js cameraAnchors
+            p.Seats.Add(new VehicleSeatDef { Role = 0, Motion = MotionSitting, Offset = new Vector3(0.0f, -24.2f, 15.6f) });
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(7.0f, -25.0f, 15.2f) });
+            p.Seats.Add(new VehicleSeatDef { Role = 1, Motion = MotionSitting, Offset = new Vector3(-7.0f, -25.0f, 15.2f) });
+
+            return p;
+        }
+
+        public static VehicleProfile GetByWcid(uint wcid, byte liveryId = 0) => wcid switch
+        {
+            4_000_050u => ContainerShipFeeder(liveryId),
+            4_000_001u => HellcatDemo(),
+            _ => null,
+        };
+
+        public static VehicleProfile TryGetProfile(uint wcid) => GetByWcid(wcid);
+
         public static VehicleProfile ByKey(string key) => ByKey(key, 0);
 
         public static VehicleProfile ByKey(string key, byte liveryId)
@@ -528,6 +579,14 @@ namespace ACE.Server.Vehicles
                 case "tractor":
                 case "379":
                     return Semi379(liveryId);
+                case "ship":
+                case "feeder":
+                case "container-ship":
+                case "container-ship-feeder":
+                case "mv-dereth-feeder":
+                case "dereth-feeder":
+                case "4000050":
+                    return ContainerShipFeeder(liveryId);
                 default:
                     return null;
             }

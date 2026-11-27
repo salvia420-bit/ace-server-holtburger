@@ -176,5 +176,10 @@ namespace ACE.Server.Network.GameAction
         VehicleContainerAction               = 0x090E,
         VehicleTrailerAction                 = 0x090F,
         VehiclePalletJackAction              = 0x0910,
+        EconomySiegeAction                   = 0x0912,
+        IndustryProspecting                  = 0x0913,
+        IndustryFacilityAction               = 0x0914,
+        LogisticsConvoyOrder                 = 0x0915,
+        EconomyMonarchOrder                  = 0x0916,
     }
 }

@@ -52,6 +52,26 @@ namespace ACE.Server.Vehicles.Deployables
         public const uint Wcid20ft = 4000020;
         public const uint Wcid40ft = 4000021;
         public const uint Wcid40ftHC = 4000022;
+        public const uint WcidReefer20 = 4000060;
+        public const uint WcidReefer40HC = 4000061;
+        public const uint WcidTank20 = 4000062;
+        public const uint WcidGasTank20 = 4000063;
+        public const uint WcidDryBulk20 = 4000064;
+        public const uint WcidOpenTop20 = 4000065;
+        public const uint WcidFlatRack20 = 4000066;
+        public const uint WcidFlatRack40 = 4000067;
+
+        public static bool Is20ftContainerWcid(uint wcid) =>
+            wcid is Wcid20ft or WcidReefer20 or WcidTank20 or WcidGasTank20 or WcidDryBulk20 or WcidOpenTop20 or WcidFlatRack20;
+
+        public static bool Is40ftContainerWcid(uint wcid) =>
+            wcid is Wcid40ft or Wcid40ftHC or WcidReefer40HC or WcidFlatRack40;
+
+        public static bool IsReeferWcid(uint wcid) =>
+            wcid is WcidReefer20 or WcidReefer40HC;
+
+        public static bool IsContainerWcid(uint wcid) =>
+            Is20ftContainerWcid(wcid) || Is40ftContainerWcid(wcid);
 
         public const float FloorElevationZ = 0.162f;
         public const float StandardRoofElevationZ = 2.591f;
@@ -77,8 +97,36 @@ namespace ACE.Server.Vehicles.Deployables
             Wcid20ft => "20-ft Standard ISO Container (1CC / 22G1)",
             Wcid40ft => "40-ft Standard ISO Container (1AA / 42G1)",
             Wcid40ftHC => "40-ft High-Cube ISO Container (1AAA / 45G1)",
+            WcidReefer20 => "20-ft Refrigerated ISO Container (22R1)",
+            WcidReefer40HC => "40-ft High-Cube Refrigerated ISO Container (45R1)",
+            WcidTank20 => "20-ft Liquid Tanktainer (22T1)",
+            WcidGasTank20 => "20-ft Pressurized Gas Tanktainer (22K2)",
+            WcidDryBulk20 => "20-ft Dry Bulk ISO Container (22B0)",
+            WcidOpenTop20 => "20-ft Open-Top ISO Container (22U1)",
+            WcidFlatRack20 => "20-ft Heavy Flat-Rack ISO Container (22P1)",
+            WcidFlatRack40 => "40-ft Heavy Flat-Rack ISO Container (42P1)",
             _ => base.Name
         };
+
+        public override bool ConnectsToMicroGrid => IsReeferWcid(Wcid);
+
+        /// <summary>
+        /// Connected to an external powered Reefer Rack (Marine Terminal 4000055) or M/V Dereth Feeder (4000050) Bay 06.
+        /// </summary>
+        public bool ExternalReeferPowerConnected { get; set; }
+
+        public bool IsPoweredReefer =>
+            IsReeferWcid(Wcid) && !IsDestroyed && !IsPacked && IsActive && !IsStowed &&
+            (IsPowered || ExternalReeferPowerConnected);
+
+        public float FluidCapacityLiters { get; private set; }
+        public float FluidLiters { get; set; }
+        public float BulkCapacityKg { get; private set; }
+        public float BulkKg { get; set; }
+        public string CargoCommodity { get; set; } = "";
+        public float CargoApiGravity { get; set; }
+        public int CargoSulfurBps { get; set; }
+        public List<WorldObject> PerishableCargoItems { get; } = new List<WorldObject>();
 
         public Vector3 ExternalDimensions { get; private set; }
         public Vector3 InternalDimensions { get; private set; }
@@ -264,8 +312,185 @@ namespace ACE.Server.Vehicles.Deployables
                     Initialize40ftSlots();
                     break;
 
+                case WcidReefer20:
+                    Kind = DeployableKind.IsoReefer20;
+                    IsoGroup = "22R1";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.280f, 5.420f, 2.260f);
+                    DoorOpeningDimensions = new Vector2(2.280f, 2.200f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 8;
+                    MaxHalfSlots = 8;
+                    HasForkliftPockets = true;
+                    ForkliftPocketDimensions = new Vector3(0.356f, 0f, 0.115f);
+                    ForkliftPocketCenterDistance = 2.050f;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    InitializeReefer20Slots();
+                    break;
+
+                case WcidReefer40HC:
+                    Kind = DeployableKind.IsoReefer40HC;
+                    IsoGroup = "45R1";
+                    IsoType = "1AAA";
+                    ExternalDimensions = new Vector3(2.438f, 12.192f, 2.896f);
+                    InternalDimensions = new Vector3(2.280f, 11.550f, 2.550f);
+                    DoorOpeningDimensions = new Vector2(2.280f, 2.480f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = HighCubeRoofElevationZ;
+                    MaxFullSlots = 18;
+                    MaxHalfSlots = 18;
+                    HasForkliftPockets = false;
+                    HasGooseneckTunnel = true;
+                    GooseneckTunnelDimensions = new Vector3(1.020f, 3.150f, 0.120f);
+                    HasHazardChevrons = true;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 11.985f);
+                    InitializeReefer40Slots();
+                    break;
+
+                case WcidTank20:
+                    Kind = DeployableKind.IsoTank20;
+                    IsoGroup = "22T1";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.200f, 5.800f, 2.200f);
+                    DoorOpeningDimensions = new Vector2(1.000f, 1.000f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 0;
+                    MaxHalfSlots = 0;
+                    FluidCapacityLiters = 24_000.0f;
+                    HasForkliftPockets = true;
+                    ForkliftPocketCenterDistance = 2.050f;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    break;
+
+                case WcidGasTank20:
+                    Kind = DeployableKind.IsoGasTank20;
+                    IsoGroup = "22K2";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.200f, 5.800f, 2.200f);
+                    DoorOpeningDimensions = new Vector2(1.000f, 1.000f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 0;
+                    MaxHalfSlots = 0;
+                    FluidCapacityLiters = 20_000.0f;
+                    HasForkliftPockets = true;
+                    HasHazardChevrons = true;
+                    ForkliftPocketCenterDistance = 2.050f;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    break;
+
+                case WcidDryBulk20:
+                    Kind = DeployableKind.IsoDryBulk20;
+                    IsoGroup = "22B0";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.352f, 5.898f, 2.393f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 10;
+                    MaxHalfSlots = 10;
+                    BulkCapacityKg = 26_000.0f;
+                    HasForkliftPockets = true;
+                    ForkliftPocketCenterDistance = 2.050f;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    Initialize20ftSlots();
+                    break;
+
+                case WcidOpenTop20:
+                    Kind = DeployableKind.IsoOpenTop20;
+                    IsoGroup = "22U1";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.352f, 5.898f, 2.393f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 10;
+                    MaxHalfSlots = 10;
+                    BulkCapacityKg = 27_000.0f;
+                    HasForkliftPockets = true;
+                    ForkliftPocketCenterDistance = 2.050f;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    Initialize20ftSlots();
+                    break;
+
+                case WcidFlatRack20:
+                    Kind = DeployableKind.IsoFlatRack20;
+                    IsoGroup = "22P1";
+                    IsoType = "1CC";
+                    ExternalDimensions = new Vector3(2.438f, 6.058f, 2.591f);
+                    InternalDimensions = new Vector3(2.352f, 5.898f, 2.393f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 10;
+                    MaxHalfSlots = 10;
+                    BulkCapacityKg = 32_000.0f;
+                    HasForkliftPockets = true;
+                    ForkliftPocketCenterDistance = 2.050f;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 5.853f);
+                    Initialize20ftSlots();
+                    break;
+
+                case WcidFlatRack40:
+                    Kind = DeployableKind.IsoFlatRack40;
+                    IsoGroup = "42P1";
+                    IsoType = "1AA";
+                    ExternalDimensions = new Vector3(2.438f, 12.192f, 2.591f);
+                    InternalDimensions = new Vector3(2.352f, 12.032f, 2.393f);
+                    DoorOpeningDimensions = new Vector2(2.340f, 2.280f);
+                    FloorZ = FloorElevationZ;
+                    RoofZ = StandardRoofElevationZ;
+                    MaxFullSlots = 20;
+                    MaxHalfSlots = 20;
+                    BulkCapacityKg = 40_000.0f;
+                    HasForkliftPockets = false;
+                    CornerCastingsCenterDistance = new Vector2(2.259f, 11.985f);
+                    Initialize40ftSlots();
+                    break;
+
                 default:
                     throw new ArgumentOutOfRangeException(nameof(wcid), $"Unknown container WCID: {wcid}");
+            }
+        }
+
+        private void InitializeReefer20Slots()
+        {
+            Slots.Clear();
+            foreach (var r in ContainerLogistics.PinwheelSlotsReefer20)
+            {
+                Slots.Add(new PinwheelBaySlot
+                {
+                    SlotIndex = r.SlotIndex,
+                    X = (float)r.X,
+                    Y = (float)r.Y,
+                    Orient = r.Orient,
+                    Dx = (float)r.Dx,
+                    Dy = (float)r.Dy,
+                });
+            }
+        }
+
+        private void InitializeReefer40Slots()
+        {
+            Slots.Clear();
+            foreach (var r in ContainerLogistics.PinwheelSlotsReefer40)
+            {
+                Slots.Add(new PinwheelBaySlot
+                {
+                    SlotIndex = r.SlotIndex,
+                    X = (float)r.X,
+                    Y = (float)r.Y,
+                    Orient = r.Orient,
+                    Dx = (float)r.Dx,
+                    Dy = (float)r.Dy,
+                });
             }
         }
 
@@ -310,6 +535,14 @@ namespace ACE.Server.Vehicles.Deployables
                 Wcid20ft => BuildDeployableWeenie(Wcid20ft, "hbcontainer_20ft", "20-ft Standard ISO Container (1CC / 22G1)", "20-ft standard shipping container with rear cargo doors and fold-down ramp."),
                 Wcid40ft => BuildDeployableWeenie(Wcid40ft, "hbcontainer_40ft", "40-ft Standard ISO Container (1AA / 42G1)", "40-ft standard shipping container with rear cargo doors and fold-down ramp."),
                 Wcid40ftHC => BuildDeployableWeenie(Wcid40ftHC, "hbcontainer_40fthc", "40-ft High-Cube ISO Container (1AAA / 45G1)", "40-ft high-cube shipping container with rear cargo doors and fold-down ramp."),
+                WcidReefer20 => BuildDeployableWeenie(WcidReefer20, "hbcontainer_reefer20", "20-ft Refrigerated ISO Container (22R1)", "20-ft 5 kW refrigerated ISO container. Freezes perishable decay at 0.0x while powered."),
+                WcidReefer40HC => BuildDeployableWeenie(WcidReefer40HC, "hbcontainer_reefer40hc", "40-ft High-Cube Refrigerated ISO Container (45R1)", "40-ft HC 6 kW refrigerated ISO container. Freezes perishable decay at 0.0x while powered."),
+                WcidTank20 => BuildDeployableWeenie(WcidTank20, "hbcontainer_tank20", "20-ft Liquid Tanktainer (22T1)", "24,000 L liquid chemical & crude oil tanktainer."),
+                WcidGasTank20 => BuildDeployableWeenie(WcidGasTank20, "hbcontainer_gastank20", "20-ft Pressurized Gas Tanktainer (22K2)", "20,000 L pressurized LPG & associated gas tanktainer."),
+                WcidDryBulk20 => BuildDeployableWeenie(WcidDryBulk20, "hbcontainer_drybulk20", "20-ft Dry Bulk ISO Container (22B0)", "26 t granular ore, coal, limestone & silica dry bulk container."),
+                WcidOpenTop20 => BuildDeployableWeenie(WcidOpenTop20, "hbcontainer_opentop20", "20-ft Open-Top ISO Container (22U1)", "27 t crane-loaded open-top scrap, chitin & timber container."),
+                WcidFlatRack20 => BuildDeployableWeenie(WcidFlatRack20, "hbcontainer_flatrack20", "20-ft Heavy Flat-Rack ISO Container (22P1)", "32 t heavy industrial flat-rack ISO container."),
+                WcidFlatRack40 => BuildDeployableWeenie(WcidFlatRack40, "hbcontainer_flatrack40", "40-ft Heavy Flat-Rack ISO Container (42P1)", "40 t heavy industrial flat-rack for rotary oil rigs and large skids."),
                 _ => BuildDeployableWeenie(wcid, "hbcontainer", "ISO Container", "Shipping container.")
             };
         }
@@ -369,9 +602,65 @@ namespace ACE.Server.Vehicles.Deployables
             }
         }
 
+        public bool TryStorePerishableItem(WorldObject item, out string error)
+        {
+            error = null;
+            if (item == null || item.IsDestroyed)
+            {
+                error = "Target item is unavailable.";
+                return false;
+            }
+            if (!Economy.PerishableDecay.IsPerishable(item))
+            {
+                error = "Item is not a perishable commodity.";
+                return false;
+            }
+            if (PerishableCargoItems.Count >= Math.Max(8, MaxFullSlots * 4))
+            {
+                error = "Reefer perishable cargo hold is full.";
+                return false;
+            }
+            Economy.PerishableDecay.EnsureInitialized(item);
+            if (!PerishableCargoItems.Contains(item))
+                PerishableCargoItems.Add(item);
+            return true;
+        }
+
+        public bool TryRetrievePerishableItem(uint itemGuid, out WorldObject item)
+        {
+            for (int i = 0; i < PerishableCargoItems.Count; i++)
+            {
+                if (PerishableCargoItems[i].Guid.Full == itemGuid)
+                {
+                    item = PerishableCargoItems[i];
+                    PerishableCargoItems.RemoveAt(i);
+                    return true;
+                }
+            }
+            item = null;
+            return false;
+        }
+
         public override void Tick(double elapsedSeconds)
         {
             base.Tick(elapsedSeconds);
+
+            if (double.IsFinite(elapsedSeconds) && elapsedSeconds > 0.0 && PerishableCargoItems.Count > 0)
+            {
+                bool reeferPowered = IsPoweredReefer;
+                for (int i = PerishableCargoItems.Count - 1; i >= 0; i--)
+                {
+                    var item = PerishableCargoItems[i];
+                    if (item == null || item.IsDestroyed || Economy.PerishableDecay.TickItem(item, elapsedSeconds, reeferPowered))
+                    {
+                        PerishableCargoItems.RemoveAt(i);
+                        if (item != null && !item.IsDestroyed)
+                        {
+                            try { item.Destroy(false); } catch (NullReferenceException) { }
+                        }
+                    }
+                }
+            }
 
             if (DoorState == ContainerDoorState.Closed || DoorState == ContainerDoorState.Open)
                 return;
@@ -523,6 +812,12 @@ namespace ACE.Server.Vehicles.Deployables
             4000015 => PalletSize.Full, // GroundRadar (unified ISO 6780)
             4000016 => PalletSize.Full, // MortarTurret (unified ISO 6780)
             4000017 => PalletSize.Full, // LaserTurret (unified ISO 6780)
+            4000070 => PalletSize.Full, // GprScanner (ISO 6780)
+            4000071 => PalletSize.Full, // VibroseisSeismic (ISO 6780)
+            4000072 => PalletSize.Full, // DiamondCoreDrill (ISO 6780)
+            4000073 => PalletSize.Full, // MobileAssayLab (ISO 6780)
+            4000074 => PalletSize.Full, // CoreSampleCrate (ISO 6780)
+            4000092 => PalletSize.Full, // ForwardSiegeBeacon (unified ISO 6780)
             _ => PalletSize.None
         };
 
@@ -587,7 +882,14 @@ namespace ACE.Server.Vehicles.Deployables
                         slot.OccupiedWcids[1] = 0;
                         slot.OccupiedPalletSize = PalletSize.Full;
                         slot.OccupiedSubSlots = 0x03;
-                        slot.CargoStates[0] = default;
+                        var radarOrigin = radar.OriginLandblockId != 0
+                            ? radar.OriginLandblockId
+                            : (radar.Location != null ? Economy.SiegeManager.PackOriginLandblockId(radar.Location.LandblockId) : 0u);
+                        slot.CargoStates[0] = new PalletCargoState
+                        {
+                            HasState = radarOrigin != 0,
+                            OriginLandblockId = radarOrigin,
+                        };
                         slot.CargoStates[1] = default;
 
                         AirDefenseManager.UnregisterStation(deployableGuid);
@@ -601,7 +903,7 @@ namespace ACE.Server.Vehicles.Deployables
             var dep = DeployableManager.GetDeployable(deployableGuid);
             if (dep != null)
             {
-                if (dep.IsDestroyed || dep.IsPacked || dep.Pallet == PalletSize.None)
+                if (!DeployableManager.CanPackOrDestroy(dep) || dep.IsDestroyed || dep.IsPacked || dep.Pallet == PalletSize.None)
                     return false;
                 var (dx, dy, dz) = dep.Location != null ? Vehicle.ToGlobal(dep.Location) : (0.0, 0.0, 0.0);
                 var dPos = new Vector3((float)dx, (float)dy, (float)dz);
@@ -689,7 +991,10 @@ namespace ACE.Server.Vehicles.Deployables
 
                 var station = new RadarStation(weenie, guid, null, player)
                 {
-                    Location = spawnPos
+                    Location = spawnPos,
+                    OriginLandblockId = cargoState.OriginLandblockId != 0
+                        ? cargoState.OriginLandblockId
+                        : Economy.SiegeManager.PackOriginLandblockId(spawnPos.LandblockId),
                 };
                 if (!DeployableManager.TryEnterWorld(station))
                 {
@@ -710,7 +1015,7 @@ namespace ACE.Server.Vehicles.Deployables
                     TryLoadWcid(slotIndex, wcid, PalletSize.Full, 0, ignoreDoorState: true, cargoState);
                     return false;
                 }
-                if (cargoState.HasState)
+                if (cargoState.HasState || cargoState.OriginLandblockId != 0)
                 {
                     dep.RestoreCargoState(cargoState);
                     dep.BroadcastState();

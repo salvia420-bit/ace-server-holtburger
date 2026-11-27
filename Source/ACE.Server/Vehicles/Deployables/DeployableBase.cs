@@ -24,6 +24,10 @@ namespace ACE.Server.Vehicles.Deployables
         public MicroGrid Grid { get; set; }
         public uint ParentVehicleGuid { get; set; }
         public uint DeployerPlayerGuid { get; set; }
+        public uint DeployerMonarchId { get; set; }
+        public uint OriginLandblockId { get; set; }
+        public uint AffiliatedTownId { get; set; }
+        public uint OwnerMonarchId { get; set; }
 
         public byte OnlineFlags { get; set; } = 1;
         public virtual float PowerWatts { get; set; }
@@ -41,6 +45,10 @@ namespace ACE.Server.Vehicles.Deployables
         public bool IsActive { get; set; } = true;
         public bool IsStowed { get; set; } = false;
         internal LandblockId? PendingRelocateFromLandblock { get; set; }
+
+        public virtual bool ConnectsToMicroGrid => Pallet != PalletSize.None;
+        public virtual bool IsGeneratorUnit => Economy.IndustryManager.GetPowerSpecWatts(Wcid) < 0f;
+        public virtual bool IsPowerConsumerUnit => !IsGeneratorUnit && Economy.IndustryManager.GetPowerSpecWatts(Wcid) > 0f;
 
         public bool IsPowered =>
             !IsPacked && IsActive && !IsStowed &&
@@ -71,6 +79,9 @@ namespace ACE.Server.Vehicles.Deployables
         {
             ParentVehicleGuid = parentVehicle?.Guid.Full ?? 0;
             DeployerPlayerGuid = deployer?.Guid.Full ?? 0;
+            DeployerMonarchId = deployer != null ? Command.Handlers.TownCommands.ResolveEffectiveMonarchId(deployer) : 0u;
+            if (IsPowerConsumerUnit)
+                OnlineFlags = 0;
         }
 
         public VehicleDeployableStateMsg CreateStateMsg()
@@ -114,10 +125,13 @@ namespace ACE.Server.Vehicles.Deployables
             FuelRemaining = FuelRemaining,
             EnergyStoredJoules = EnergyStoredJoules,
             ReloadTimerS = 0f,
+            OriginLandblockId = OriginLandblockId,
         };
 
         public virtual void RestoreCargoState(PalletCargoState state)
         {
+            if (state.OriginLandblockId != 0)
+                OriginLandblockId = state.OriginLandblockId;
             if (!state.HasState) return;
             AmmoRemaining = state.AmmoRemaining;
             FuelRemaining = state.FuelRemaining;

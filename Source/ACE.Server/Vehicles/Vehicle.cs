@@ -193,12 +193,65 @@ namespace ACE.Server.Vehicles
     {
         /// <summary>Custom weenie class id for vehicles (outside the retail content range; never in the world DB).</summary>
         public const uint VehicleWeenieClassId = 4_000_001;
+        public const uint ContainerShipFeederWeenieClassId = 4_000_050;
 
         public VehicleProfile Profile { get; private set; }
         public FlightParams Params { get; private set; }
         public GroundParams GroundParams { get; private set; }
+        public MarineParams MarineParams { get; private set; }
         public FlightState State;
         public GroundState GroundState;
+        public MarineState MarineState;
+        public bool IsAutonomousLogistics { get; set; }
+        public uint OwnerMonarchId { get; set; }
+        public string OwnerMonarchName { get; set; } = "";
+        public MarineInput? AutonomousMarineInput { get; set; }
+        public GroundInput? AutonomousGroundInput { get; set; }
+        public float FuelLiters { get; set; } = 300.0f;
+        public readonly List<uint> Bay06ReeferContainerGuids = new List<uint>();
+
+        public bool HasBay06ReeferPower =>
+            Profile?.VehicleClass == (byte)VehicleClass.ContainerShipFeeder &&
+            !IsDestroyed &&
+            FuelLiters > 0.0f;
+
+        public bool DockReeferInBay06(Deployables.IsoContainerDeployable container)
+        {
+            if (Profile?.VehicleClass != (byte)VehicleClass.ContainerShipFeeder || IsDestroyed)
+                return false;
+            if (container == null || container.IsDestroyed || !Deployables.IsoContainerDeployable.IsReeferWcid(container.Wcid))
+                return false;
+
+            if (!Bay06ReeferContainerGuids.Contains(container.Guid.Full))
+                Bay06ReeferContainerGuids.Add(container.Guid.Full);
+            container.ExternalReeferPowerConnected = HasBay06ReeferPower;
+            return true;
+        }
+
+        public bool UndockReeferFromBay06(Deployables.IsoContainerDeployable container)
+        {
+            if (container == null)
+                return false;
+            bool removed = Bay06ReeferContainerGuids.Remove(container.Guid.Full);
+            container.ExternalReeferPowerConnected = false;
+            return removed;
+        }
+
+        public void SyncBay06ReeferPower()
+        {
+            bool powered = HasBay06ReeferPower;
+            for (int i = Bay06ReeferContainerGuids.Count - 1; i >= 0; i--)
+            {
+                var guid = Bay06ReeferContainerGuids[i];
+                var container = Deployables.DeployableManager.GetDeployable(guid) as Deployables.IsoContainerDeployable;
+                if (container == null || container.IsDestroyed || container.IsPacked)
+                {
+                    Bay06ReeferContainerGuids.RemoveAt(i);
+                    continue;
+                }
+                container.ExternalReeferPowerConnected = powered;
+            }
+        }
         public uint SimStep;
         public double StepAccumulator;
         /// <summary>Steps owed to real time: stalls while the pilot's input had not arrived, repaid when it does.</summary>
@@ -423,6 +476,8 @@ namespace ACE.Server.Vehicles
             Profile = profile;
             Params = FlightParams.FromProfile(profile);
             GroundParams = GroundParams.FromProfile(profile);
+            MarineParams = MarineParams.FromProfile(profile);
+            FuelLiters = profile.VehicleClass == (byte)VehicleClass.ContainerShipFeeder ? 25_000.0f : 300.0f;
             SeatOccupants = new uint[Math.Max(1, profile.Seats.Count)];
             GunIdx = profile.WeaponsOfKind(VehicleProfile.KindCrossbow).ToArray();
             RailIdx = profile.WeaponsOfKind(VehicleProfile.KindMissile).Take(8).ToArray();
@@ -436,6 +491,7 @@ namespace ACE.Server.Vehicles
             CargoLoaded = profile.CargoWcid != 0;
             State.Mode = VehicleMode.Parked;
             GroundState.Mode = VehicleMode.Parked;
+            MarineState.Mode = VehicleMode.Parked;
         }
 
         /// <summary>Builds the in-memory weenie for a vehicle of this profile (Generic, stuck, ethereal, no gravity).</summary>
@@ -443,7 +499,9 @@ namespace ACE.Server.Vehicles
         {
             var w = new Weenie
             {
-                WeenieClassId = VehicleWeenieClassId,
+                WeenieClassId = p.VehicleClass == (byte)VehicleClass.ContainerShipFeeder
+                    ? ContainerShipFeederWeenieClassId
+                    : VehicleWeenieClassId,
                 ClassName = "hbvehicle_" + p.Key.Replace('-', '_'),
                 WeenieType = WeenieType.Generic,
                 PropertiesBool = new Dictionary<PropertyBool, bool>
@@ -617,10 +675,15 @@ namespace ACE.Server.Vehicles
 
         public Vector3 WorldVelocity()
         {
-            if (Profile.Locomotion == 2)
+            if (Profile.Locomotion == VehicleLocomotion.Ground)
             {
                 var (gvx, gvy, gvz) = GroundModel.Velocity(GroundState);
                 return new Vector3((float)gvx, (float)gvy, (float)gvz);
+            }
+            if (Profile.Locomotion == VehicleLocomotion.Marine)
+            {
+                var (mvx, mvy, mvz) = MarineModel.Velocity(MarineState);
+                return new Vector3((float)mvx, (float)mvy, (float)mvz);
             }
             var (vx, vy, vz) = FlightModel.Velocity(State, Params);
             return new Vector3((float)vx, (float)vy, (float)vz);
@@ -651,12 +714,22 @@ namespace ACE.Server.Vehicles
                 MissileMask = MissileMask,
                 BombMask = BombMask,
             };
-            if (Profile.Locomotion == 2)
+            if (Profile.Locomotion == VehicleLocomotion.Ground)
             {
                 msg.SteerAngle = (float)GroundState.SteerAngle;
                 msg.GroundFlags = GroundState.GroundFlags;
                 msg.SurfaceFamily = GroundState.SurfaceFamily;
                 msg.WheelSpinQ16 = GroundState.WheelSpinQ16;
+            }
+            else if (Profile.Locomotion == VehicleLocomotion.Marine)
+            {
+                msg.SteerAngle = (float)MarineState.RudderRad;
+                byte mFlags = 0;
+                if (MarineState.Moored) mFlags |= 0x01;
+                if (MarineState.Grounded) mFlags |= 0x02;
+                if (MarineState.FenderContact) mFlags |= 0x04;
+                msg.GroundFlags = mFlags;
+                msg.SurfaceFamily = 7;
             }
             if (!CargoLoaded || Profile?.CargoWcid == 0)
             {
@@ -706,6 +779,15 @@ namespace ACE.Server.Vehicles
                 AirDefense.AirDefenseManager.UnregisterStation(DeployedRadar.Guid.Full);
                 DeployedRadar.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
                 DeployedRadar = null;
+            }
+            if (Bay06ReeferContainerGuids.Count > 0)
+            {
+                foreach (var guid in Bay06ReeferContainerGuids)
+                {
+                    if (Deployables.DeployableManager.GetDeployable(guid) is Deployables.IsoContainerDeployable c && !c.IsDestroyed)
+                        c.ExternalReeferPowerConnected = false;
+                }
+                Bay06ReeferContainerGuids.Clear();
             }
             base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload);
         }

@@ -15,9 +15,10 @@ namespace ACE.Server.Vehicles.Deployables
         public const uint BatteryWeenieClassId = 4_000_013;
         public const float MaxCapacityJoules = 600000.0f; // 600 kJ
 
+        public virtual float CapacityJoules => MaxCapacityJoules;
         public float CapacitorJoules { get; set; }
         public override float EnergyStoredJoules => CapacitorJoules;
-        public override float EnergyCapacityJoules => MaxCapacityJoules;
+        public override float EnergyCapacityJoules => CapacityJoules;
 
         public override PalletCargoState CaptureCargoState() => new PalletCargoState
         {
@@ -26,21 +27,25 @@ namespace ACE.Server.Vehicles.Deployables
             FuelRemaining = FuelRemaining,
             EnergyStoredJoules = CapacitorJoules,
             ReloadTimerS = 0f,
+            OriginLandblockId = OriginLandblockId,
         };
 
         public override void RestoreCargoState(PalletCargoState state)
         {
+            if (state.OriginLandblockId != 0)
+                OriginLandblockId = state.OriginLandblockId;
             if (!state.HasState) return;
-            CapacitorJoules = Math.Clamp(state.EnergyStoredJoules, 0.0f, MaxCapacityJoules);
+            CapacitorJoules = Math.Clamp(state.EnergyStoredJoules, 0.0f, CapacityJoules);
         }
 
         public int StateOfChargeBars
         {
             get
             {
-                if (CapacitorJoules <= 0.0f) return 0;
-                if (CapacitorJoules >= MaxCapacityJoules) return 5;
-                return (int)Math.Floor(CapacitorJoules / (MaxCapacityJoules / 5.0f));
+                float cap = CapacityJoules;
+                if (CapacitorJoules <= 0.0f || cap <= 0.0f) return 0;
+                if (CapacitorJoules >= cap) return 5;
+                return (int)Math.Floor(CapacitorJoules / (cap / 5.0f));
             }
         }
 
@@ -64,7 +69,7 @@ namespace ACE.Server.Vehicles.Deployables
         public void Charge(float joules)
         {
             if (!float.IsFinite(joules) || joules <= 0.0f) return;
-            CapacitorJoules = Math.Clamp(CapacitorJoules + joules, 0.0f, MaxCapacityJoules);
+            CapacitorJoules = Math.Clamp(CapacitorJoules + joules, 0.0f, CapacityJoules);
         }
 
         public bool TryDischarge(float joules)

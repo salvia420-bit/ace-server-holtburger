@@ -7,6 +7,7 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
+using ACE.Server.Economy;
 using ACE.Server.Entity;
 using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
@@ -131,6 +132,9 @@ namespace ACE.Server.WorldObjects
             var items = GetInventoryItems(item_ids);
 
             var consumeItems = GetConsumeItems(houseProfile.Buy, items);
+            var paymentSnapshot = TownEconomyManager.Enabled
+                ? TownEconomyManager.SnapshotConsumeItems(this, consumeItems)
+                : null;
 
             if (!TryConsumePurchaseItems(consumeItems))
             {
@@ -141,6 +145,9 @@ namespace ACE.Server.WorldObjects
 
                 return;
             }
+
+            if (paymentSnapshot != null)
+                TownEconomyManager.RecordSlumlordPayment(slumlord, paymentSnapshot, "house_buy");
 
             SetHouseOwner(slumlord);
 
@@ -287,8 +294,22 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            var paidForEconomy = TownEconomyManager.Enabled
+                ? new List<(uint WeenieClassId, ItemType? ItemType, long UnitValue, int ConsumeCount)>()
+                : null;
+
             foreach (var consumeItem in consumeItems)
-                TryConsumeItemForRent(slumlord, consumeItem);
+            {
+                var snap = paidForEconomy != null
+                    ? TownEconomyManager.SnapshotConsumeItems(this, new[] { consumeItem })
+                    : null;
+
+                if (TryConsumeItemForRent(slumlord, consumeItem) && snap != null)
+                    paidForEconomy.AddRange(snap);
+            }
+
+            if (paidForEconomy != null && paidForEconomy.Count > 0)
+                TownEconomyManager.RecordSlumlordPayment(slumlord, paidForEconomy, "house_rent");
 
             slumlord.MergeAllStackables();
 

@@ -195,12 +195,11 @@ namespace ACE.Server.Vehicles.Deployables
         {
             if (container == null) return false;
             if (Wcid == WcidChassis20)
-                return container.Wcid == IsoContainerDeployable.Wcid20ft;
+                return IsoContainerDeployable.Is20ftContainerWcid(container.Wcid);
             if (Wcid == WcidChassis40 || Wcid == WcidSidelifter40)
             {
-                return container.Wcid == IsoContainerDeployable.Wcid20ft
-                    || container.Wcid == IsoContainerDeployable.Wcid40ft
-                    || container.Wcid == IsoContainerDeployable.Wcid40ftHC;
+                return IsoContainerDeployable.Is20ftContainerWcid(container.Wcid)
+                    || IsoContainerDeployable.Is40ftContainerWcid(container.Wcid);
             }
             return false;
         }

@@ -213,7 +213,17 @@ namespace ACE.Server.Network.GameAction.Actions
                         if (container.IsDestroyed || container.IsPacked) continue;
                         if (container.Location != null && Vector3.Distance(beacon.GlobalPosition, container.Position) > ForwardSiegeBeaconDeployable.DeliveryRadiusM)
                             continue;
-                        if (beacon.TryAcceptContainer(container, player, serverSupplyPointsPerPallet, out _, out var containerErr))
+                        if (!ForwardSiegeBeaconDeployable.IsAuthorizedForSupplyUnit(container, player, allowUnowned: true))
+                        {
+                            lastErr = "Target ISO container belongs to another Allegiance.";
+                            continue;
+                        }
+                        if (container.DoorProgress < 0.8f)
+                        {
+                            lastErr = "Open the ISO container doors before unloading supply cargo.";
+                            continue;
+                        }
+                        if (beacon.TryAcceptContainer(container, player, serverSupplyPointsPerPallet, out _, out var containerErr, requireOpenDoors: true))
                         {
                             delivered = true;
                             break;
@@ -227,10 +237,13 @@ namespace ACE.Server.Network.GameAction.Actions
                         foreach (var dep in DeployableManager.GetAll())
                         {
                             if (dep == null || dep.IsDestroyed || dep.IsPacked || dep.IsStowed || dep.OriginLandblockId == 0) continue;
-                            if (dep is ForwardSiegeBeaconDeployable or TownControlNodeDeployable or TownDepotDeployable
-                                or PublicCommonsStarterHearthDeployable or TownMintDeployable or TownWorkshopDeployable
-                                or IsoContainerDeployable or SemiTrailerDeployable or PalletJackDeployable)
+                            if (dep is not ProspectingDeployable pd || pd.Kind != DeployableKind.CoreSampleCrate)
                                 continue;
+                            if (!ForwardSiegeBeaconDeployable.IsAuthorizedForSupplyUnit(dep, player, allowUnowned: false))
+                            {
+                                lastErr = "Target supply crate belongs to another Allegiance.";
+                                continue;
+                            }
                             if (dep.Location != null && Vector3.Distance(beacon.GlobalPosition, dep.GlobalPosition) > ForwardSiegeBeaconDeployable.DeliveryRadiusM)
                                 continue;
                             if (beacon.TryAcceptCargoUnit(dep, player, serverSupplyPointsPerPallet, out var unitErr))
@@ -475,6 +488,8 @@ namespace ACE.Server.Network.GameAction.Actions
                 }
                 else
                 {
+                    if (item.WeenieType == WeenieType.Coin || item.ItemType is ItemType.Money or ItemType.PromissoryNote)
+                        continue;
                     var origin = (uint)(item.GetProperty(PropertyInt.OriginLandblockId) ?? 0);
                     if (origin != 0)
                         yield return item;

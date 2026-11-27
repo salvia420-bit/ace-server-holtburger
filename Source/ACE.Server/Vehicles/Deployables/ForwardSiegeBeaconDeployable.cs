@@ -6,6 +6,7 @@ using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
 using ACE.Server.Command.Handlers;
 using ACE.Server.Economy;
+using ACE.Server.Managers;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Vehicles.Deployables
@@ -87,11 +88,86 @@ namespace ACE.Server.Vehicles.Deployables
             }
         }
 
+        public static uint ResolveDeployableOwnerMonarchId(DeployableBase dep)
+        {
+            if (dep == null)
+                return 0u;
+
+            if (dep.OwnerMonarchId != 0)
+                return dep.OwnerMonarchId;
+            if (dep.DeployerMonarchId != 0)
+                return dep.DeployerMonarchId;
+            if (dep.DeployerPlayerGuid != 0)
+            {
+                var deployer = PlayerManager.GetOnlinePlayer(dep.DeployerPlayerGuid);
+                if (deployer != null)
+                    return TownCommands.ResolveEffectiveMonarchId(deployer);
+                return dep.DeployerPlayerGuid;
+            }
+            if (dep is IsoContainerDeployable ic && ic.MountedOnTrailerGuid != 0)
+            {
+                var trailer = DeployableManager.GetDeployable(ic.MountedOnTrailerGuid);
+                if (trailer != null)
+                    return ResolveDeployableOwnerMonarchId(trailer);
+            }
+            return 0u;
+        }
+
+        public static bool IsAuthorizedForSupplyUnit(DeployableBase dep, Player actor, bool allowUnowned = true)
+        {
+            if (dep == null || actor == null)
+                return false;
+
+            uint depMonarch = ResolveDeployableOwnerMonarchId(dep);
+            uint actorMonarch = TownCommands.ResolveEffectiveMonarchId(actor);
+            if (depMonarch != 0)
+                return actorMonarch != 0 && depMonarch == actorMonarch;
+
+            if (dep.DeployerPlayerGuid != 0)
+                return dep.DeployerPlayerGuid == actor.Guid.Full;
+
+            return allowUnowned;
+        }
+
+        public static bool IsNonCargoInfrastructureForSupply(DeployableBase dep)
+        {
+            if (dep == null)
+                return true;
+
+            if (dep is ForwardSiegeBeaconDeployable or TownControlNodeDeployable or TownDepotDeployable
+                or PublicCommonsStarterHearthDeployable or TownMintDeployable or TownWorkshopDeployable
+                or IsoContainerDeployable or SemiTrailerDeployable or PalletJackDeployable
+                or GroundRadarDeployable or MissileTurretDeployable or LaserTurretDeployable or MortarTurretDeployable
+                or FluxPodDeployable or SolarPanelsDeployable or BatteryDeployable
+                or IndustrySkidDeployable or IndustrialGensetDeployable or IndustrialBessDeployable
+                or MarineTerminalDeployable)
+            {
+                return true;
+            }
+
+            if (dep is ProspectingDeployable pd && pd.Kind != DeployableKind.CoreSampleCrate)
+                return true;
+
+            return false;
+        }
+
         public bool TryAcceptCargoUnit(DeployableBase cargo, Player actor, double supplyPoints, out string message)
         {
             if (cargo == null)
             {
                 message = "No supply cargo unit provided.";
+                return false;
+            }
+
+            if (actor != null && !IsAuthorizedForSupplyUnit(cargo, actor, allowUnowned: true))
+            {
+                message = "Target cargo unit belongs to another Allegiance.";
+                return false;
+            }
+
+            if (IsNonCargoInfrastructureForSupply(cargo))
+            {
+                message = "Deployed defense, grid, industrial, or infrastructure units cannot be consumed as siege supply.";
                 return false;
             }
 
@@ -158,41 +234,73 @@ namespace ACE.Server.Vehicles.Deployables
                     return false;
 
                 var originLb = (uint)(item.GetProperty(PropertyInt.OriginLandblockId) ?? 0);
-                if (!TryAcceptProvenanceDelivery(actor, originLb, supplyPoints, out message))
+                if (!CanAcceptProvenanceDelivery(actor, originLb, supplyPoints, out message))
                     return false;
 
                 bool inActorInventory = IsInActorInventory(actor, item);
+                int origStack = item.StackSize ?? 1;
                 if (actor != null && actor.Session?.Network != null && inActorInventory)
                 {
-                    if ((item.StackSize ?? 1) <= 1)
+                    if (!actor.TryConsumeFromInventoryWithNetworking(item, 1))
+                    {
+                        message = "Failed to consume supply item from inventory.";
+                        return false;
+                    }
+                    if (origStack <= 1)
                         item.SetProperty(PropertyInt.OriginLandblockId, 0);
-                    actor.TryConsumeFromInventoryWithNetworking(item, 1);
                 }
                 else
                 {
-                    int stackSize = item.StackSize ?? 1;
-                    if (stackSize > 1)
+                    if (origStack > 1)
                     {
-                        item.StackSize = stackSize - 1;
+                        item.StackSize = origStack - 1;
                     }
                     else
                     {
+                        if (inActorInventory && !actor.TryRemoveFromInventory(item.Guid, out _))
+                        {
+                            message = "Failed to remove supply item from inventory.";
+                            return false;
+                        }
                         item.SetProperty(PropertyInt.OriginLandblockId, 0);
-                        if (inActorInventory)
-                            actor.TryRemoveFromInventory(item.Guid, out _);
                         try { item.Destroy(false); } catch (NullReferenceException) { }
                     }
+                }
+
+                if (!TryAcceptProvenanceDelivery(actor, originLb, supplyPoints, out message))
+                {
+                    if (origStack > 1 && !item.IsDestroyed)
+                    {
+                        if (actor != null && actor.Session?.Network != null && inActorInventory)
+                        {
+                            // Best-effort stack restore if siege state ended concurrently between pre-check and delivery
+                            var stackRestored = item.StackSize ?? 0;
+                            if (stackRestored > 0 && stackRestored < origStack)
+                                item.SetStackSize(origStack);
+                        }
+                        else
+                        {
+                            item.StackSize = origStack;
+                        }
+                    }
+                    return false;
                 }
                 return true;
             }
         }
 
-        public bool TryAcceptContainer(IsoContainerDeployable container, Player actor, double supplyPointsPerPallet, out int acceptedPallets, out string message)
+        public bool TryAcceptContainer(IsoContainerDeployable container, Player actor, double supplyPointsPerPallet, out int acceptedPallets, out string message, bool requireOpenDoors = false)
         {
             acceptedPallets = 0;
             if (container == null)
             {
                 message = "Target ISO container is unavailable.";
+                return false;
+            }
+
+            if (actor != null && !IsAuthorizedForSupplyUnit(container, actor, allowUnowned: true))
+            {
+                message = "Target ISO container belongs to another Allegiance.";
                 return false;
             }
 
@@ -202,6 +310,12 @@ namespace ACE.Server.Vehicles.Deployables
                 if (container.IsDestroyed || container.IsPacked)
                 {
                     message = "Target ISO container is unavailable.";
+                    return false;
+                }
+
+                if (requireOpenDoors && container.DoorProgress < 0.8f)
+                {
+                    message = "Open the ISO container doors before unloading supply cargo.";
                     return false;
                 }
 
@@ -261,6 +375,18 @@ namespace ACE.Server.Vehicles.Deployables
                 ? "All container pallets failed >= 1,500m origin-provenance or siege state validation."
                 : "Container has no cargo pallets to deliver.";
             return false;
+        }
+
+        public bool CanAcceptProvenanceDelivery(Player actor, uint originLandblockId, double supplyPoints, out string message)
+        {
+            var tid = ResolveTargetTownId();
+            if (tid == 0)
+            {
+                message = "Forward Siege Beacon is not associated with a target town.";
+                return false;
+            }
+
+            return SiegeManager.CanDeliverSiegeSupply(tid, originLandblockId, supplyPoints, actor, out message);
         }
 
         public bool TryAcceptProvenanceDelivery(Player actor, uint originLandblockId, double supplyPoints, out string message)

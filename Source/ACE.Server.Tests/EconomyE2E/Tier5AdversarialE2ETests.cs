@@ -34,10 +34,27 @@ namespace ACE.Server.Tests.EconomyE2E
     [TestClass]
     public class Tier5AdversarialE2ETests
     {
+        private static object _origPortalDat;
+        private static bool _mockedPortalDat;
+
         [ClassInitialize]
         public static void ClassInit(TestContext _)
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var datManagerType = typeof(ACE.DatLoader.DatManager);
+            var portalDatField = datManagerType.GetField("<PortalDat>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic);
+            if (portalDatField != null && ACE.DatLoader.DatManager.PortalDat == null)
+            {
+                _origPortalDat = null;
+                var portalDatDb = typeof(ACE.DatLoader.PortalDatDatabase);
+                var portalDat = RuntimeHelpers.GetUninitializedObject(portalDatDb);
+                var spellTable = Activator.CreateInstance(typeof(ACE.DatLoader.FileTypes.SpellTable));
+                portalDatDb.GetField("<SpellTable>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(portalDat, spellTable);
+                portalDatField.SetValue(null, portalDat);
+                _mockedPortalDat = true;
+            }
+            RuntimeHelpers.RunClassConstructor(typeof(ACE.Server.Entity.SpellSet).TypeHandle);
+
             var wdb = DatabaseManager.World;
             var nameCache = (ConcurrentDictionary<string, uint>)typeof(WorldDatabaseWithEntityCache)
                 .GetField("weenieClassNameToClassIdCache", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(wdb);
@@ -54,10 +71,23 @@ namespace ACE.Server.Tests.EconomyE2E
                 }
             }
         }
+
+        [ClassCleanup]
+        public static void ClassCleanup()
+        {
+            if (_mockedPortalDat)
+            {
+                var portalDatField = typeof(ACE.DatLoader.DatManager).GetField("<PortalDat>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic);
+                portalDatField?.SetValue(null, _origPortalDat);
+                _mockedPortalDat = false;
+            }
+        }
         [TestInitialize]
         public void Init()
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            if (ACE.Common.ConfigManager.Config == null)
+                ACE.Common.ConfigManager.Initialize(new ACE.Common.MasterConfiguration());
             TownEconomyManager.EnabledOverride = true;
             TownEconomyManager.ResetForTesting();
             SiegeManager.ResetForTesting();
@@ -97,6 +127,14 @@ namespace ACE.Server.Tests.EconomyE2E
             player.Biota.PropertiesInt[PropertyInt.ItemsCapacity] = itemsCapacity;
             player.Biota.PropertiesInt[PropertyInt.ContainersCapacity] = 7;
             player.Biota.PropertiesAttribute[PropertyAttribute.Strength] = new PropertiesAttribute { InitLevel = 100 };
+            typeof(Creature).GetField("<EquippedObjects>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.SetValue(player, new Dictionary<ObjectGuid, WorldObject>());
+            var attrs = new Dictionary<PropertyAttribute, ACE.Server.WorldObjects.Entity.CreatureAttribute>
+            {
+                [PropertyAttribute.Strength] = new ACE.Server.WorldObjects.Entity.CreatureAttribute(player, PropertyAttribute.Strength),
+            };
+            typeof(Creature).GetField("Attributes", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                ?.SetValue(player, attrs);
 
             if (monarchId != 0 && monarchId != guid)
             {
@@ -118,6 +156,28 @@ namespace ACE.Server.Tests.EconomyE2E
             session.VehicleCapabilities = capabilities;
             typeof(Player).GetField("<Session>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?.SetValue(player, session);
+            return session;
+        }
+
+        private static Session AttachNetworkedMockSession(Player player, uint capabilities = VehicleWire.CapObserve)
+        {
+            var session = AttachMockSession(player, capabilities);
+            var netSession = (NetworkSession)RuntimeHelpers.GetUninitializedObject(typeof(NetworkSession));
+            var lockField = typeof(NetworkSession).GetField("currentBundleLocks", BindingFlags.Instance | BindingFlags.NonPublic);
+            var bundleField = typeof(NetworkSession).GetField("currentBundles", BindingFlags.Instance | BindingFlags.NonPublic);
+            var bundleType = typeof(NetworkSession).Assembly.GetType("ACE.Server.Network.NetworkBundle");
+            var locks = new object[(int)ACE.Server.Network.GameMessageGroup.QueueMax];
+            var bundles = Array.CreateInstance(bundleType, (int)ACE.Server.Network.GameMessageGroup.QueueMax);
+            for (int i = 0; i < bundles.Length; i++)
+            {
+                locks[i] = new object();
+                bundles.SetValue(Activator.CreateInstance(bundleType), i);
+            }
+            lockField?.SetValue(netSession, locks);
+            bundleField?.SetValue(netSession, bundles);
+            typeof(NetworkSession).GetField("session", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(netSession, session);
+            session.Network = netSession;
+            typeof(Player).GetField("session", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(player, session);
             return session;
         }
 
@@ -620,6 +680,208 @@ namespace ACE.Server.Tests.EconomyE2E
             var badConvoy = LogisticsEngine.DispatchConvoy(monarchId, 1u, 6u, (byte)VehicleClass.HeavyTractor, out var badCErr, initialFuelLiters: 200.0, explicitConvoyId: over53);
             Assert.IsNull(badConvoy, "[LOW-01] Explicit ConvoyId > 2^53 - 1 must be rejected");
             Assert.IsFalse(string.IsNullOrWhiteSpace(badCErr));
+        }
+
+        [TestMethod]
+        public void Tier5_R2HIGH01_TryMintBullion_OverburdenedOnlinePlayer_PreservesFullWarehouseStock()
+        {
+            uint monarchId = AllocTestGuid();
+            var holtburg = TownRegistry.GetById(1u);
+            var actor = CreateInventoryPlayer(monarchId, holtburg.AnchorLandblock, (float)holtburg.WorldX, (float)holtburg.WorldY, (float)holtburg.WorldZ, monarchId: monarchId, isMonarch: true, itemsCapacity: 10);
+            AttachNetworkedMockSession(actor, VehicleWire.CapObserve);
+
+            // Give actor 10 free inventory slots, but set EncumbranceVal > GetEncumbranceCapacity() * 3
+            actor.Biota.PropertiesAttribute[PropertyAttribute.Strength] = new PropertiesAttribute { InitLevel = 10 };
+            int maxCarry = actor.GetEncumbranceCapacity() * 3;
+            actor.EncumbranceVal = maxCarry + 50_000;
+            Assert.IsTrue(actor.GetFreeInventorySlots() >= 10, "Actor must have 10 free slots");
+            Assert.IsFalse(actor.HasEnoughBurdenToAddToInventory(0), "Actor must fail burden check");
+
+            TownEconomyManager.SetTownOwner(1u, monarchId, "CONTROLLED");
+            TownEconomyManager.SeedWarehouseStock(1u, "pyreal_bar", 100);
+
+            var mintPos = Vehicle.ToPosition(holtburg.WorldX, holtburg.WorldY, holtburg.WorldZ, Quaternion.Identity);
+            var fluxPod = (FluxPodDeployable)DeployableManager.SpawnDeployable(FluxPodDeployable.FluxPodWeenieClassId, mintPos, actor);
+            var genset = (IndustrialGensetDeployable)DeployableManager.SpawnDeployable(IndustrialGensetDeployable.WcidIndustrialGenset150kW, mintPos, actor);
+            genset.AddFuelSeconds(600.0);
+            genset.IsActive = true;
+            var mint = (TownMintDeployable)DeployableManager.SpawnDeployable(TownMintDeployable.TownMintWeenieClassId, mintPos, actor);
+            mint.AffiliatedTownId = 1u;
+            mint.OnlineFlags |= DeployableOnlineFlags.Powered;
+            mint.Grid = fluxPod.Grid;
+
+            bool ok = IndustryManager.TryMintBullion(mint, actor, 1u, IndustryManager.PyrealBarWcid, 1, depositToTreasury: false, out long minted, out string err);
+            Assert.IsFalse(ok, "[R2-HIGH-01] Overburdened online player TryMintBullion MUST fail");
+            Assert.AreEqual(0L, minted);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(err));
+            Assert.AreEqual(100, TownEconomyManager.GetWarehouseStockQty(1u, "pyreal_bar"),
+                "[R2-HIGH-01] Failed TryMintBullion MUST NOT wipe out remaining 99 warehouse pyreal_bar units");
+
+            // Also verify RefundWarehouseStock restores additively without clearing InactivityElapsedSec or overwriting existing stock
+            var state = TownEconomyManager.GetTownState(1u);
+            lock (state.SyncRoot) { state.InactivityElapsedSec = 1234.5; }
+            Assert.IsTrue(TownEconomyManager.TryConsumeWarehouseStock(1u, "pyreal_bar", 3, out var slices, out var consErr), consErr);
+            Assert.AreEqual(97, TownEconomyManager.GetWarehouseStockQty(1u, "pyreal_bar"));
+            foreach (var s in slices)
+                TownEconomyManager.RefundWarehouseStock(1u, "pyreal_bar", s.Qty, s.GradeBps, s.PoweredReefer, s.FreshnessPct);
+            Assert.AreEqual(100, TownEconomyManager.GetWarehouseStockQty(1u, "pyreal_bar"),
+                "[R2-HIGH-01] RefundWarehouseStock must additively restore consumed slices");
+            lock (state.SyncRoot)
+            {
+                Assert.AreEqual(1234.5, state.InactivityElapsedSec, 0.001,
+                    "[R2-HIGH-01] RefundWarehouseStock must not clear InactivityElapsedSec");
+            }
+        }
+
+        [TestMethod]
+        public void Tier5_R2HIGH02_DepositSupply_RefusesClosedEnemyContainer_AndEnemyDeployedTurret()
+        {
+            var holtburg = TownRegistry.GetById(1u);
+            uint attackerId = AllocTestGuid();
+            uint enemyId = AllocTestGuid();
+            var beaconPos = Vehicle.ToPosition(holtburg.WorldX, holtburg.WorldY, holtburg.WorldZ, Quaternion.Identity);
+
+            var attacker = CreateInventoryPlayer(attackerId, holtburg.AnchorLandblock, (float)holtburg.WorldX, (float)holtburg.WorldY, (float)holtburg.WorldZ, monarchId: attackerId, isMonarch: true);
+            attacker.Location = new Position(beaconPos);
+            var attackerSession = AttachMockSession(attacker, VehicleWire.CapObserve);
+
+            var enemy = CreateInventoryPlayer(enemyId, holtburg.AnchorLandblock, (float)holtburg.WorldX + 5f, (float)holtburg.WorldY, (float)holtburg.WorldZ, monarchId: enemyId, isMonarch: true);
+            enemy.Location = Vehicle.ToPosition(holtburg.WorldX + 5.0, holtburg.WorldY, holtburg.WorldZ, Quaternion.Identity);
+
+            SiegeManager.BeginContestedHoldForTesting(1u, enemyId, attackerId, 50_000L);
+            SiegeManager.SetSupplyMeterForTesting(1u, 0.0);
+
+            var beacon = (ForwardSiegeBeaconDeployable)DeployableManager.SpawnDeployable(
+                ForwardSiegeBeaconDeployable.ForwardSiegeBeaconWeenieClassId, beaconPos, attacker);
+            beacon.TargetTownId = 1u;
+
+            uint farOrigin = SiegeManager.PackOriginLandblockId(new LandblockId(0xB2B40001u));
+
+            // Spawn enemy-owned closed ISO container within 10m of beacon
+            var enemyPos = Vehicle.ToPosition(holtburg.WorldX + 8.0, holtburg.WorldY, holtburg.WorldZ, Quaternion.Identity);
+            var enemyContainer = (IsoContainerDeployable)DeployableManager.SpawnDeployable(IsoContainerDeployable.Wcid20ft, enemyPos, enemy);
+            enemyContainer.OwnerMonarchId = enemyId;
+            enemyContainer.OriginLandblockId = farOrigin;
+            enemyContainer.Slots[0].Occupied = true;
+            enemyContainer.Slots[0].OccupiedPalletSize = PalletSize.Full;
+            enemyContainer.Slots[0].OccupiedWcids[0] = ProspectingDeployable.WcidCoreSampleCrate;
+            enemyContainer.Slots[0].CargoStates[0] = new PalletCargoState { HasState = true, OriginLandblockId = farOrigin };
+            Assert.AreEqual(ContainerDoorState.Closed, enemyContainer.DoorState);
+
+            // Spawn enemy-owned LaserTurretDeployable within 10m of beacon
+            var enemyTurret = (LaserTurretDeployable)DeployableManager.SpawnDeployable(LaserTurretDeployable.LaserTurretWeenieClassId, enemyPos, enemy);
+            enemyTurret.OwnerMonarchId = enemyId;
+            enemyTurret.OriginLandblockId = farOrigin;
+
+            ClientMessage MakeDepositMsg() => WrapVehicleC2S(new EconomySiegeAction
+            {
+                TownId = 1u,
+                BeaconGuid = beacon.Guid.Full,
+                Action = 2, // DepositSupply
+            });
+            GameActionVehicle.HandleEconomySiegeAction(MakeDepositMsg(), attackerSession);
+
+            Assert.AreEqual(0.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.001,
+                "[R2-HIGH-02] Attacker DepositSupply MUST NOT consume enemy closed container or enemy turret");
+            Assert.AreEqual(1, enemyContainer.OccupiedFullBayCount,
+                "[R2-HIGH-02] Enemy container bay MUST remain occupied");
+            Assert.IsFalse(enemyContainer.IsDestroyed, "[R2-HIGH-02] Enemy container must not be destroyed");
+            Assert.IsFalse(enemyTurret.IsDestroyed, "[R2-HIGH-02] Enemy LaserTurretDeployable must NOT be destroyed");
+
+            // Even if enemy container doors are forced open, enemy ownership must still block attacker siphon
+            enemyContainer.SetDoorProgress(1.0f);
+            GameActionVehicle.HandleEconomySiegeAction(MakeDepositMsg(), attackerSession);
+            Assert.AreEqual(0.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.001,
+                "[R2-HIGH-02] Open enemy-owned container must STILL be refused");
+            Assert.AreEqual(1, enemyContainer.OccupiedFullBayCount);
+
+            // Even attacker's own LaserTurretDeployable must NOT be consumed as siege supply
+            var ownTurret = (LaserTurretDeployable)DeployableManager.SpawnDeployable(LaserTurretDeployable.LaserTurretWeenieClassId, enemyPos, attacker);
+            ownTurret.OwnerMonarchId = attackerId;
+            ownTurret.OriginLandblockId = farOrigin;
+            GameActionVehicle.HandleEconomySiegeAction(MakeDepositMsg(), attackerSession);
+            Assert.AreEqual(0.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.001,
+                "[R2-HIGH-02] Deployed turrets must never be vaporized by DepositSupply");
+            Assert.IsFalse(ownTurret.IsDestroyed);
+
+            // Attacker-owned closed container must require doors open first
+            var ownContainer = (IsoContainerDeployable)DeployableManager.SpawnDeployable(IsoContainerDeployable.Wcid20ft, enemyPos, attacker);
+            ownContainer.OwnerMonarchId = attackerId;
+            ownContainer.OriginLandblockId = farOrigin;
+            ownContainer.Slots[0].Occupied = true;
+            ownContainer.Slots[0].OccupiedPalletSize = PalletSize.Full;
+            ownContainer.Slots[0].OccupiedWcids[0] = ProspectingDeployable.WcidCoreSampleCrate;
+            ownContainer.Slots[0].CargoStates[0] = new PalletCargoState { HasState = true, OriginLandblockId = farOrigin };
+            GameActionVehicle.HandleEconomySiegeAction(MakeDepositMsg(), attackerSession);
+            Assert.AreEqual(0.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.001,
+                "[R2-HIGH-02] Closed owned container must require DoorProgress >= 0.8f on 0x0912 DepositSupply");
+
+            // Opening attacker's own container allows DepositSupply to consume its pallet
+            ownContainer.SetDoorProgress(1.0f);
+            GameActionVehicle.HandleEconomySiegeAction(MakeDepositMsg(), attackerSession);
+            Assert.AreEqual(1800.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.1,
+                "[R2-HIGH-02] Open owned container must succeed (+100 SP = +1800s on CapitalPort)");
+            Assert.AreEqual(0, ownContainer.OccupiedFullBayCount);
+
+            // Attacker-owned CoreSampleCrate (4000074) >= 1,500m IS accepted by DepositSupply
+            var ownCoreCrate = (ProspectingDeployable)DeployableManager.SpawnDeployable(ProspectingDeployable.WcidCoreSampleCrate, enemyPos, attacker);
+            ownCoreCrate.OwnerMonarchId = attackerId;
+            ownCoreCrate.OriginLandblockId = farOrigin;
+            GameActionVehicle.HandleEconomySiegeAction(MakeDepositMsg(), attackerSession);
+            Assert.AreEqual(3600.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.1,
+                "[R2-HIGH-02] Owned CoreSampleCrate (4000074) must succeed (+100 SP = +1800s, total 3600s)");
+            Assert.IsTrue(ownCoreCrate.IsDestroyed);
+        }
+
+        [TestMethod]
+        public void Tier5_R2MED01_TryAcceptInventoryItem_ConsumeFailure_DoesNotCreditSupply_AndValidConsumeIncrements()
+        {
+            var holtburg = TownRegistry.GetById(1u);
+            uint attackerId = AllocTestGuid();
+            var beaconPos = Vehicle.ToPosition(holtburg.WorldX, holtburg.WorldY, holtburg.WorldZ, Quaternion.Identity);
+
+            var attacker = CreateInventoryPlayer(attackerId, holtburg.AnchorLandblock, (float)holtburg.WorldX, (float)holtburg.WorldY, (float)holtburg.WorldZ, monarchId: attackerId, isMonarch: true);
+            attacker.Location = new Position(beaconPos);
+            AttachNetworkedMockSession(attacker, VehicleWire.CapObserve);
+
+            SiegeManager.BeginContestedHoldForTesting(1u, 100u, attackerId, 50_000L);
+            SiegeManager.SetSupplyMeterForTesting(1u, 0.0);
+
+            var beacon = (ForwardSiegeBeaconDeployable)DeployableManager.SpawnDeployable(
+                ForwardSiegeBeaconDeployable.ForwardSiegeBeaconWeenieClassId, beaconPos, attacker);
+            beacon.TargetTownId = 1u;
+
+            uint farOrigin = SiegeManager.PackOriginLandblockId(new LandblockId(0xB2B40001u));
+
+            // 1. Item whose stack consumption fails (StackSize=3 > MaxStackSize=1 causes AdjustStack(-1) to return false)
+            var badStack = CreateTestItem(99201u, WeenieType.Stackable, ItemType.Misc, 10, stackSize: 3, maxStack: 1, name: "Corrupt Supply Stack");
+            badStack.SetProperty(PropertyInt.OriginLandblockId, (int)farOrigin);
+            Assert.IsTrue(attacker.TryAddToInventory(badStack, out _, burdenCheck: false));
+
+            bool badOk = beacon.TryAcceptInventoryItem(badStack, attacker, 100.0, out var badMsg);
+            Assert.IsFalse(badOk, "[R2-MED-01] TryAcceptInventoryItem MUST fail when inventory consumption returns false");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(badMsg));
+            Assert.AreEqual(0.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.001,
+                "[R2-MED-01] Failed consumption MUST NOT credit SupplyMeterSec");
+            Assert.AreEqual(3, badStack.StackSize);
+            Assert.AreEqual(farOrigin, (uint)(badStack.GetProperty(PropertyInt.OriginLandblockId) ?? 0));
+
+            // 2. Valid networked stacked item (StackSize=2, MaxStackSize=10) consumes 1 per call and preserves OriginLandblockId until depleted
+            var validStack = CreateTestItem(99202u, WeenieType.Stackable, ItemType.Misc, 10, stackSize: 2, maxStack: 10, name: "Valid Supply Stack");
+            validStack.SetProperty(PropertyInt.OriginLandblockId, (int)farOrigin);
+            Assert.IsTrue(attacker.TryAddToInventory(validStack, out _, burdenCheck: false));
+
+            Assert.IsTrue(beacon.TryAcceptInventoryItem(validStack, attacker, 50.0, out var okMsg1), okMsg1);
+            Assert.AreEqual(1, validStack.StackSize ?? 0, "[R2-MED-01] First delivery must decrement StackSize from 2 to 1");
+            Assert.AreEqual(farOrigin, (uint)(validStack.GetProperty(PropertyInt.OriginLandblockId) ?? 0),
+                "[R2-MED-01] Remaining stack unit must retain OriginLandblockId");
+            Assert.AreEqual(900.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.1,
+                "[R2-MED-01] Valid consumption must credit 50 SP (900s on CapitalPort)");
+
+            Assert.IsTrue(beacon.TryAcceptInventoryItem(validStack, attacker, 50.0, out var okMsg2), okMsg2);
+            Assert.IsTrue(validStack.IsDestroyed, "[R2-MED-01] Final unit must be destroyed");
+            Assert.AreEqual(1800.0, SiegeManager.GetSiegeState(1u).SupplyMeterSec, 0.1,
+                "[R2-MED-01] Second valid consumption must credit another 50 SP (total 1800s)");
         }
     }
 }

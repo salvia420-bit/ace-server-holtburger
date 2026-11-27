@@ -1010,6 +1010,52 @@ namespace ACE.Server.Economy
             return claimed;
         }
 
+        public static bool CanDeliverSiegeSupply(uint townId, uint originLandblockId, double supplyPoints, Player actor, out string message)
+        {
+            if (supplyPoints <= 0.0 || !double.IsFinite(supplyPoints))
+            {
+                message = "Supply delivery quantity must be positive.";
+                return false;
+            }
+
+            if (!HasValidSupplyProvenance(originLandblockId, townId))
+            {
+                var dist = ComputeDistanceFromOriginToTownM(originLandblockId, townId);
+                message = $"Origin-provenance check failed: cargo origin distance {dist:0.0}m < {MinProvenanceDistanceM:0}m required.";
+                return false;
+            }
+
+            var state = TownEconomyManager.GetTownState(townId);
+            var def = TownRegistry.GetById(townId);
+            if (state == null || def == null)
+            {
+                message = "Target town not found.";
+                return false;
+            }
+
+            lock (state.SyncRoot)
+            {
+                if (state.Control.State is not ("CONTESTED_HOLD" or "STARVING"))
+                {
+                    message = $"{def.Name} is not currently in an active siege.";
+                    return false;
+                }
+
+                if (actor != null)
+                {
+                    var actorMonarch = TownCommands.ResolveEffectiveMonarchId(actor);
+                    if (state.Control.AttackerMonarchId != 0 && actorMonarch != state.Control.AttackerMonarchId)
+                    {
+                        message = "Only sworn members of the attacking Allegiance may resupply this Forward Siege Beacon.";
+                        return false;
+                    }
+                }
+            }
+
+            message = null;
+            return true;
+        }
+
         public static bool DeliverSiegeSupply(uint townId, uint originLandblockId, double supplyPoints, Player actor, out string message)
         {
             if (supplyPoints <= 0.0 || !double.IsFinite(supplyPoints))

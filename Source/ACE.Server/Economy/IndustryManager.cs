@@ -552,6 +552,7 @@ namespace ACE.Server.Economy
                 int neededSlots = (int)((totalPyreals + 24_999L) / 25_000L);
                 int invCount = actor.GetNumInventoryItemsOfWCID(bullionWcid);
                 int freedSlots = 0;
+                long freedBurden = 0;
                 if (invCount >= quantity)
                 {
                     int rem = quantity;
@@ -559,8 +560,11 @@ namespace ACE.Server.Economy
                     {
                         if (rem <= 0) break;
                         int st = invItem.StackSize ?? 1;
+                        int take = Math.Min(rem, st);
                         if (st <= rem) freedSlots++;
-                        rem -= Math.Min(rem, st);
+                        int unitBurden = invItem.StackUnitEncumbrance ?? ((invItem.EncumbranceVal ?? 0) / Math.Max(1, st));
+                        freedBurden += (long)unitBurden * take;
+                        rem -= take;
                     }
                 }
                 if (actor.GetFreeInventorySlots() + freedSlots < neededSlots)
@@ -568,11 +572,44 @@ namespace ACE.Server.Economy
                     error = $"Inventory full: need {neededSlots} free slot(s) to receive {totalPyreals:N0} minted Pyreals.";
                     return false;
                 }
+                if (actor.Session?.Network != null)
+                {
+                    Weenie pyrealWeenie = null;
+                    try { pyrealWeenie = DatabaseManager.World?.GetCachedWeenie(TownEconomyManager.PyrealWcid); } catch { }
+                    int unitCoinBurden = pyrealWeenie?.GetProperty(PropertyInt.StackUnitEncumbrance)
+                        ?? pyrealWeenie?.GetProperty(PropertyInt.EncumbranceVal)
+                        ?? 0;
+                    long totalCoinBurden = (long)unitCoinBurden * totalPyreals;
+                    if (freedBurden == 0)
+                    {
+                        int checkBurden = totalCoinBurden > int.MaxValue ? int.MaxValue : (int)totalCoinBurden;
+                        if (!actor.HasEnoughBurdenToAddToInventory(checkBurden))
+                        {
+                            error = $"Encumbrance full: unable to carry {totalPyreals:N0} minted Pyreals.";
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        if (!actor.EncumbranceVal.HasValue)
+                        {
+                            error = $"Encumbrance full: unable to carry {totalPyreals:N0} minted Pyreals.";
+                            return false;
+                        }
+                        long netEncumbrance = Math.Max(0L, actor.EncumbranceVal.Value - freedBurden) + totalCoinBurden;
+                        if (netEncumbrance > (long)actor.GetEncumbranceCapacity() * 3L)
+                        {
+                            error = $"Encumbrance full: unable to carry {totalPyreals:N0} minted Pyreals.";
+                            return false;
+                        }
+                    }
+                }
             }
 
             bool consumedFromInventory = TryConsumePlayerInventoryItem(actor, bullionWcid, quantity);
+            List<TownEconomyManager.ConsumedWarehouseSlice> consumedSlices = null;
 
-            if (!consumedFromInventory && !TownEconomyManager.TryConsumeWarehouseStock(tid, whCommodity, quantity, out _))
+            if (!consumedFromInventory && !TownEconomyManager.TryConsumeWarehouseStock(tid, whCommodity, quantity, out consumedSlices, out _))
             {
                 error = $"Missing {quantity}x bullion/motes (WCID {bullionWcid}) in inventory or town warehouse.";
                 return false;
@@ -628,9 +665,12 @@ namespace ACE.Server.Economy
                     {
                         GiveCraftedStarterItem(actor, bullionWcid, whCommodity, quantity, WeenieType.Stackable, ItemType.Misc, 100, 100);
                     }
-                    else
+                    else if (consumedSlices != null)
                     {
-                        TownEconomyManager.SeedWarehouseStock(tid, whCommodity, quantity);
+                        foreach (var slice in consumedSlices)
+                        {
+                            TownEconomyManager.RefundWarehouseStock(tid, whCommodity, slice.Qty, slice.GradeBps, slice.PoweredReefer, slice.FreshnessPct);
+                        }
                     }
 
                     mintedPyreals = 0;

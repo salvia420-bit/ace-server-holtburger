@@ -926,6 +926,41 @@ namespace ACE.Server.Economy
             PersistWarehouseStock(snap);
         }
 
+        public readonly record struct ConsumedWarehouseSlice(int GradeBps, float FreshnessPct, bool PoweredReefer, int Qty);
+
+        public static void RefundWarehouseStock(uint townId, string commodityId, int qty, int gradeBps = 10000, bool poweredReefer = false, float freshnessPct = 100.0f)
+        {
+            if (string.IsNullOrWhiteSpace(commodityId) || qty <= 0) return;
+            var state = GetTownState(townId);
+            if (state == null) return;
+
+            TownWarehouseStock snap;
+            lock (state.SyncRoot)
+            {
+                var key = (commodityId, gradeBps, poweredReefer);
+                if (!state.Warehouses.TryGetValue(key, out var wh))
+                {
+                    wh = new TownWarehouseStock
+                    {
+                        TownId = townId,
+                        CommodityId = commodityId,
+                        GradeBps = gradeBps,
+                        Qty = 0,
+                        FreshnessPct = freshnessPct,
+                        PoweredReefer = poweredReefer,
+                    };
+                    state.Warehouses[key] = wh;
+                }
+                else if (wh.Qty <= 0)
+                {
+                    wh.FreshnessPct = freshnessPct;
+                }
+                wh.Qty += qty;
+                snap = CloneWarehouse(wh);
+            }
+            PersistWarehouseStock(snap);
+        }
+
         public static int GetWarehouseStockQty(uint townId, string commodityId)
         {
             var state = GetTownState(townId);
@@ -940,8 +975,12 @@ namespace ACE.Server.Economy
         }
 
         public static bool TryConsumeWarehouseStock(uint townId, string commodityId, int qty, out string error)
+            => TryConsumeWarehouseStock(townId, commodityId, qty, out _, out error);
+
+        public static bool TryConsumeWarehouseStock(uint townId, string commodityId, int qty, out List<ConsumedWarehouseSlice> consumedSlices, out string error)
         {
             error = null;
+            consumedSlices = null;
             if (string.IsNullOrWhiteSpace(commodityId) || qty <= 0)
             {
                 error = "Invalid commodity or quantity.";
@@ -973,12 +1012,14 @@ namespace ACE.Server.Economy
 
                 int remaining = qty;
                 snapshots = new List<TownWarehouseStock>();
+                consumedSlices = new List<ConsumedWarehouseSlice>();
                 foreach (var wh in matching)
                 {
                     if (remaining <= 0) break;
                     int take = Math.Min(remaining, wh.Qty);
                     wh.Qty -= take;
                     remaining -= take;
+                    consumedSlices.Add(new ConsumedWarehouseSlice(wh.GradeBps, wh.FreshnessPct, wh.PoweredReefer, take));
                     snapshots.Add(CloneWarehouse(wh));
                 }
             }
